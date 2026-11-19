@@ -4,7 +4,6 @@ import type { Stats } from "../../../src/api-types";
 import { Skeleton, WorkspaceSection } from "../../components/ui";
 import { useStats } from "../../lib/api";
 import { num } from "../../lib/format";
-import { LABEL_HEAD } from "./rail";
 
 // Below this many sent, a band's rate is noise: it shows, marked.
 const MIN_SENT = 10;
@@ -26,7 +25,11 @@ export function Calibration() {
   const bands = st?.calibration;
   const most = Math.max(1, ...(bands ?? []).map(b => (b.sent ? b.advanced / b.sent : 0)));
   return (
-    <WorkspaceSection className={LABEL_HEAD} title="Fit score and replies" description={bands ? lead(bands) : "Every application sent, by Fit score"}>
+    <WorkspaceSection
+      className="[&>div:first-child_h2]:text-sm [&>div:first-child_h2]:font-medium"
+      title="Fit score and replies"
+      description={bands ? lead(bands) : "Every application sent, by Fit score"}
+    >
       {!bands ? (
         <Skeleton className="h-40" />
       ) : (

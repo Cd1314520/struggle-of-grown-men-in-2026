@@ -1,4 +1,4 @@
-import { ExternalLink, ShieldCheck } from "lucide-react";
+import { ExternalLink, ListFilter, ShieldCheck } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { BlockerCause, ListedBlocker } from "../../../src/blockers";
 import {
@@ -13,7 +13,12 @@ import {
   ListRow,
   Pagination,
   SearchInput,
-  Segments,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuLabel,
+  MenuSeparator,
+  MenuTrigger,
   SkeletonRows,
   Tooltip,
   Workspace,
@@ -146,7 +151,6 @@ export function Blockers({ head }: { head: ActivityHead }) {
   ]);
 
   const all = useMemo(() => data ?? [], [data]);
-  const stuck = useMemo(() => all.filter(isStuck).length, [all]);
   const split = useMemo(() => (show === "all" ? all : all.filter(b => isStuck(b) === (show === "stuck"))), [all, show]);
   const counts = useMemo(() => {
     const n = new Map<BlockerCause, number>();
@@ -155,7 +159,9 @@ export function Blockers({ head }: { head: ActivityHead }) {
   }, [split]);
   const shown = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-    return split.filter(b => (!cause || b.cause === cause) && words.every(w => `${b.company} ${b.title} ${b.detail}`.toLowerCase().includes(w)));
+    return split.filter(
+      b => (!cause || b.cause === cause) && words.every(w => `${b.company} ${b.title} ${CAUSE[b.cause]} ${b.detail}`.toLowerCase().includes(w)),
+    );
   }, [split, cause, search]);
   const page = shown.slice(offset, offset + PAGE);
 
@@ -186,51 +192,73 @@ export function Blockers({ head }: { head: ActivityHead }) {
 
   return (
     <Workspace
-      bar={activityBar(head, {
-        hint: "Kept after the job is cleared, so you can retry an outage's stops.",
-        ...(all.length > 0 && {
-          search: (
-            <SearchInput
-              ref={box}
-              value={search}
-              onValueChange={v => {
-                setSearch(v);
-                setOffset(0);
-              }}
-              placeholder="Search blockers"
-              aria-label="Search blockers"
-            />
-          ),
-          segments: (
-            <div className="flex min-w-0 items-center gap-2 overflow-x-auto [&>[role=tablist]]:shrink-0 [&>[role=tablist]]:overflow-visible">
-              <Segments
-                aria-label="Show"
-                value={show}
+      bar={activityBar(
+        head,
+        all.length > 0 || cause || show !== "stuck" ? (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<ListFilter />}
+                aria-label={show !== "stuck" || cause ? "Filter blockers, filters active" : "Filter blockers"}
+              >
+                Filter{show !== "stuck" || cause ? ` (${Number(show !== "stuck") + Number(!!cause)})` : ""}
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end" className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto">
+              <MenuLabel>Show blockers</MenuLabel>
+              {(Object.keys(SHOW) as Show[]).map(k => (
+                <MenuItem
+                  key={k}
+                  role="menuitemradio"
+                  aria-checked={k === show}
+                  checked={k === show}
+                  onSelect={() => {
+                    setOffset(0);
+                    setParams({ show: k === "stuck" ? null : k, cause: null });
+                  }}
+                >
+                  {SHOW[k]}
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuLabel>Cause</MenuLabel>
+              {[null, ...(cause && !counts.some(([c]) => c === cause) ? [cause] : []), ...counts.map(([c]) => c)].map(c => (
+                <MenuItem
+                  key={c ?? "all"}
+                  role="menuitemradio"
+                  aria-checked={c === cause}
+                  checked={c === cause}
+                  onSelect={() => {
+                    setOffset(0);
+                    setParams({ cause: c });
+                  }}
+                >
+                  {c ? CAUSE[c] : "Any cause"}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        ) : undefined,
+        {
+          ...(all.length > 0 && {
+            search: (
+              <SearchInput
+                ref={box}
+                value={search}
                 onValueChange={v => {
+                  setSearch(v);
                   setOffset(0);
-                  setParams({ show: v === "stuck" ? null : v, cause: null });
                 }}
-                segments={(Object.keys(SHOW) as Show[]).map(k => ({
-                  value: k,
-                  label: SHOW[k],
-                  ...(k === "stuck" && { count: stuck, tone: "warning" as const }),
-                }))}
+                placeholder="Search blockers"
+                aria-label="Search blockers"
               />
-              <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
-              <Segments
-                aria-label="Cause"
-                value={cause ?? "all"}
-                onValueChange={v => {
-                  setOffset(0);
-                  setParams({ cause: v === "all" ? null : v });
-                }}
-                segments={[{ value: "all", label: "Any cause", count: split.length }, ...counts.map(([c, n]) => ({ value: c, label: CAUSE[c], count: n }))]}
-              />
-            </div>
-          ),
-        }),
-      })}
-      footer={<Pagination variant="footer" noun="blockers" offset={offset} limit={PAGE} total={shown.length} onChange={setOffset} />}
+            ),
+          }),
+        },
+      )}
+      footer={shown.length > PAGE && <Pagination variant="footer" noun="blockers" offset={offset} limit={PAGE} total={shown.length} onChange={setOffset} />}
       bodyRole="table"
       bodyLabel="Blockers"
     >
@@ -239,15 +267,15 @@ export function Blockers({ head }: { head: ActivityHead }) {
       ) : !shown.length ? (
         show === "stuck" && !search && !cause && all.length ? (
           <EmptyState icon={<ShieldCheck />} title="Nothing is stuck right now" description="Earlier stops are under Resolved." className="pt-24" />
-        ) : all.length ? (
+        ) : all.length || search || cause || show !== "stuck" ? (
           <NoMatch
             noun="blockers"
             q={search}
-            filtered={!!cause}
+            filtered={!!cause || show !== "stuck"}
             onClear={() => {
               setSearch("");
               setOffset(0);
-              setParams({ cause: null });
+              setParams({ cause: null, show: null });
             }}
           />
         ) : (

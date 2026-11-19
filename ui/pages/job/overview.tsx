@@ -1,9 +1,9 @@
-import { Check, CircleHelp, ExternalLink, Info, X } from "lucide-react";
+import { Check, CircleHelp, Info, X } from "lucide-react";
 import type { JobDetail, Summary } from "../../../src/api-types";
 import { SENT } from "../../../src/status";
-import { Callout, Clamp, Properties, Section, Subhead } from "../../components/ui";
+import { Callout, Clamp, Section, Subhead } from "../../components/ui";
 import { cap } from "../../lib/format";
-import { checklistOf, groupsOf, itemLabel, practiceOf, resumeChangesOf, resumeNote, risksOf, verdictOf, type Item, type Phase } from "./model";
+import { checklistOf, groupsOf, itemLabel, practiceOf, risksOf, verdictOf, type Item, type Phase } from "./model";
 
 const MARK = {
   no: <X className="mt-0.5 size-4 shrink-0 text-danger-text" />,
@@ -45,7 +45,7 @@ function needsYou(job: JobDetail) {
 
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
-export function Overview({ job, phase, targets }: { job: JobDetail; phase: Phase; targets: Summary["targets"]; openTab?: (tab: string) => void }) {
+export function Overview({ job, phase, targets }: { job: JobDetail; phase: Phase; targets: Summary["targets"] }) {
   const items = checklistOf(job).filter(i => i.phase === phase);
   const { misses, hits } = verdictOf(items);
   const unclear = groupsOf(items).unclear.filter(i => i.required || i.weight >= 20);
@@ -62,13 +62,7 @@ export function Overview({ job, phase, targets }: { job: JobDetail; phase: Phase
     unclear.length > 0 && <CheckList key="u" title="Unclear" items={unclear} />,
     hits.length > 0 && <CheckList key="h" title="Matches" items={hits} />,
   ].filter(Boolean);
-  const changes = resumeChangesOf(job.resume_changes).length;
-  const resume = job.hasPdf
-    ? resumeNote(job)
-    : job.resumeFrozen
-      ? "Locked, no PDF on file"
-      : `${changes ? `${changes} ${changes === 1 ? "change" : "changes"}` : "Base resume"}, no PDF yet`;
-  const practiceFlag = practice && !practice.qualifies ? practice : null;
+  const practiceFlag = practice && practice.verdict !== "Not assessed" && !practice.qualifies ? practice : null;
 
   return (
     <div className="flex flex-col gap-8">
@@ -105,36 +99,13 @@ export function Overview({ job, phase, targets }: { job: JobDetail; phase: Phase
         </Section>
       )}
 
-      <Section title="Details">
-        <Properties
-          items={[
-            [
-              "Resume",
-              <div key="r" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={!job.hasPdf && job.status === "awaiting_approval" ? "text-warning-text" : undefined}>{resume}</span>
-                {job.hasPdf && (
-                  <a
-                    href={`/api/jobs/${job.id}/resume.pdf`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-accent-text underline-offset-2 hover:underline"
-                  >
-                    Open resume
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                )}
-              </div>,
-            ],
-            practiceFlag && [
-              "Practice",
-              <div key="p" className="flex flex-col gap-0.5">
-                <span className="font-medium text-fg">{practiceFlag.verdict}</span>
-                <span className="text-fg-muted">{practiceFlag.reason}</span>
-              </div>,
-            ],
-          ]}
-        />
-      </Section>
+      {practiceFlag && (
+        <Section title="Practice eligibility">
+          <p className="text-sm text-fg">
+            <span className="font-medium">{practiceFlag.verdict}.</span> {practiceFlag.reason}
+          </p>
+        </Section>
+      )}
     </div>
   );
 }

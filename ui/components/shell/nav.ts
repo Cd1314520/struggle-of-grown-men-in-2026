@@ -34,8 +34,25 @@ const parts = (pairs: readonly (readonly [number, string])[]) =>
     .join(", ");
 
 export const NAV: readonly NavItem[] = [
-  { page: "overview", label: "Overview", icon: LayoutGrid, group: "workspace", go: "o" },
-  { page: "review", label: "Review", icon: Inbox, group: "workspace", go: "r", badge: s => ({ value: s.attention.review, tone: "accent" }) },
+  { page: "overview", label: "Today", icon: LayoutGrid, group: "workspace", go: "o" },
+  {
+    page: "review",
+    label: "Review",
+    icon: Inbox,
+    group: "workspace",
+    go: "r",
+    badge: s => ({ value: s.attention.review, tone: "accent" }),
+    describe: s => `${plural(s.attention.review, "posting")} to review`,
+  },
+  {
+    page: "applications",
+    label: "Applications",
+    icon: Send,
+    group: "workspace",
+    go: "a",
+    badge: s => ({ value: s.quiet, tone: "warning" }),
+    describe: s => `${s.quiet.toLocaleString()} gone quiet for ${s.quietDays}+ days`,
+  },
   {
     page: "questions",
     label: "Questions",
@@ -64,15 +81,6 @@ export const NAV: readonly NavItem[] = [
         [a.failed, "failed"],
       ]),
   },
-  {
-    page: "applications",
-    label: "Applications",
-    icon: Send,
-    group: "workspace",
-    go: "a",
-    badge: s => ({ value: s.quiet, tone: "warning" }),
-    describe: s => `${s.quiet.toLocaleString()} gone quiet for ${s.quietDays}+ days`,
-  },
   { page: "referrals", label: "Referrals", icon: Handshake, group: "workspace" },
   { page: "archive", label: "Archive", icon: Archive, group: "library", go: "h" },
   { page: "activity", label: "Activity", icon: Activity, group: "library", go: "l" },
@@ -95,5 +103,5 @@ export const NAV: readonly NavItem[] = [
   },
   { page: "settings", label: "Settings", icon: Settings, group: "system", go: "s" },
 ];
-export const TABS: readonly Page[] = ["overview", "review", "questions", "pipeline"];
+export const TABS: readonly Page[] = ["overview", "review", "applications"];
 export const navItem = (page: Page) => NAV.find(n => n.page === page);

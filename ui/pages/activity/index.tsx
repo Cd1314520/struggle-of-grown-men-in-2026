@@ -1,4 +1,4 @@
-import { Tabs, TabsList, TabsTrigger } from "../../components/ui";
+import { Select } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { navigate, useRoute } from "../../lib/router";
 import { RunMenu } from "./automations";
@@ -7,32 +7,29 @@ import { Highlights } from "./highlights";
 import { FullLog } from "./log";
 import type { ActivityHead } from "./parts";
 
-const TABS = ["highlights", "blockers", "log"] as const;
-type Tab = (typeof TABS)[number];
+const VIEWS = [
+  { value: "highlights", label: "Highlights" },
+  { value: "blockers", label: "Blockers" },
+  { value: "log", label: "Full log" },
+] as const;
 
 export function ActivityPage() {
   const { parts } = useRoute();
   const { data: s } = useSummary();
-  const tab: Tab = TABS.find(t => t === parts[0]) ?? "highlights";
+  const view = VIEWS.find(v => v.value === parts[0])?.value ?? "highlights";
   const head: ActivityHead = {
-    tabs: (
-      <TabsList variant="bar">
-        <TabsTrigger value="highlights">Highlights</TabsTrigger>
-        <TabsTrigger value="blockers">Blockers</TabsTrigger>
-        <TabsTrigger value="log">Full log</TabsTrigger>
-      </TabsList>
+    view: (
+      <Select
+        aria-label="Activity view"
+        value={view}
+        options={VIEWS}
+        onValueChange={v => {
+          navigate(v === "highlights" ? "activity" : `activity/${v}`);
+        }}
+      />
     ),
     run: <RunMenu s={s} size="sm" />,
     summary: s,
   };
-  return (
-    <Tabs
-      value={tab}
-      onValueChange={v => {
-        navigate(v === "highlights" ? "activity" : `activity/${v}`, { replace: true });
-      }}
-    >
-      {tab === "highlights" ? <Highlights head={head} /> : tab === "blockers" ? <Blockers head={head} /> : <FullLog head={head} />}
-    </Tabs>
-  );
+  return view === "highlights" ? <Highlights head={head} /> : view === "blockers" ? <Blockers head={head} /> : <FullLog head={head} />;
 }

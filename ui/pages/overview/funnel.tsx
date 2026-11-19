@@ -4,7 +4,6 @@ import { useStats } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { num } from "../../lib/format";
 import { useWidth } from "../../lib/media";
-import { LABEL_HEAD } from "./rail";
 
 type Stage = Exclude<keyof Stats["funnel"], "found">;
 
@@ -157,7 +156,7 @@ export function Funnel() {
   const f = st?.funnel;
   return (
     <WorkspaceSection
-      className={cn(LABEL_HEAD, "lg:max-xl:border-b-0")}
+      className={cn("[&>div:first-child_h2]:text-sm [&>div:first-child_h2]:font-medium", "lg:max-xl:border-b-0")}
       title="Funnel"
       description={
         st && f

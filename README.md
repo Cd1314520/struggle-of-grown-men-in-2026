@@ -10,6 +10,8 @@ bun run check               # typecheck, lint, format check, tests
 systemctl --user status auto-apply
 ```
 
+Open **Today** to see what needs a decision. **Review** is for jobs you haven’t approved; **Applications** is for jobs already sent and what happens next. **More** opens the other workspaces, including Pipeline for applications still being filled, Setup for a new installation, and Settings. Search (Ctrl/⌘K) jumps directly to a job or command.
+
 | | |
 |---|---|
 | [docs/setup.md](docs/setup.md) | prerequisites, installing the service (Linux; Windows natively or through WSL2), the profile, Gmail, who can reach the app; the Setup page checks each step |

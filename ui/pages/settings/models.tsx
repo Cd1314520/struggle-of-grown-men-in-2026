@@ -117,7 +117,7 @@ export function Models() {
     <SettingsPanel
       id="models"
       title="Models"
-      description="claude-code/* runs through Claude Code, codex/* through Codex, antigravity/* through agy; the rest through omp. Used from each stage's next run."
+      description="Choose the model each stage uses. Changes take effect on its next run."
       actions={
         data && (
           <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} className="-mr-2.5 touch:-mr-3">

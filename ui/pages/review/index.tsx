@@ -1,12 +1,11 @@
 import { ArrowRight, Inbox } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { FilterMenu, GroupSegments, ListDetail, NoMatch, useOpenRecord } from "../../components/list";
-import { Button, EmptyState, ListGroup, Pagination, SearchInput, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { Button, EmptyState, ListGroup, Pagination, SearchInput, SkeletonRows, Workspace } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { plural, unent } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
 import { TABLET, useMedia, WIDE } from "../../lib/media";
-import { setParams } from "../../lib/router";
 import { JobDetail } from "../job/detail";
 import { AppliedHere, QueueRow } from "./queue-row";
 import { thresholdOf } from "../job/model";
@@ -34,6 +33,21 @@ export function ReviewPage() {
   const byAge = !lp.group && (!lp.sort || lp.sort === "newest");
   const byCompany = lp.sort === "company";
   const groups = new Map(list?.groups.map(g => [g.key, g]));
+  const showAgeHeadings = new Set(rows.map(job => job.group)).size > 1 || !!lp.group;
+  const groupChoices = listGroupChoices(
+    (list?.groups ?? []).map(g => ({ ...g, label: SHORT[g.key] ?? g.label })),
+    lp.group,
+    "Opened",
+    lp.setGroup,
+  );
+  const sortChoices = {
+    label: "Sort",
+    value: lp.sort ?? "newest",
+    options: SORTS,
+    onChange: (value: string) => {
+      lp.setSort(value === "newest" ? null : value);
+    },
+  };
 
   return (
     <ListDetail
@@ -63,33 +77,13 @@ export function ReviewPage() {
               aria-label="Search the queue"
             />
           ),
-          controls: (
-            <>
-              <FilterMenu
-                filters={list?.filters ?? []}
-                active={lp.filters}
-                onToggle={lp.toggleFilter}
-                onClear={() => {
-                  setParams({ filter: null, page: null });
-                }}
-              />
-              <Select
-                prefix="Sort"
-                collapse
-                value={lp.sort ?? "newest"}
-                onValueChange={v => {
-                  lp.setSort(v === "newest" ? null : v);
-                }}
-                options={SORTS}
-              />
-            </>
-          ),
-          segments: list && list.all > 0 && (
-            <GroupSegments
-              label="When the posting opened"
-              groups={list.groups.map(g => ({ ...g, label: SHORT[g.key] ?? g.label }))}
-              value={lp.group}
-              onChange={lp.setGroup}
+          controls: list && (
+            <ListViewMenu
+              lp={lp}
+              views={[groupChoices]}
+              sort={sortChoices}
+              filters={list.filters}
+              selection={lp.group ? (SHORT[lp.group] ?? groups.get(lp.group)?.label) : undefined}
             />
           ),
         }}
@@ -105,7 +99,7 @@ export function ReviewPage() {
               next = rows[i + 1];
             const clustered = byCompany && (job.company === prev?.company || job.company === next?.company);
             let heading: ReactNode = null;
-            if (byAge && job.group !== prev?.group) {
+            if (byAge && job.group !== prev?.group && showAgeHeadings) {
               const g = groups.get(job.group);
               heading = <ListGroup label={g?.label ?? job.group} />;
             } else if (clustered && job.company !== prev?.company)

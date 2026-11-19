@@ -6,6 +6,8 @@ import { api, queryClient, refreshAll, useSettings } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { SettingRow } from "./parts";
 
+export const SETTINGS_CHOOSER = "Choose a settings task";
+
 export type FieldKind =
   | { kind: "bool" }
   | { kind: "number"; min?: number; step?: number; unit?: string }

@@ -10,19 +10,19 @@ import { href } from "../../lib/router";
 import type { FeedJob } from "./feed";
 
 export interface ActivityHead {
-  tabs: ReactNode;
+  view: ReactNode;
   run: ReactNode;
   summary: Summary | undefined;
 }
 
-export function activityBar(head: ActivityHead, own: Omit<WorkspaceBarProps, "title" | "tabs"> = {}): WorkspaceBarProps {
+export function activityBar(head: ActivityHead, filters?: ReactNode, own: Omit<WorkspaceBarProps, "title" | "tabs" | "actions"> = {}): WorkspaceBarProps {
   return {
     title: "Activity",
-    tabs: head.tabs,
+    tabs: head.view,
     ...own,
     actions: (
       <>
-        {own.actions}
+        {filters}
         {head.run}
       </>
     ),
@@ -78,16 +78,12 @@ export function useActivityPages(feed: "highlights" | "all", kinds: readonly str
   });
 }
 
-export function LoadOlder({ more, loading, onLoad }: { more: boolean; loading: boolean; onLoad: () => void }) {
+export function LoadOlder({ loading, onLoad }: { loading: boolean; onLoad: () => void }) {
   return (
     <ListFooter center>
-      {more ? (
-        <Button size="sm" loading={loading} onClick={onLoad}>
-          Load older
-        </Button>
-      ) : (
-        <span>That's everything in the log.</span>
-      )}
+      <Button size="sm" loading={loading} onClick={onLoad}>
+        Load older
+      </Button>
     </ListFooter>
   );
 }

@@ -15,7 +15,7 @@ const OPEN_JOB: Group = [
     [["A"], "Main action (Approve, Retry…)"],
     [["X"], "Reject"],
     [["H"], "Hold for later"],
-    [["1", "–", "5"], "Switch tabs"],
+    [["1", "–", "5"], "Switch job detail views"],
   ],
 ];
 const LISTS: Group = [

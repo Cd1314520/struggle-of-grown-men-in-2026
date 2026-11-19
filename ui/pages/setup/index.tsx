@@ -1,8 +1,8 @@
-import { Check, ChevronDown, Copy, ExternalLink, Minus, Radar, RefreshCw, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Minus, Radar, RefreshCw, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { SetupCheck, SetupResult, SetupStep, SetupStepId } from "../../../src/api-types";
-import { Button, Disclosure, ListIcon, SkeletonRows, Workspace } from "../../components/ui";
+import { Button, Disclosure, SkeletonRows, Workspace, WorkspaceSection } from "../../components/ui";
 import { api, queryClient, refreshAll, useSetup, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { ago, dateTime } from "../../lib/format";
@@ -34,7 +34,6 @@ interface StepCopy {
   description: string;
   how?: (r: SetupResult) => ReactNode;
   action?: (props: { primary: boolean; step: SetupStep; result: SetupResult }) => ReactNode;
-  shown?: (c: SetupCheck) => boolean;
   summary?: (step: SetupStep) => string | null | undefined;
 }
 
@@ -93,7 +92,7 @@ function ScanNow({ primary, result }: { primary: boolean; result: SetupResult })
 const STEPS: Record<SetupStepId, StepCopy> = {
   tools: {
     title: "Programs",
-    description: "The app starts these itself, so they must be on the PATH the service runs with.",
+    description: "Install the missing programs, then check again.",
     how: () => (
       <>
         <p>On Debian or Ubuntu, most come from the package manager:</p>
@@ -116,8 +115,7 @@ const STEPS: Record<SetupStepId, StepCopy> = {
   },
   models: {
     title: "Models",
-    description: "Every agent runs through omp, Claude Code, Codex or Antigravity (agy). Sign in to at least one, then choose a model for each kind of work.",
-    shown: c => !c.ok || c.key === "catalog",
+    description: "Choose a model for each kind of work.",
     how: () => (
       <>
         <p>
@@ -134,7 +132,7 @@ const STEPS: Record<SetupStepId, StepCopy> = {
   },
   machine: {
     title: "Identity & address",
-    description: "Your mailbox and name, kept in config.local.yml.",
+    description: "Set the email address you use for applications.",
     how: r => (
       <>
         <p>
@@ -146,23 +144,17 @@ const STEPS: Record<SetupStepId, StepCopy> = {
           Set <Mono>publicUrl</Mono> when you reach the app under another name (a tailnet address, say): requests to other names are refused, and the Gmail
           sign-in returns there.
         </p>
-      </>
-    ),
-    action: ({ primary }) => (
-      <>
-        <Button asChild variant={primary ? "primary" : "secondary"}>
-          <a href={href("settings", "mail")}>Set mailbox</a>
-        </Button>
-        <Button asChild variant="secondary">
+        <Button asChild size="sm">
           <a href={href("settings", "server")}>Set address</a>
         </Button>
       </>
     ),
+    action: link(href("settings", "mail"), "Set mailbox"),
     summary: step => detail(step, "mailbox"),
   },
   resume: {
     title: "Resume",
-    description: "The stock resume every application is tailored from. Upload what you have, in any format, and an agent writes it on the template.",
+    description: "Add the base resume used for your applications.",
     action: link(href("resume"), "Open Resume"),
     summary: step => {
       const pages = detail(step, "compiles");
@@ -171,13 +163,13 @@ const STEPS: Record<SetupStepId, StepCopy> = {
   },
   profile: {
     title: "Profile",
-    description: "What you want, how postings are scored, and the answers forms ask for. They started as examples: replace every placeholder.",
+    description: "Fill in your preferences and application details.",
     action: link(href("profile"), "Open Profile"),
     summary: step => detail(step, "companies.yml"),
   },
   gmail: {
     title: "Gmail",
-    description: "Confirmation codes, replies and interview invitations arrive here. The app reads it and sends you a daily digest of open questions.",
+    description: "Connect your mailbox for codes, replies and interview invitations.",
     how: r => (
       <ol className="list-decimal space-y-1.5 pl-4">
         <li>In Google Cloud, create a project and enable the Gmail API.</li>
@@ -205,7 +197,7 @@ const STEPS: Record<SetupStepId, StepCopy> = {
   },
   scan: {
     title: "First scan",
-    description: "Reads every watched board and feed. After this, scans run on their schedule and matches wait for you in Review.",
+    description: "Find matches for your Review queue.",
     action: ScanNow,
     summary: step => {
       const at = lastScan(detail(step, "scan"));
@@ -261,76 +253,87 @@ function CheckRow({ c, optional }: { c: SetupCheck; optional: boolean }) {
   );
 }
 
-function StepRow({ step, n, current, result }: { step: SetupStep; n: number; current: boolean; result: SetupResult }) {
-  const [open, setOpen] = useState(false);
+function StepDetails({ step, result, current = false }: { step: SetupStep; result: SetupResult; current?: boolean }) {
   const copy = STEPS[step.id];
-  const rank = (c: SetupCheck) => (c.ok ? 2 : c.required && step.required ? 0 : 1);
-  const checks = step.checks.filter(copy.shown ?? (() => true)).sort((a, b) => (step.done ? 0 : rank(a) - rank(b)));
-  const summary = step.done && !open ? copy.summary?.(step) : null;
-  const action = copy.action?.({ primary: current, step, result });
-  const list = checks.length > 0 && (
-    <ul className="mt-1">
-      {checks.map(c => (
-        <CheckRow key={c.key} c={c} optional={!step.required} />
-      ))}
-    </ul>
-  );
-  const details = `setup-details-${step.id}`;
-  const body = !step.done || open;
+  const checks = current ? step.checks.filter(c => c.ok || !c.required) : step.checks;
   return (
-    <li
-      aria-current={current ? "step" : undefined}
-      className={cn(
-        "relative grid scroll-mt-14 grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-3 px-(--list-x) py-3 max-sm:items-start touch:items-start touch:py-3.5",
-        "after:absolute after:right-0 after:bottom-0 after:left-[calc(var(--list-x)+2.75rem)] after:h-px after:bg-border/70",
-        current && "bg-accent-soft/40 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent",
+    <div className="max-w-[66ch] space-y-4">
+      {copy.how && (
+        <section aria-label="How to do it" className="space-y-2">
+          {copy.how(result)}
+        </section>
       )}
-    >
-      <ListIcon icon={step.done ? <Check /> : n} tone={step.done ? "success" : step.required ? "accent" : "neutral"} className="max-sm:-mt-1 touch:-mt-1" />
-      <div className="min-w-0">
-        <h3 className="text-base font-medium text-fg">{copy.title}</h3>
-        <p className={cn("mt-0.5 text-sm text-fg-muted", step.done && !open ? "line-clamp-1 max-sm:line-clamp-2" : "max-w-[72ch]")}>
-          {summary || copy.description}
-        </p>
-      </div>
-      {step.done ? (
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={details}
-          onClick={() => {
-            setOpen(!open);
-          }}
-          className="inline-flex h-8 items-center gap-1 pl-1 text-sm text-fg-muted hover:text-fg max-sm:-mt-1 touch:h-9 touch:-mt-1.5"
+      {checks.length > 0 && (
+        <ul aria-label={current ? "Other checks" : "Checks"}>
+          {checks.map(c => (
+            <CheckRow key={c.key} c={c} optional={!step.required} />
+          ))}
+        </ul>
+      )}
+      {!current && !step.done && copy.action && <div className="flex flex-wrap gap-2">{copy.action({ primary: false, step, result })}</div>}
+    </div>
+  );
+}
+
+function CurrentStep({ step, n, result, action }: { step: SetupStep; n: number; result: SetupResult; action: ReactNode }) {
+  const copy = STEPS[step.id];
+  const checks = step.checks.filter(c => c.required && !c.ok);
+  const hasDetails = !!copy.how || checks.length < step.checks.length;
+  return (
+    <section aria-current="step" aria-labelledby="setup-current" className="border-b border-border bg-accent-soft/30 px-(--list-x) py-6 sm:py-8">
+      <p className="mb-2 text-xs font-medium text-accent-text">
+        {step.required ? `Step ${n} of ${result.steps.filter(st => st.required).length}` : "Optional next step"}
+      </p>
+      <h1 id="setup-current" className="text-xl font-semibold text-fg">
+        {copy.title}
+      </h1>
+      <p className="mt-1 text-sm text-fg-muted">{copy.description}</p>
+      {checks.length > 0 && (
+        <ul aria-label="Unmet checks" className="mt-3 max-w-[66ch]">
+          {checks.map(c => (
+            <CheckRow key={c.key} c={c} optional={!step.required} />
+          ))}
+        </ul>
+      )}
+      {action && <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1">{action}</div>}
+      {hasDetails && (
+        <Disclosure
+          summary={step.id === "tools" ? "Show install instructions" : copy.how ? "Instructions and checks" : "Other checks"}
+          inset={false}
+          className={
+            action ? "mt-2" : "mt-4 [&>button]:rounded-md [&>button]:bg-accent [&>button]:px-3 [&>button]:py-2 [&>button]:font-medium [&>button]:text-white"
+          }
         >
-          Details
-          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
-        </button>
-      ) : step.required ? (
-        <span className="sr-only">To do</span>
-      ) : (
-        <span className="inline-flex h-8 items-center pl-1 text-sm whitespace-nowrap text-fg-muted max-sm:-mt-1 touch:-mt-1">Optional</span>
+          <StepDetails step={step} result={result} current />
+        </Disclosure>
       )}
-      {body && (list || (!step.done && (copy.how ?? action))) && (
-        <div id={details} className={cn("col-start-2 col-end-4 max-w-[72ch] min-w-0 pt-2 text-sm", step.done && "animate-in")}>
-          {list}
-          {!step.done && (copy.how ?? action) && (
-            <div className="mt-3 flex flex-col gap-3">
-              {copy.how &&
-                (current ? (
-                  <section aria-label="How to do it" className="space-y-2 text-fg-muted">
-                    {copy.how(result)}
-                  </section>
-                ) : (
-                  <Disclosure id={`setup-${step.id}`} summary="How to do it">
-                    <div className="space-y-2">{copy.how(result)}</div>
-                  </Disclosure>
-                ))}
-              {action && <div className={cn("flex flex-wrap gap-2", current && "order-first")}>{action}</div>}
-            </div>
-          )}
+    </section>
+  );
+}
+
+function ChecklistStep({ step, result }: { step: SetupStep; result: SetupResult }) {
+  const copy = STEPS[step.id];
+  const state = step.done ? "Done" : step.required ? "To do" : "Optional";
+  return (
+    <li>
+      <Disclosure
+        id={`setup-${step.id}`}
+        className="border-b border-border/70 [&>button]:w-full [&>button]:py-1.5"
+        summary={
+          <>
+            <span className="min-w-0 flex-1 text-left font-medium text-fg">{copy.title}</span>
+            <span className={cn("flex items-center gap-1.5 text-xs", step.done ? "text-success-text" : "text-fg-muted")}>
+              {step.done && <Check className="size-3.5" aria-hidden />}
+              {state}
+            </span>
+          </>
+        }
+      >
+        <div className="space-y-3 pb-4">
+          <p>{step.done ? copy.summary?.(step) || copy.description : copy.description}</p>
+          <StepDetails step={step} result={result} />
         </div>
-      )}
+      </Disclosure>
     </li>
   );
 }
@@ -352,6 +355,12 @@ export function SetupPage() {
   const required = data?.steps.filter(st => st.required) ?? [];
   const done = required.filter(st => st.done).length;
   const current = data?.steps.find(st => !st.done && st.required) ?? data?.steps.find(st => !st.done);
+  const action = data && current && STEPS[current.id].action?.({ primary: true, step: current, result: data });
+  const checkButton = (
+    <Button variant="secondary" size="sm" icon={<RefreshCw />} loading={checking} onClick={() => void recheck()}>
+      Check again
+    </Button>
+  );
   const status =
     data &&
     (data.remaining ? `${done} of ${required.length} done` : s?.scanMinutes ? `Complete · scans every ${s.scanMinutes} min` : "Complete · scheduled scans off");
@@ -366,21 +375,24 @@ export function SetupPage() {
             {status}
           </span>
         ),
-        actions: (
-          <Button size="sm" icon={<RefreshCw />} loading={checking} onClick={() => void recheck()}>
-            Check again
-          </Button>
-        ),
+        actions: checkButton,
       }}
     >
       {isPending || !data ? (
         <SkeletonRows rows={6} />
       ) : (
-        <ol aria-label="Steps">
-          {data.steps.map((step, i) => (
-            <StepRow key={step.id} step={step} n={i + 1} current={step.id === current?.id} result={data} />
-          ))}
-        </ol>
+        <>
+          {current && <CurrentStep step={current} n={required.indexOf(current) + 1} result={data} action={action} />}
+          <WorkspaceSection title="Setup checklist" className="border-b-0">
+            <ul aria-label="Other setup steps" className="max-w-2xl">
+              {data.steps
+                .filter(step => step !== current)
+                .map(step => (
+                  <ChecklistStep key={step.id} step={step} result={data} />
+                ))}
+            </ul>
+          </WorkspaceSection>
+        </>
       )}
     </Workspace>
   );

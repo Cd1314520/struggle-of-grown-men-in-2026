@@ -167,11 +167,37 @@ export function QuestionsPage() {
 
   if (!groups.length)
     return (
-      <Workspace aria-label="Questions" bar={{ title: "Questions", count: 0 }} notice={<Elsewhere groups={data} />}>
+      <Workspace aria-label="Questions" notice={<Elsewhere groups={data} />}>
         <EmptyState className="pt-24" icon={<CheckCheck />} title="All caught up" />
       </Workspace>
     );
 
+  if (groups.length === 1 && current) {
+    return (
+      <Workspace
+        aria-label="Questions"
+        bodyRole="none"
+        bar={{ title: "Questions", count: 1, ...(tablet && { noun: "to answer" }) }}
+        notice={<Elsewhere groups={data} />}
+      >
+        <div role="region" aria-label="Open question" className="h-full min-h-0">
+          <FocusPane
+            key={`${current.key}:${saves}`}
+            group={current}
+            index={0}
+            total={1}
+            sending={sending}
+            autoFocus={focusNext === current.key}
+            canAnswer={() => Date.now() >= holdUntil.current}
+            onAnswer={(a, g) => void answer(a, g)}
+            onMove={move}
+            onSkip={skip}
+            onBack={close}
+          />
+        </div>
+      </Workspace>
+    );
+  }
   return (
     <ListDetail
       layout="column"
@@ -209,9 +235,17 @@ export function QuestionsPage() {
           title: "Questions",
           count: search.trim() ? shown.length : groups.length,
           ...(tablet && { noun: "to answer" }),
-          search: (
-            <SearchInput ref={searchBox} value={search} onValueChange={setSearch} placeholder="Filter by question or employer" aria-label="Filter questions" />
-          ),
+          ...((groups.length > 1 || search) && {
+            search: (
+              <SearchInput
+                ref={searchBox}
+                value={search}
+                onValueChange={setSearch}
+                placeholder="Filter by question or employer"
+                aria-label="Filter questions"
+              />
+            ),
+          }),
         }}
         notice={<Elsewhere groups={data} />}
       >

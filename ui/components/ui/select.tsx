@@ -63,9 +63,9 @@ export function Select<T extends string>({
           position="popper"
           sideOffset={4}
           collisionPadding={8}
-          className="z-50 min-w-[var(--radix-select-trigger-width)] animate-pop overflow-hidden rounded-lg border border-border-strong bg-surface p-1 shadow-lg"
+          className="z-50 flex max-h-(--radix-select-content-available-height) min-w-[var(--radix-select-trigger-width)] animate-pop flex-col overflow-hidden rounded-lg border border-border-strong bg-surface p-1 shadow-lg"
         >
-          <S.Viewport>
+          <S.Viewport className="min-h-0 overscroll-contain">
             {options.map(o => (
               <S.Item
                 key={o.value}

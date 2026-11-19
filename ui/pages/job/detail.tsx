@@ -1,7 +1,7 @@
 import { ArrowUpRight, Building2, ChevronDown, ChevronUp, Clock, Maximize2, MapPin, SearchX, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { JobDetail as Job } from "../../../src/api-types";
-import { Button, CompanyMark, EmptyState, Score, Skeleton, StatusLabel, Tabs, TabsContent, TabsList, TabsTrigger, Time, Tooltip } from "../../components/ui";
+import { Button, CompanyMark, Disclosure, EmptyState, Score, Select, Skeleton, StatusLabel, Time, Tooltip } from "../../components/ui";
 import { ApiError, useJob, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { place } from "../../lib/format";
@@ -27,18 +27,14 @@ export interface JobDetailProps {
   position?: { index: number; total: number; prev?: (() => void) | undefined; next?: (() => void) | undefined } | undefined;
 }
 
-const TABS = [
-  ["overview", "Overview"],
-  ["fit", "Fit"],
-  ["resume", "Resume"],
-  ["posting", "Posting"],
-  ["activity", "Activity"],
+const VIEWS = [
+  { value: "decision", label: "Decision" },
+  { value: "fit", label: "Fit" },
+  { value: "resume", label: "Resume" },
+  { value: "posting", label: "Posting" },
+  { value: "activity", label: "Activity" },
 ] as const;
-type Tab = (typeof TABS)[number][0];
-let lastTab: Tab = "overview";
-const rememberTab = (t: Tab) => {
-  lastTab = t;
-};
+type View = (typeof VIEWS)[number]["value"];
 
 let actedAt = 0;
 const markActed = () => {
@@ -62,7 +58,7 @@ function Header({ job, kind, threshold, onScore }: { job: Job; kind: DecisionKin
   const sentThere = job.siblings.filter(s => SENT.includes(s.status)).length;
   const aside = job.status === "held" || job.status === "rejected" ? setAsideOf(job) : null;
   const fit = threshold != null ? `Fit score, needs ${threshold}` : "Fit score";
-  const label = job.score != null ? `Fit ${job.score}, open the Fit tab` : undefined;
+  const label = job.score != null ? `Fit ${job.score}, open Fit details` : undefined;
   const merged = aside?.label.toLowerCase().startsWith(status.label.toLowerCase()) ? aside : null;
   const shown = merged?.label ?? (aside ? `${status.label}: ${aside.label}` : status.label);
   const stated = STATED.includes(kind);
@@ -98,18 +94,16 @@ function Header({ job, kind, threshold, onScore }: { job: Job; kind: DecisionKin
                 {needs && <span className="text-fg-muted">needs {threshold}</span>}
               </button>
             )}
-            <span className={job.location ? "contents" : "hidden @xl:contents"}>
-              <Fact icon={<MapPin />} title={job.location ?? undefined}>
+            {job.location && (
+              <Fact icon={<MapPin />} title={job.location}>
                 {place(job.location)}
               </Fact>
-            </span>
-            <Fact icon={<Clock />}>
-              {job.submitted_at ? (
+            )}
+            {job.submitted_at && (
+              <Fact icon={<Clock />}>
                 <Time at={job.submitted_at} prefix={status.label === "Applied" ? "" : "Applied "} />
-              ) : (
-                <Time at={job.found_at} prefix="Found " />
-              )}
-            </Fact>
+              </Fact>
+            )}
             {sentThere > 0 ? (
               <span className="text-warning-text">
                 <Fact icon={<Building2 />}>
@@ -210,30 +204,23 @@ function PanelBar({ job, position, onClose, condensed }: Pick<JobDetailProps, "p
   );
 }
 
-function Body({ job, layout, onActed }: { job: Job; layout: JobDetailProps["layout"]; onActed: JobDetailProps["onActed"] }) {
+function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | null; layout: JobDetailProps["layout"]; onActed: JobDetailProps["onActed"] }) {
   const { data: summary } = useSummary();
   const targets = summary?.targets ?? { holdBack: true, describe: "" };
   const phase: Phase = rubricOf(job, !!targets.describe);
   const threshold = thresholdOf(phase, summary);
-  const [tab, setTab] = useState<Tab>(lastTab);
-  const open = (t: string) => {
-    const next = TABS.find(([k]) => k === t)?.[0];
-    if (!next) return;
-    rememberTab(next);
-    setTab(next);
-  };
   const actions = useJobActions(job, action => {
     markActed();
     onActed?.(action);
   });
-  const kind = decisionOf(job);
+  const [view, open] = useState<View>("decision");
   const { decision, dialogs } = useDecision(job, kind, actions);
   useDecisionKeys(decision, actions.busy);
   useHotkeys(
-    TABS.map(([k], i) => ({
+    VIEWS.map(({ value }, i) => ({
       key: String(i + 1),
       run: () => {
-        open(k);
+        open(value);
       },
     })),
   );
@@ -259,7 +246,6 @@ function Body({ job, layout, onActed }: { job: Job; layout: JobDetailProps["layo
       <NextSteps job={job} a={actions} />
     ) : null;
   const bar = decision?.placement === "bar" ? decision : null;
-  const lead = !fitLeads(kind) && card;
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", settling && "pointer-events-none")}>
@@ -276,41 +262,38 @@ function Body({ job, layout, onActed }: { job: Job; layout: JobDetailProps["layo
             />
           </div>
         </div>
-        {lead && (
-          <div className={cn("mt-5 border-y border-border bg-subtle py-5 sm:mt-6", pad)}>
-            <div className={measure}>{lead}</div>
+        <div className={cn("sticky z-10 mt-4 border-b border-border bg-[var(--job-bg)] py-2", panel ? "top-0" : "top-12 lg:top-[calc(3rem+1px)]", pad)}>
+          <div className={measure}>
+            <Select value={view} onValueChange={open} options={VIEWS} prefix="Job details:" aria-label="Job details" />
+          </div>
+        </div>
+        {card && (
+          <div hidden={view !== "decision"} className={cn("border-b border-border bg-subtle py-4 sm:py-5", pad)}>
+            <div className={measure}>{card}</div>
           </div>
         )}
-        <Tabs value={tab} onValueChange={open} className="mt-5 sm:mt-6">
-          <div className={cn("sticky z-10 bg-[var(--job-bg)]", panel ? "top-0" : "top-12 lg:top-[calc(3rem+1px)]", pad)}>
-            <TabsList className={measure}>
-              {TABS.map(([k, label]) => (
-                <TabsTrigger key={k} value={k}>
-                  {label}
-                </TabsTrigger>
-              ))}
-            </TabsList>
+        <div className={cn("pt-5 pb-8", pad)}>
+          <div className={cn("@container", measure)}>
+            {view === "decision" && (
+              <div className="flex flex-col gap-5">
+                <InterviewPrep job={job} />
+                {card ? (
+                  (job.score != null || job.rationale || job.concerns || job.checklist) && (
+                    <Disclosure summary="Assessment summary">
+                      <Overview job={job} phase={phase} targets={targets} />
+                    </Disclosure>
+                  )
+                ) : (
+                  <Overview job={job} phase={phase} targets={targets} />
+                )}
+              </div>
+            )}
+            {view === "fit" && <Fit job={job} phase={phase} targets={targets} threshold={threshold} />}
+            {view === "resume" && <Resume job={job} />}
+            {view === "posting" && <Posting job={job} />}
+            {view === "activity" && <Activity job={job} />}
           </div>
-          <div className={cn("pt-6 pb-10", pad)}>
-            <div className={cn("@container", measure)}>
-              {TABS.map(([k]) => (
-                <TabsContent key={k} value={k} className="animate-in rounded-sm outline-offset-4">
-                  {k === "overview" && (
-                    <div className="flex flex-col gap-8">
-                      {!lead && card && <div className="border-b border-border pb-8">{card}</div>}
-                      <InterviewPrep job={job} />
-                      <Overview job={job} phase={phase} targets={targets} openTab={open} />
-                    </div>
-                  )}
-                  {k === "fit" && <Fit job={job} phase={phase} targets={targets} threshold={threshold} />}
-                  {k === "resume" && <Resume job={job} />}
-                  {k === "posting" && <Posting job={job} />}
-                  {k === "activity" && <Activity job={job} />}
-                </TabsContent>
-              ))}
-            </div>
-          </div>
-        </Tabs>
+        </div>
       </div>
       {bar && <DecisionBar d={bar} busy={actions.busy} docked={!panel} />}
       {dialogs}
@@ -326,6 +309,7 @@ export function JobDetail({ id, layout, onClose, onActed, position }: JobDetailP
   useHotkeys([onClose && { key: "Escape", run: onClose }]);
 
   const loaded = job?.id === id;
+  const kind = loaded ? decisionOf(job) : null;
   useEffect(() => {
     const scroller = root.current?.querySelector<HTMLElement>("[data-job-scroll]");
     if (!panel || !scroller) return;
@@ -354,7 +338,7 @@ export function JobDetail({ id, layout, onClose, onActed, position }: JobDetailP
         </div>
       </div>
     ) : (
-      <Body key={job.id} job={job} layout={layout} onActed={onActed} />
+      <Body key={`${job.id}:${kind ?? ""}`} kind={kind} job={job} layout={layout} onActed={onActed} />
     );
 
   return (

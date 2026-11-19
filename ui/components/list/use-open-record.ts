@@ -215,7 +215,7 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
     rowProps: (id: number): RowLink => ({
       href: hrefOf(id),
       selected: id === openId,
-      tabIndex: openId !== null && id !== openId ? -1 : undefined,
+      tabIndex: present && id !== openId ? -1 : undefined,
       "data-row": id,
     }),
     setPage,

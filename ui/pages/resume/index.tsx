@@ -240,7 +240,7 @@ function Notes({ r }: { r: ResumeState }) {
   return (
     <WorkspaceSection
       title="Resume notes"
-      description={state ? undefined : "Extra bullets, projects and skills that tailoring swaps in where they fit a posting."}
+      description={state ? undefined : "Confirmed facts for tailored resumes."}
       flush={!state}
       actions={
         <Button asChild size="sm">
@@ -254,7 +254,7 @@ function Notes({ r }: { r: ResumeState }) {
       {state && (
         <p className="text-sm text-fg-muted">
           <span className="font-medium text-warning-text">{state}. </span>
-          Tailoring can only reorder and trim the stock resume until you add notes.
+          Tailoring can only reorder and trim your resume until you add notes.
         </p>
       )}
     </WorkspaceSection>
@@ -279,8 +279,6 @@ function Meta({ r, short }: { r: ResumeState; short?: boolean }) {
         )}
       </>,
     );
-  } else if (s.error) {
-    parts.push(<span className="text-danger-text">Doesn&apos;t compile</span>);
   } else if (s.exists && short) {
     if (!notes)
       parts.push(
@@ -327,7 +325,7 @@ export function ResumePage() {
   const s = r?.stock;
   const ready = status === "ready";
   const lead = status === "running" || status === "ready" || status === "failed";
-  const shown = !!s && (s.exists || ready);
+  const shown = ready || (!!s?.exists && !s.error);
   return (
     <Workspace
       className="max-lg:[&_div:has(>[data-lead])]:flex-1"
@@ -353,16 +351,14 @@ export function ResumePage() {
                 </a>
               </Button>
             ) : (
-              !s.error && (
-                <Button asChild size="sm">
-                  <a href="/api/resume/stock.pdf" download={r.pdfName}>
-                    <Download />
-                    <span>
-                      <span className="max-sm:hidden">Download </span>PDF
-                    </span>
-                  </a>
-                </Button>
-              )
+              <Button asChild size="sm">
+                <a href="/api/resume/stock.pdf" download={r.pdfName}>
+                  <Download />
+                  <span>
+                    <span className="max-sm:hidden">Download </span>PDF
+                  </span>
+                </a>
+              </Button>
             )}
             {s.exists && (
               <Button asChild variant="ghost" size="sm">
@@ -385,15 +381,27 @@ export function ResumePage() {
       ) : (
         <WorkspaceBody
           asideWidth="pane"
-          className={cn(lead && "max-lg:[&>aside]:order-first max-lg:[&>aside]:border-t-0")}
+          className={cn(lead && "max-lg:[&>aside]:order-first max-lg:[&>aside]:border-t-0", s.error && "max-lg:[&>div:first-child]:flex-none")}
           aside={
             <div className="lg:sticky lg:top-[calc(3rem+1px)] lg:max-h-[calc(var(--app-h)-3rem-1px)] lg:overflow-y-auto">
               {status === "failed" ? (
-                <Failed r={r} />
+                <>
+                  <Failed r={r} />
+                  <WorkspaceSection title="Import another resume">
+                    <Upload compact limits={r.limits} submit="Convert" busy={sending} onSubmit={start} />
+                  </WorkspaceSection>
+                </>
               ) : status === "running" ? (
                 <Running r={r} />
               ) : ready ? (
                 <Draft r={r} />
+              ) : s.error ? (
+                <>
+                  <WorkspaceSection title="Import a resume">
+                    <Upload compact limits={r.limits} submit="Convert" busy={sending} onSubmit={start} />
+                  </WorkspaceSection>
+                  <Notes r={r} />
+                </>
               ) : s.exists ? (
                 <>
                   <Notes r={r} />
@@ -406,10 +414,7 @@ export function ResumePage() {
                   </div>
                 </>
               ) : (
-                <WorkspaceSection
-                  title="Import your resume"
-                  description="Upload whatever you have. An agent writes it on the app's Typst template, keeping every fact as your files give it, and you review the result before it is used."
-                >
+                <WorkspaceSection title="Import your resume" description="Upload a resume or project notes. Review the draft before it is used.">
                   <Upload limits={r.limits} submit="Convert to a resume" busy={sending} onSubmit={start} />
                   <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-4 text-sm text-fg-muted">
                     <FileText className="size-4 shrink-0 text-fg-subtle" />
@@ -425,7 +430,7 @@ export function ResumePage() {
                   </div>
                 </WorkspaceSection>
               )}
-              {(lead || !s.exists) && (
+              {(lead || (!s.exists && !s.error)) && (
                 <div className={cn(lead && "max-lg:hidden")}>
                   <Notes r={r} />
                 </div>
@@ -457,9 +462,14 @@ export function ResumePage() {
                 </Button>
               }
             >
-              <pre role="alert" className="max-w-[56rem] overflow-x-auto font-mono text-xs whitespace-pre-wrap text-fg">
-                {s.error}
-              </pre>
+              <p role="alert" className="max-w-[56rem] text-sm break-words text-fg">
+                {s.error.split("\n")[0]}
+              </p>
+              {s.error.includes("\n") && (
+                <Disclosure summary="Compiler output" className="mt-3">
+                  <pre className="max-w-[56rem] overflow-x-auto font-mono text-xs whitespace-pre-wrap text-fg">{s.error}</pre>
+                </Disclosure>
+              )}
             </WorkspaceSection>
           ) : s.exists ? (
             <Viewer>

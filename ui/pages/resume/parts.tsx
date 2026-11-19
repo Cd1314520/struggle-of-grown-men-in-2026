@@ -1,6 +1,6 @@
 import { FileText, FileUp, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button, Field, Skeleton, Textarea } from "../../components/ui";
+import { Button, Disclosure, Field, Skeleton, Textarea } from "../../components/ui";
 import { cn } from "../../lib/cn";
 
 export function Sheets({ src, pages, version, pdf, label }: { src: string; pages: number | null; version: string; pdf: string; label: string }) {
@@ -143,16 +143,18 @@ export function Upload({
           These come to {size(total)}; the limit is {size(limits.bytes)} together.
         </p>
       )}
-      <Field label="Note for the agent (optional)">
-        <Textarea
-          placeholder="Keep it to one page; lead with the backend work; leave out the 2019 internship."
-          value={note}
-          onChange={e => {
-            setNote(e.target.value);
-          }}
-          rows={compact ? 2 : 3}
-        />
-      </Field>
+      <Disclosure summary="Instructions for the agent (optional)" inset={false}>
+        <Field label="Instructions">
+          <Textarea
+            placeholder="Keep it to one page; lead with the backend work; leave out the 2019 internship."
+            value={note}
+            onChange={e => {
+              setNote(e.target.value);
+            }}
+            rows={compact ? 2 : 3}
+          />
+        </Field>
+      </Disclosure>
       <Button type="submit" variant="primary" icon={<FileUp />} loading={busy} disabled={!files.length || tooBig || busy} className="self-start">
         {submit}
       </Button>

@@ -133,7 +133,13 @@ export function CommandPalette() {
             </div>
             <Command.List className="max-h-[min(60vh,420px)] overflow-y-auto p-1.5">
               <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">
-                {q.trim().length < 2 ? "Type to search." : searching ? "Searching…" : "No matches."}
+                {q.trim().length === 0
+                  ? "Search jobs and pages, or type a command."
+                  : q.trim().length < 2
+                    ? "Keep typing to search jobs."
+                    : searching
+                      ? "Searching…"
+                      : "No matches."}
               </Command.Empty>
               {!!jobs?.length && term.length >= 2 && (
                 <Command.Group heading="Jobs" className={groupClass}>
@@ -155,60 +161,64 @@ export function CommandPalette() {
                   ))}
                 </Command.Group>
               )}
-              <Command.Group heading="Actions" className={groupClass}>
-                <Item
-                  value="add a posting url"
-                  icon={<Plus />}
-                  onSelect={() => {
-                    close();
-                    setAddOpen(true);
-                  }}
-                >
-                  Add a posting
-                </Item>
-                <Item
-                  value="scan job boards now"
-                  icon={<RefreshCw />}
-                  onSelect={() => {
-                    run("scan", "Scan started");
-                  }}
-                >
-                  Scan job boards now
-                </Item>
-                <Item
-                  value="check mail for replies inbox"
-                  icon={<Mail />}
-                  onSelect={() => {
-                    run("track", "Checking mail");
-                  }}
-                >
-                  Check mail for replies
-                </Item>
-                <Item
-                  value="find new companies to watch discover"
-                  icon={<Radar />}
-                  onSelect={() => {
-                    run("discover", "Looking for new companies");
-                  }}
-                >
-                  Find new companies to watch
-                </Item>
-              </Command.Group>
-              <Command.Group heading="Go to" className={groupClass}>
-                {NAV.map(n => (
+              {!!q.trim() && (
+                <Command.Group heading="Actions" className={groupClass}>
                   <Item
-                    key={n.page}
-                    value={`go ${n.label}`}
-                    icon={<n.icon strokeWidth={1.75} />}
+                    value="add a posting url"
+                    icon={<Plus />}
                     onSelect={() => {
-                      go(n.page);
+                      close();
+                      setAddOpen(true);
                     }}
-                    hint={<GoHint item={n} summary={summary} />}
                   >
-                    {n.label}
+                    Add a posting
                   </Item>
-                ))}
-              </Command.Group>
+                  <Item
+                    value="scan job boards now"
+                    icon={<RefreshCw />}
+                    onSelect={() => {
+                      run("scan", "Scan started");
+                    }}
+                  >
+                    Scan job boards now
+                  </Item>
+                  <Item
+                    value="check mail for replies inbox"
+                    icon={<Mail />}
+                    onSelect={() => {
+                      run("track", "Checking mail");
+                    }}
+                  >
+                    Check mail for replies
+                  </Item>
+                  <Item
+                    value="find new companies to watch discover"
+                    icon={<Radar />}
+                    onSelect={() => {
+                      run("discover", "Looking for new companies");
+                    }}
+                  >
+                    Find new companies to watch
+                  </Item>
+                </Command.Group>
+              )}
+              {!!q.trim() && (
+                <Command.Group heading="Go to" className={groupClass}>
+                  {NAV.map(n => (
+                    <Item
+                      key={n.page}
+                      value={`go ${n.label}`}
+                      icon={<n.icon strokeWidth={1.75} />}
+                      onSelect={() => {
+                        go(n.page);
+                      }}
+                      hint={<GoHint item={n} summary={summary} />}
+                    >
+                      {n.label}
+                    </Item>
+                  ))}
+                </Command.Group>
+              )}
               {q.trim() && (
                 <Command.Group heading="Theme" className={groupClass}>
                   {(

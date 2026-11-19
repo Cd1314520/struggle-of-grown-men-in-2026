@@ -210,48 +210,50 @@ export function FocusPane({
 
   return (
     <div className="@container/pane flex h-full min-h-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
-        <a
-          href={href("questions")}
-          aria-label="Back to all questions"
-          onClick={ev => {
-            ev.preventDefault();
-            onBack();
-          }}
-          className="mr-1 flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-fg lg:hidden"
-        >
-          <ArrowLeft className="size-4.5" />
-        </a>
-        <Tooltip content="Previous" shortcut="K">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Previous question"
-            disabled={index === 0}
-            onClick={() => {
-              onMove(-1);
+      {total > 1 && (
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
+          <a
+            href={href("questions")}
+            aria-label="Back to all questions"
+            onClick={ev => {
+              ev.preventDefault();
+              onBack();
             }}
+            className="mr-1 flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-fg lg:hidden"
           >
-            <ChevronUp />
-          </Button>
-        </Tooltip>
-        <Tooltip content="Next" shortcut="J">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Next question"
-            disabled={index >= total - 1}
-            onClick={() => {
-              onMove(1);
-            }}
-          >
-            <ChevronDown />
-          </Button>
-        </Tooltip>
-        <span className="tabular ml-1 text-sm whitespace-nowrap text-fg-muted">
-          {(index + 1).toLocaleString()} <span className="text-fg-subtle">of</span> {total.toLocaleString()}
-        </span>
-      </header>
+            <ArrowLeft className="size-4.5" />
+          </a>
+          <Tooltip content="Previous" shortcut="K">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous question"
+              disabled={index === 0}
+              onClick={() => {
+                onMove(-1);
+              }}
+            >
+              <ChevronUp />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Next" shortcut="J">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next question"
+              disabled={index >= total - 1}
+              onClick={() => {
+                onMove(1);
+              }}
+            >
+              <ChevronDown />
+            </Button>
+          </Tooltip>
+          <span className="tabular ml-1 text-sm whitespace-nowrap text-fg-muted">
+            {(index + 1).toLocaleString()} <span className="text-fg-subtle">of</span> {total.toLocaleString()}
+          </span>
+        </header>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div key={group.key} className="flex w-full max-w-3xl animate-in flex-col gap-7 px-4 pt-6 pb-8 sm:px-6 lg:pt-10">
@@ -286,7 +288,7 @@ export function FocusPane({
 
           <div className="flex flex-col gap-3">
             {group.kind === "question" && (
-              <label className="flex cursor-pointer items-start gap-2.5 pb-1 text-sm text-fg" title="Also answers matching parked questions, at any employer">
+              <label className="flex cursor-pointer items-start gap-2.5 pb-1 text-sm text-fg">
                 <Checkbox
                   className="mt-0.5"
                   checked={keep}
@@ -295,7 +297,18 @@ export function FocusPane({
                     setKeep(v === true);
                   }}
                 />
-                <span>{many ? `Answer all ${group.jobs.length} (${employers(group)}) and save to my answers` : "Save to my answers"}</span>
+                <span>
+                  {many
+                    ? keep
+                      ? `Answer all ${group.jobs.length} applications at ${employers(group)} and save for reuse elsewhere`
+                      : `This application only (${group.jobs.length} at ${employers(group)} are waiting)`
+                    : keep
+                      ? "Also save to my answers for reuse at other employers"
+                      : "This application only"}
+                  {(group.why === "agreement" || group.why === "sensitive_id") && (
+                    <span className="mt-1 block text-fg-muted">Agreements and sensitive ID answers start as application-only.</span>
+                  )}
+                </span>
               </label>
             )}
             {opts.length > 0 && (
@@ -333,9 +346,11 @@ export function FocusPane({
                 className="min-h-0 resize-none border-0 bg-transparent shadow-none hover:border-0 focus:ring-0"
               />
               <div className="flex items-center justify-end gap-1.5 px-2 pb-2">
-                <Button variant="ghost" size="sm" disabled={busy || total < 2} onClick={onSkip}>
-                  Skip
-                </Button>
+                {total > 1 && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={onSkip}>
+                    Skip
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
@@ -347,7 +362,7 @@ export function FocusPane({
                   }}
                   className="max-lg:[&_kbd]:hidden @max-xl/pane:[&_kbd]:hidden"
                 >
-                  Save and next
+                  {total > 1 ? "Save and next" : "Save answer"}
                 </Button>
               </div>
             </div>

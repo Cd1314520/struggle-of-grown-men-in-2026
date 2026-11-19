@@ -1,13 +1,12 @@
 import { Menu as MenuIcon, Plus, Search, WifiOff } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Toaster } from "sonner";
-import { useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { typing, useHotkeys } from "../../lib/hotkeys";
 import { useOnline } from "../../lib/live";
 import { href, navigate, useRoute } from "../../lib/router";
 import { useTheme } from "../../lib/theme";
-import { Count, Sheet } from "../ui";
+import { Sheet } from "../ui";
 import { AddPostingDialog } from "./add-posting";
 import { CommandPalette } from "./command-palette";
 import { NAV, navItem, TABS } from "./nav";
@@ -17,19 +16,16 @@ import { useShell } from "./state";
 
 function TabBar() {
   const { page } = useRoute();
-  const { data: s } = useSummary();
   const { setMenuOpen } = useShell();
-  const onMenu = !TABS.includes(page);
-  const behind = s ? NAV.filter(n => !TABS.includes(n.page)).reduce((sum, n) => sum + (n.badge?.(s)?.value ?? 0), 0) : 0;
+  const onMore = !TABS.includes(page);
   return (
     <nav
       aria-label="Sections"
-      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
       {TABS.map(p => {
         const item = navItem(p);
         if (!item) return null;
-        const badge = s && item.badge?.(s);
         const on = page === p;
         return (
           <a
@@ -41,24 +37,20 @@ function TabBar() {
           >
             <item.icon className="size-5" strokeWidth={on ? 2 : 1.75} />
             {item.label}
-            {badge && badge.value > 0 && (
-              <Count value={badge.value} tone={badge.tone} badge className="absolute top-1 left-[calc(50%+6px)] ring-2 ring-surface" />
-            )}
           </a>
         );
       })}
       <button
         type="button"
         aria-label="More"
-        aria-description={behind ? `${behind.toLocaleString()} waiting on you` : undefined}
+        aria-current={onMore ? "page" : undefined}
         onClick={() => {
           setMenuOpen(true);
         }}
-        className={cn("relative flex h-14 flex-col items-center justify-center gap-1 text-2xs font-medium", onMenu ? "text-fg" : "text-fg-muted")}
+        className={cn("relative flex h-14 flex-col items-center justify-center gap-1 text-2xs font-medium", onMore ? "text-fg" : "text-fg-muted")}
       >
-        <MenuIcon className="size-5" strokeWidth={onMenu ? 2 : 1.75} />
+        <MenuIcon className="size-5" strokeWidth={onMore ? 2 : 1.75} />
         More
-        <Count value={behind} tone="warning" badge className="absolute top-1 left-[calc(50%+6px)] ring-2 ring-surface" />
       </button>
     </nav>
   );
@@ -170,7 +162,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         open={shell.menuOpen}
         onOpenChange={shell.setMenuOpen}
         side="left"
-        title="Navigation"
+        title="More"
         className="bg-canvas pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
       >
         <SidebarContent

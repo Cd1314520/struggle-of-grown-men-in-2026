@@ -1,7 +1,7 @@
 import { ArrowUpRight, Bot, Hand, MailWarning } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityResult, Summary } from "../../../src/api-types";
-import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Segments, SkeletonRows, Workspace } from "../../components/ui";
+import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { host, num, plural } from "../../lib/format";
 import { href, setParams, useRoute } from "../../lib/router";
@@ -165,20 +165,21 @@ export function Highlights({ head }: { head: ActivityHead }) {
 
   return (
     <Workspace
-      bar={activityBar(head, {
-        segments: (
-          <Segments
-            aria-label="Show"
+      bar={activityBar(
+        head,
+        rows.length > 0 || filter !== "all" ? (
+          <Select
+            aria-label="Show activity"
             value={filter}
             onValueChange={v => {
               setParams({ kind: v === "all" ? null : v });
             }}
-            segments={(Object.keys(KIND_FILTERS) as KindFilter[]).map(k => ({ value: k, label: KIND_FILTERS[k].label }))}
+            options={(Object.keys(KIND_FILTERS) as KindFilter[]).map(k => ({ value: k, label: KIND_FILTERS[k].label }))}
           />
-        ),
-      })}
+        ) : undefined,
+      )}
       notice={<Waiting s={head.summary} />}
-      footer={rows.length > 0 && <LoadOlder more={q.hasNextPage} loading={loadingOlder || q.isFetchingNextPage} onLoad={() => void loadOlder()} />}
+      footer={rows.length > 0 && q.hasNextPage && <LoadOlder loading={loadingOlder || q.isFetchingNextPage} onLoad={() => void loadOlder()} />}
       bodyRole="table"
       bodyLabel="Highlights"
     >

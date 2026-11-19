@@ -1,7 +1,5 @@
 import { ArrowRight, Inbox, MessageCircleWarning } from "lucide-react";
 import { Fragment, useRef } from "react";
-import type { Summary } from "../../../src/api-types";
-import { SENT } from "../../../src/status";
 import {
   Button,
   CompanyMark,
@@ -12,14 +10,12 @@ import {
   ListNotice,
   Pagination,
   SearchInput,
-  Segments,
-  Select,
   SkeletonRows,
   Time,
   Workspace,
-  WorkspaceStrip,
 } from "../../components/ui";
-import { ListDetail, NoMatch, useOpenRecord } from "../../components/list";
+import { ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
+import type { ListChoiceSet } from "../../components/list/controls";
 import { useSummary } from "../../lib/api";
 import { date, place, plural, unent } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
@@ -44,20 +40,6 @@ const EMPTY: Record<string, readonly [title: string, description?: string]> = {
   closed: ["Nothing closed"],
 };
 
-function Kpis({ counts }: { counts: Summary["counts"] | undefined }) {
-  const n = (s: string) => counts?.[s] ?? 0;
-  const sent = SENT.reduce((sum, s) => sum + n(s), 0),
-    replied = n("interview") + n("offer") + n("rejected_by_company");
-  return (
-    <WorkspaceStrip
-      items={[
-        { label: "Replied", value: counts ? replied.toLocaleString() : "–", ...(sent ? { hint: `of ${sent.toLocaleString()} sent` } : {}) },
-        ...(n("offer") > 0 ? [{ label: "Offers", value: n("offer").toLocaleString() }] : []),
-      ]}
-    />
-  );
-}
-
 export function ApplicationsPage() {
   const lp = useListParams();
   const { data: summary } = useSummary();
@@ -68,17 +50,35 @@ export function ApplicationsPage() {
   const compact = openId !== null && wide;
 
   const groups = data?.groups ?? [];
-  const segments = [
-    { value: "all", label: "All", count: groups.reduce((t, g) => t + g.count, 0) },
-    ...groups
-      .filter(g => g.key !== "offer" || g.count > 0)
-      .map(g => ({ value: g.key, label: g.label, count: g.count, tone: g.key === "your_move" || g.key === "quiet" ? ("warning" as const) : undefined })),
-  ];
   const segment = lp.group ?? "all";
-  const headed = !lp.group && !lp.sort;
+  const headed = !lp.group && !lp.sort && new Set(rows.map(row => row.group)).size > 1;
   const labelOf = new Map(groups.map(g => [g.key, g]));
   const empty = EMPTY[segment];
   const quiet = groups.find(g => g.key === "quiet")?.count ?? 0;
+  const groupChoices: ListChoiceSet = {
+    label: "Segments",
+    value: segment,
+    options: [
+      { value: "all", label: "All", count: groups.reduce((total, group) => total + group.count, 0) },
+      ...groups.map(g => ({
+        value: g.key,
+        label: g.label,
+        count: g.count,
+        tone: g.key === "your_move" || g.key === "quiet" ? ("warning" as const) : undefined,
+      })),
+    ],
+    onChange: value => {
+      lp.setGroup(value === "all" ? null : value);
+    },
+  };
+  const sortChoices: ListChoiceSet = {
+    label: "Sort",
+    value: lp.sort ?? "default",
+    options: SORTS,
+    onChange: value => {
+      lp.setSort(value === "default" ? null : value);
+    },
+  };
 
   const list = (
     <Workspace
@@ -100,26 +100,16 @@ export function ApplicationsPage() {
             aria-label="Search applications"
           />
         ),
-        controls: (
-          <Select
-            prefix="Sort"
-            collapse
-            value={lp.sort ?? "default"}
-            onValueChange={v => {
-              lp.setSort(v === "default" ? null : v);
-            }}
-            options={SORTS}
-          />
-        ),
-        segments: (
-          <Segments
-            aria-label="Segments"
-            value={segment}
-            onValueChange={v => {
-              lp.setGroup(v === "all" ? null : v);
-            }}
-            segments={segments}
-          />
+        controls: data && <ListViewMenu lp={lp} views={[groupChoices]} sort={sortChoices} selection={lp.group ? labelOf.get(lp.group)?.label : undefined} />,
+        actions: wide && !compact && (
+          <div className="flex items-center gap-1">
+            <Button asChild variant="link" size="sm" className="px-2 touch:px-2">
+              <a href="#pipeline">Pipeline</a>
+            </Button>
+            <Button asChild variant="link" size="sm" className="px-2 touch:px-2">
+              <a href="#archive/held">Archive</a>
+            </Button>
+          </div>
         ),
       }}
       notice={
@@ -149,21 +139,13 @@ export function ApplicationsPage() {
           </ListNotice>
         )
       }
-      strip={wide && !compact && <Kpis counts={summary?.counts} />}
       footer={data && <Pagination variant="footer" noun="applications" offset={data.offset} limit={data.limit} total={data.total} onChange={record.setPage} />}
     >
       {!data ? (
         <SkeletonRows rows={10} />
       ) : rows.length === 0 ? (
-        lp.q ? (
-          <NoMatch
-            noun="applications"
-            q={lp.q}
-            filtered={false}
-            onClear={() => {
-              lp.setSearch("");
-            }}
-          />
+        lp.q || lp.filters.length > 0 ? (
+          <NoMatch noun="applications" q={lp.q} filtered={lp.filters.length > 0} onClear={lp.clear} />
         ) : (
           <EmptyState icon={<Inbox />} title={empty?.[0] ?? "Nothing here"} description={empty?.[1]} className="pt-24" />
         )

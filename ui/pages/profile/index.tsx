@@ -9,13 +9,11 @@ import {
   ListBody,
   ListNotice,
   Markdown,
-  SearchInput,
-  SectionNav,
-  Skeleton,
-  StatusDot,
   Textarea,
+  SearchInput,
+  Select,
+  Skeleton,
   Workspace,
-  WorkspaceBody,
   WorkspaceSection,
 } from "../../components/ui";
 import { cn } from "../../lib/cn";
@@ -26,7 +24,7 @@ import { href, navigate, useRoute } from "../../lib/router";
 import { pageScroller, scrollPageTop } from "../../lib/scroller";
 import { CodeView } from "./code";
 import { boardsOf, useBoards, type Board } from "./companies";
-import { draftStore, needsFilling, PLACEHOLDER, PROFILE_DESC } from "./files";
+import { draftStore, needsFilling, PROFILE_DESC } from "./files";
 import { blocksOf, outline } from "./outline";
 import { rubricOf, RubricView } from "./rubric";
 
@@ -182,7 +180,6 @@ function FileView({ file }: { file: string }) {
   useHotkeys([{ key: "mod+s", inFields: true, run: () => void save() }, !editing && text !== undefined && !boards && { key: "e", run: editHere }]);
 
   const desc = PROFILE_DESC[file];
-  const todo = !editing && !!text?.includes(PLACEHOLDER);
   const head: Head = {
     title: label(file),
     description: (
@@ -219,11 +216,7 @@ function FileView({ file }: { file: string }) {
         </>
       )
     ),
-    notice: todo && (
-      <ListNotice tone="warning" icon={<TriangleAlert />}>
-        Still has <code className="font-mono text-xs">{PLACEHOLDER}</code> placeholders.
-      </ListNotice>
-    ),
+    notice: null,
   };
   if (boards && !editing) return <Companies boards={boards} edit={edit} head={head} />;
   return (
@@ -329,18 +322,15 @@ export function ProfilePage() {
   const { parts } = useRoute();
   const files = s?.profileFiles ?? [];
   const problems = s?.profileProblems ?? [];
-  const file = files.find(f => f === parts[0]) ?? files.find(f => needsFilling(problems, f)) ?? files[0];
+  const file = files.find(f => f === parts[0]) ?? files.find(f => f === "targets.md") ?? files.find(f => needsFilling(problems, f)) ?? files[0];
   const [leaving, setLeaving] = useState<string | null>(null);
-  const nav = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const on = nav.current?.querySelector<HTMLElement>("[aria-current]");
-    const strip = on?.parentElement;
-    if (!on || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    const left = on.offsetLeft - strip.offsetLeft;
-    if (left < strip.scrollLeft || left + on.offsetWidth > strip.scrollLeft + strip.clientWidth)
-      strip.scrollLeft = left - (strip.clientWidth - on.offsetWidth) / 2;
-  }, [file, files.length]);
+  const requestFile = (next: string) => {
+    if (next === file) return;
+    const to = href("profile", next);
+    if (file && draftStore.unsaved(file)) setLeaving(to);
+    else navigate(to);
+  };
 
   useEffect(() => {
     const onClick = (ev: MouseEvent) => {
@@ -357,42 +347,33 @@ export function ProfilePage() {
     };
   }, [file]);
 
-  const fileNav = (
-    <div ref={nav}>
-      <SectionNav
-        label="Profile files"
-        value={file ?? null}
-        items={files.map(f => ({
-          key: f,
-          href: href("profile", f),
-          label: (
-            <span className="flex items-center gap-2">
-              {label(f)}
-              {needsFilling(problems, f) && <StatusDot tone="warning" />}
-            </span>
-          ),
+  const filePicker = (
+    <div className="flex items-center gap-2">
+      <span className="hidden text-xs font-medium text-fg-muted sm:inline">Document</span>
+      <Select
+        value={file ?? ""}
+        aria-label="Profile document"
+        onValueChange={requestFile}
+        options={files.map(f => ({
+          value: f,
+          label: `${label(f)}${needsFilling(problems, f) ? " · Needs attention" : ""}`,
         }))}
+        className="w-44 max-sm:w-40"
       />
     </div>
   );
 
   return (
-    <Workspace
-      className="max-lg:[&>:first-child]:border-b-0"
-      bar={{ title: "Profile" }}
-      notice={problems.length > 0 && <SetupNotice problems={problems} files={files} />}
-    >
-      <WorkspaceBody asideSide="left" asideWidth="nav" aside={fileNav}>
-        {!s || !file ? (
-          <div className="space-y-3 px-(--list-x) py-6">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-64 w-full max-w-[56rem]" />
-          </div>
-        ) : (
-          <FileView key={file} file={file} />
-        )}
-      </WorkspaceBody>
+    <Workspace bar={{ title: "Profile", actions: filePicker }} notice={problems.length > 0 && <SetupNotice problems={problems} files={files} />}>
+      {!s || !file ? (
+        <div className="space-y-3 px-(--list-x) py-6">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-64 w-full max-w-[56rem]" />
+        </div>
+      ) : (
+        <FileView key={file} file={file} />
+      )}
       <ConfirmDialog
         open={leaving !== null}
         onOpenChange={o => {

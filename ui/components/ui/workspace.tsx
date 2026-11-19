@@ -120,7 +120,6 @@ export function WorkspaceBar({
 export function Workspace({
   frame = "page",
   bar,
-  strip,
   notice,
   footer,
   loading,
@@ -133,7 +132,6 @@ export function Workspace({
 }: {
   frame?: "page" | "column";
   bar?: WorkspaceBarProps;
-  strip?: ReactNode;
   notice?: ReactNode;
   footer?: ReactNode;
   loading?: boolean;
@@ -156,7 +154,6 @@ export function Workspace({
       )}
     >
       {bar && <WorkspaceBar frame={frame} {...bar} />}
-      {strip}
       {notice}
       <div
         role={bodyRole === "none" ? undefined : bodyRole}
@@ -172,20 +169,6 @@ export function Workspace({
       </div>
       {footer}
     </section>
-  );
-}
-
-export function WorkspaceStrip({ items, className }: { items: readonly { label: ReactNode; value: ReactNode; hint?: ReactNode }[]; className?: string }) {
-  return (
-    <dl className={cn("flex h-12 shrink-0 items-center gap-8 overflow-x-auto border-b border-border px-(--list-x) whitespace-nowrap", className)}>
-      {items.map((s, i) => (
-        <div key={i} className="flex items-baseline gap-2">
-          <dt className="text-sm text-fg-muted">{s.label}</dt>
-          <dd className="tabular text-sm font-semibold text-fg">{s.value}</dd>
-          {s.hint && <dd className="text-xs text-fg-muted">{s.hint}</dd>}
-        </div>
-      ))}
-    </dl>
   );
 }
 

@@ -1,7 +1,9 @@
-import { ListFilter, SearchX } from "lucide-react";
+import { ChevronDown, ListFilter, SearchX, SlidersHorizontal } from "lucide-react";
 import type { ListGroup } from "../../../src/api-types";
-import { Button, EmptyState, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Segments } from "../ui";
+import { Button, EmptyState, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui";
 import { cn } from "../../lib/cn";
+import { setParams } from "../../lib/router";
+import type { Segment } from "../ui";
 
 export function FilterMenu({
   filters,
@@ -67,34 +69,124 @@ export function FilterMenu({
   );
 }
 
-export function GroupSegments({
-  groups,
-  value,
-  onChange,
-  label,
-  className,
-}: {
-  groups: readonly ListGroup[];
-  value: string | null;
-  onChange: (group: string | null) => void;
+export interface ListChoiceSet {
   label: string;
-  className?: string;
+  value: string;
+  options: readonly Segment<string>[];
+  onChange: (value: string) => void;
+}
+
+export function listGroupChoices(groups: readonly ListGroup[], value: string | null, label: string, onChange: (value: string | null) => void): ListChoiceSet {
+  return {
+    label,
+    value: value ?? "all",
+    options: [
+      { value: "all", label: "All", count: groups.reduce((sum, group) => sum + group.count, 0) },
+      ...groups.map(group => ({ value: group.key, label: group.label, count: group.count })),
+    ],
+    onChange: key => {
+      onChange(key === "all" ? null : key);
+    },
+  };
+}
+
+export function ListViewMenu({
+  lp,
+  views,
+  sort,
+  filters = [],
+  selection,
+}: {
+  lp: { filters: readonly string[]; toggleFilter: (key: string) => void };
+  views?: readonly ListChoiceSet[];
+  sort?: ListChoiceSet;
+  filters?: readonly ListGroup[];
+  selection?: string | undefined;
 }) {
-  const total = groups.reduce((n, g) => n + g.count, 0);
-  const segments = [
-    { value: "all", label: "All", count: total },
-    ...groups.filter(g => g.count > 0 || g.key === value).map(g => ({ value: g.key, label: g.label, count: g.count })),
-  ];
+  const active = lp.filters.length;
+  const label = selection ?? "View";
   return (
-    <Segments
-      aria-label={label}
-      value={value ?? "all"}
-      onValueChange={v => {
-        onChange(v === "all" ? null : v);
-      }}
-      segments={segments}
-      {...(className ? { className } : {})}
-    />
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <Button
+          variant="secondary"
+          icon={selection ? undefined : <SlidersHorizontal />}
+          className={cn("max-w-36 gap-1.5 px-2.5 touch:px-2.5", active > 0 && "border-accent/25 bg-accent-soft text-accent-text")}
+        >
+          <span className="truncate">{label}</span>
+          {active > 0 && (
+            <span className="tabular text-xs" aria-label={`${active} active filters`}>
+              {active}
+            </span>
+          )}
+          {selection && <ChevronDown className="size-3.5 shrink-0" />}
+        </Button>
+      </MenuTrigger>
+      <MenuContent aria-label="View options" className="max-h-(--radix-dropdown-menu-content-available-height) w-56 overflow-y-auto">
+        {views
+          ?.filter(view => view.options.length > 1)
+          .map(view => (
+            <ViewChoices key={view.label} {...view} />
+          ))}
+        {filters.length > 0 && (
+          <>
+            <MenuLabel>Filters</MenuLabel>
+            {filters.map(filter => (
+              <MenuItem
+                key={filter.key}
+                role="menuitemcheckbox"
+                aria-checked={lp.filters.includes(filter.key)}
+                checked={lp.filters.includes(filter.key)}
+                count={filter.count > 0 ? filter.count.toLocaleString() : undefined}
+                onSelect={event => {
+                  event.preventDefault();
+                  lp.toggleFilter(filter.key);
+                }}
+              >
+                {filter.label}
+              </MenuItem>
+            ))}
+          </>
+        )}
+        {active > 0 && (
+          <MenuItem
+            onSelect={() => {
+              setParams({ filter: null, page: null });
+            }}
+          >
+            Clear filters
+          </MenuItem>
+        )}
+        {sort && <ViewChoices {...sort} last />}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function ViewChoices({ label, value, options, onChange, last }: ListChoiceSet & { last?: boolean }) {
+  return (
+    <>
+      <MenuLabel>{label}</MenuLabel>
+      {options.map(option => (
+        <MenuItem
+          key={option.value}
+          role="menuitemradio"
+          aria-checked={option.value === value}
+          checked={option.value === value}
+          count={option.count ? option.count.toLocaleString() : undefined}
+          onSelect={() => {
+            if (option.value !== value) onChange(option.value);
+          }}
+        >
+          <span
+            className={cn(option.count && option.tone === "warning" && "text-warning-text", option.count && option.tone === "danger" && "text-danger-text")}
+          >
+            {option.label}
+          </span>
+        </MenuItem>
+      ))}
+      {!last && <MenuSeparator />}
+    </>
   );
 }
 

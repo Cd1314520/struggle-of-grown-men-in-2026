@@ -1,7 +1,7 @@
 // Referrals: who to contact today, and every conversation with its next step and drafts to copy. The app
 // never sends a message and never opens LinkedIn: the owner copies a draft, sends it from their own
 // browser or mail, and marks where the contact stands (src/outreach.ts).
-import { Check, Copy, ExternalLink, Mail, Plus, Trash2, Upload, UserPlus } from "lucide-react";
+import { Copy, ExternalLink, Mail, Plus, Trash2, Upload, UserPlus } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ReferralContact, ReferralsState } from "../../../src/api-types";
@@ -18,12 +18,12 @@ import {
   Input,
   ListBody,
   ListRow,
+  SearchInput,
   Select,
   SkeletonRows,
   Textarea,
   Workspace,
   WorkspaceSection,
-  WorkspaceStrip,
 } from "../../components/ui";
 import { api, refreshAll, useReferrals } from "../../lib/api";
 import { href } from "../../lib/router";
@@ -316,24 +316,24 @@ function UploadExport() {
   );
 }
 
-function Today({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<string, string | number | null>) => void }) {
+function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<string, string | number | null>) => void }) {
   if (!state.people.length && !state.companies.length) return null;
   return (
-    <WorkspaceSection title="Who to contact today" description="People you already know at employers you are applying to, then employers worth a cold message.">
-      <div className="space-y-5">
+    <WorkspaceSection title="Suggested outreach">
+      <div className="space-y-2">
         {state.people.length > 0 && (
           <ListBody label="People you know">
             {state.people.map(p => (
               <ListRow
                 key={p.key}
                 lead={<CompanyMark name={p.company} />}
-                title={`${p.name}, ${p.position}`}
+                title={`${p.name}${p.position ? `, ${p.position}` : ""}`}
                 secondary={<span>{p.company}</span>}
                 gist={p.why}
                 actions={
                   <>
                     {p.url && (
-                      <Button size="icon-sm" variant="ghost" aria-label="Open their profile in your browser" asChild>
+                      <Button size="icon-sm" variant="ghost" aria-label={`Open ${p.name}’s profile in your browser`} asChild>
                         <a href={p.url} target="_blank" rel="noreferrer">
                           <ExternalLink />
                         </a>
@@ -342,7 +342,7 @@ function Today({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<s
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      aria-label="Add as a contact"
+                      aria-label={`Add ${p.name} as a contact`}
                       onClick={() => {
                         onAdd({ name: p.name, company: p.company, title: p.position, profileUrl: p.url, relation: "connection", jobId: p.jobId });
                       }}
@@ -356,15 +356,17 @@ function Today({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<s
           </ListBody>
         )}
         {state.companies.map(co => (
-          <div key={co.key} className="space-y-2 border-b border-border pb-4 last:border-b-0">
+          <div key={co.key} className="space-y-1 border-b border-border py-2 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
               <CompanyMark name={co.company} size="sm" />
               <span className="font-medium text-fg">{co.company}</span>
-              {co.place && <span className="text-sm text-fg-muted">{co.place}</span>}
+              {co.place && co.place !== "Anywhere" && <span className="text-sm text-fg-muted">{co.place}</span>}
               <span className="flex-1" />
               <Button
                 size="sm"
+                variant="ghost"
                 icon={<Plus />}
+                aria-label={`Add contact at ${co.company}`}
                 onClick={() => {
                   onAdd({ company: co.company, jobId: co.job?.id ?? null });
                 }}
@@ -373,10 +375,16 @@ function Today({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<s
               </Button>
             </div>
             <p className="text-sm text-fg-muted">
-              {co.why}
+              {co.kind === "watchlist"
+                ? "Ask about the team and upcoming roles."
+                : co.kind === "prep"
+                  ? "In process · Ask about the team, not for a referral."
+                  : co.kind === "applied"
+                    ? "Applied"
+                    : "Applying"}
               {co.job && (
                 <>
-                  {" "}
+                  {" · "}
                   <a className="text-accent-text hover:underline" href={href("job", co.job.id)}>
                     {co.job.title}
                   </a>
@@ -407,12 +415,17 @@ export function ReferralsPage() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState<Record<string, string | number | null> | null>(null);
   const [checking, setChecking] = useState(false);
-  const due = new Set(state?.due.map(d => d.contactId));
+  const [query, setQuery] = useState("");
+  const filter = query.trim().toLowerCase();
   const contacts = state?.contacts ?? [];
-  const dueContacts = contacts.filter(c => due.has(c.id));
+  const byId = new Map(contacts.map(c => [c.id, c]));
+  const dueContacts = state?.due.flatMap(d => byId.get(d.contactId) ?? []) ?? [];
+  const due = new Set(dueContacts.map(c => c.id));
   const rest = contacts.filter(c => !due.has(c.id));
+  const matches = (c: ReferralContact) => [c.name, c.company, c.title, c.email].some(value => value?.toLowerCase().includes(filter));
   const row = (c: ReferralContact) =>
-    state && (
+    state &&
+    matches(c) && (
       <ContactRow
         key={c.id}
         c={c}
@@ -428,113 +441,108 @@ export function ReferralsPage() {
       loading={isLoading}
       bar={{
         title: "Referrals",
-        count: contacts.length,
+        count: contacts.length || undefined,
         noun: "contacts",
-        hint: "Nothing here sends a message or opens LinkedIn: copy a draft, send it yourself, then mark where the contact stands.",
         actions: (
-          <>
-            {state?.mail.connected && (
-              <Button
-                size="sm"
-                icon={<Mail />}
-                loading={checking}
-                onClick={() => {
-                  setChecking(true);
-                  void api
-                    .checkReferralMail()
-                    .then(r => {
-                      toast.success(`${r.checked} contact(s) checked, ${r.updates} update(s)`);
-                      void refreshAll();
-                    })
-                    .finally(() => {
-                      setChecking(false);
-                    });
-                }}
-              >
-                Check mail
-              </Button>
-            )}
-            <UploadExport />
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<Plus />}
-              onClick={() => {
-                setAdding({});
-              }}
-            >
-              Add contact
-            </Button>
-          </>
+          <Button
+            size="sm"
+            variant="primary"
+            icon={<Plus />}
+            onClick={() => {
+              setAdding({});
+            }}
+          >
+            Add contact
+          </Button>
         ),
       }}
-      strip={
-        state && (
-          <WorkspaceStrip
-            items={[
-              { label: "Due", value: state.due.length },
-              { label: "Invite notes left", value: `${state.notes.left} of ${state.notes.perMonth}`, hint: `${state.notes.limit} characters each` },
-              {
-                label: "Connections",
-                value: state.linkedin.connections.toLocaleString(),
-                hint: state.linkedin.lastExportOn ? `export of ${state.linkedin.lastExportOn}` : "no export yet",
-              },
-            ]}
-          />
-        )
-      }
     >
       {!state ? (
         <SkeletonRows />
       ) : (
         <>
-          <div className="space-y-3 px-(--list-x) pt-4 empty:hidden">
-            {state.problems.length > 0 && (
-              <Callout tone="warning" title="profile/referral.yml needs filling in before drafts appear">
-                <ul className="list-disc pl-5">
-                  {state.problems.map(p => (
-                    <li key={p}>{p}</li>
-                  ))}
-                </ul>
-                <a className="text-accent-text hover:underline" href={href("profile", "referral.yml")}>
-                  Open it in Profile
-                </a>
-              </Callout>
-            )}
-            {state.linkedin.due && (
-              <Callout
-                tone="accent"
-                title={state.linkedin.lastExportOn ? "Time for a fresh LinkedIn export" : "Upload your LinkedIn export"}
-                action={
-                  <Button size="sm" variant="ghost" icon={<ExternalLink />} asChild>
-                    <a href={state.linkedin.exportUrl} target="_blank" rel="noreferrer">
-                      Request it on LinkedIn
-                    </a>
-                  </Button>
-                }
-              >
-                Request a copy of your data (Connections, Invitations and Messages) in your own browser, then upload the zip here. It shows who you know where,
-                and moves contacts on when they accept or reply.
-              </Callout>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b border-border px-(--list-x) py-3 text-sm text-fg-muted">
+            <p>Messages are never sent automatically. Send them yourself.</p>
+            <p>
+              <span className="font-medium text-fg">
+                {state.notes.left} of {state.notes.perMonth}
+              </span>{" "}
+              invite notes left this month
+              <span className="text-fg-subtle"> · {state.notes.limit} characters each</span>
+            </p>
           </div>
-          {dueContacts.length > 0 && (
-            <WorkspaceSection title="Next steps due" count={dueContacts.length} flush>
-              <ListBody label="Contacts">{dueContacts.map(row)}</ListBody>
+          {contacts.length > 0 && (
+            <div className="px-(--list-x) pt-3">
+              <SearchInput className="max-w-xs" aria-label="Search contacts" placeholder="Search contacts" shortcut="" value={query} onValueChange={setQuery} />
+            </div>
+          )}
+          {dueContacts.some(matches) && (
+            <WorkspaceSection title="Next steps due" count={dueContacts.filter(matches).length} flush>
+              <ListBody label="Due contacts">{dueContacts.map(row)}</ListBody>
             </WorkspaceSection>
           )}
-          <Today
-            state={state}
-            onAdd={seed => {
-              setAdding(seed);
-            }}
-          />
-          <WorkspaceSection title="Contacts" count={rest.length} flush>
-            {rest.length ? (
+          {!filter && <Suggestions state={state} onAdd={setAdding} />}
+          {rest.some(matches) && (
+            <WorkspaceSection title="Contacts" count={rest.filter(matches).length} flush>
               <ListBody label="Contacts">{rest.map(row)}</ListBody>
-            ) : (
-              <EmptyState icon={<Check />} title="No other contacts" description="Add someone from today's list, or anyone you find yourself." />
-            )}
+            </WorkspaceSection>
+          )}
+          {filter && contacts.length > 0 && !contacts.some(matches) && <EmptyState title="No matching contacts" />}
+          {contacts.length === 0 && !state.people.length && !state.companies.length && (
+            <EmptyState icon={<UserPlus />} title="No contacts yet" description="Add someone to track outreach and follow-ups." />
+          )}
+          <WorkspaceSection title="Outreach tools">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <p className="text-sm text-fg-muted">
+                  {state.linkedin.lastExportOn
+                    ? `Last LinkedIn export: ${state.linkedin.lastExportOn}${state.linkedin.due ? " · A fresh export is due." : "."}`
+                    : "Import LinkedIn connections, invitations, and replies from your data export."}
+                  {state.linkedin.connections > 0 && ` ${state.linkedin.connections.toLocaleString()} connections.`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <UploadExport />
+                  <Button size="sm" variant="ghost" icon={<ExternalLink />} asChild>
+                    <a href={state.linkedin.exportUrl} target="_blank" rel="noreferrer">
+                      Request export on LinkedIn
+                    </a>
+                  </Button>
+                  {state.mail.connected && (
+                    <Button
+                      size="sm"
+                      icon={<Mail />}
+                      loading={checking}
+                      onClick={() => {
+                        setChecking(true);
+                        void api
+                          .checkReferralMail()
+                          .then(r => {
+                            toast.success(`${r.checked} contact(s) checked, ${r.updates} update(s)`);
+                            void refreshAll();
+                          })
+                          .finally(() => {
+                            setChecking(false);
+                          });
+                      }}
+                    >
+                      Check mail
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {state.problems.length > 0 && (
+                <Callout tone="warning" title="Set up referral drafts">
+                  <ul className="list-disc pl-5">
+                    {state.problems.map(p => (
+                      <li key={p}>{p}</li>
+                    ))}
+                  </ul>
+                  <a className="text-accent-text hover:underline" href={href("profile", "referral.yml")}>
+                    Open it in Profile
+                  </a>
+                </Callout>
+              )}
+            </div>
           </WorkspaceSection>
         </>
       )}

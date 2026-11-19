@@ -2,7 +2,7 @@ import { ArrowRight, CircleCheck, MessageSquareText, Send } from "lucide-react";
 import { useRef } from "react";
 import type { ListResult, ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
-import { ListDetail, NoMatch, useOpenRecord } from "../../components/list";
+import { ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
 import {
   Button,
   CompanyMark,
@@ -12,13 +12,12 @@ import {
   ListRow,
   Pagination,
   SearchInput,
-  Segments,
-  Select,
   SkeletonRows,
   StatusLabel,
   Time,
   Workspace,
 } from "../../components/ui";
+import type { ListChoiceSet } from "../../components/list/controls";
 import { useSummary } from "../../lib/api";
 import { cap, place, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
@@ -104,6 +103,22 @@ export function PipelinePage() {
           ? `Targets are held back: ${summary.targets.describe}`
           : null;
 
+  const stageViews: ListChoiceSet = {
+    label: "Stages",
+    value: group,
+    options: stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null),
+    onChange: key => {
+      setParams({ group: key, page: null, sort: null });
+    },
+  };
+  const sortChoices: ListChoiceSet = {
+    label: "Sort",
+    value: lp.sort ?? "default",
+    options: sortsFor(group),
+    onChange: value => {
+      lp.setSort(value === "default" ? null : value);
+    },
+  };
   const panel = (
     <Workspace
       frame={compact ? "column" : "page"}
@@ -125,26 +140,8 @@ export function PipelinePage() {
             aria-label="Search this stage"
           />
         ),
-        controls: (
-          <Select
-            prefix="Sort"
-            collapse
-            value={lp.sort ?? "default"}
-            onValueChange={v => {
-              lp.setSort(v === "default" ? null : v);
-            }}
-            options={sortsFor(group)}
-          />
-        ),
-        segments: (
-          <Segments
-            aria-label="Stages"
-            value={group}
-            onValueChange={key => {
-              setParams({ group: key, page: null, sort: null });
-            }}
-            segments={stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null, compact || !tablet)}
-          />
+        controls: data && (
+          <ListViewMenu lp={lp} views={[stageViews]} sort={sortChoices} filters={data.filters} selection={lp.group ? stage?.short : undefined} />
         ),
       }}
       notice={
@@ -166,15 +163,8 @@ export function PipelinePage() {
       {!data ? (
         <SkeletonRows rows={8} />
       ) : rows.length === 0 ? (
-        lp.q ? (
-          <NoMatch
-            noun="jobs"
-            q={lp.q}
-            filtered={false}
-            onClear={() => {
-              lp.setSearch("");
-            }}
-          />
+        lp.q || lp.filters.length > 0 ? (
+          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0} onClear={lp.clear} />
         ) : (
           <EmptyState
             icon={group === "applying" ? <Send /> : <CircleCheck />}

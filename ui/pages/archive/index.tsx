@@ -1,7 +1,8 @@
 import { Archive, Ellipsis, RotateCcw } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { FilterMenu, GroupSegments, ListDetail, NoMatch, useOpenRecord } from "../../components/list";
+import { ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import type { ListChoiceSet } from "../../components/list/controls";
 import {
   Button,
   ConfirmDialog,
@@ -12,7 +13,6 @@ import {
   MenuTrigger,
   Pagination,
   SearchInput,
-  Select,
   SkeletonRows,
   Tabs,
   TabsList,
@@ -23,7 +23,7 @@ import { api, refreshAll, useSummary } from "../../lib/api";
 import { plural } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
 import { useMedia, WIDE } from "../../lib/media";
-import { navigate, setParams, useRoute } from "../../lib/router";
+import { navigate, useRoute } from "../../lib/router";
 import { JobDetail } from "../job/detail";
 import { ArchiveRow } from "./row";
 import { thresholdOf } from "../job/model";
@@ -63,9 +63,18 @@ export function ArchivePage() {
   const rows = record.rows;
   const filters = (list?.filters ?? []).filter(f => !(view === "held" && f.key === "top"));
   const sorts = SORTS[view];
-  const segmented = !!list && list.groups.length > 1 && list.total > 0;
   const [emptyTitle, emptyText] = EMPTY[view];
   const tools = list?.all !== 0;
+  const groupChoices: ListChoiceSet = listGroupChoices(list?.groups ?? [], lp.group, "Fit", lp.setGroup);
+  const sortChoices: ListChoiceSet = {
+    label: "Sort",
+    value: lp.sort ?? sorts[0]?.value ?? "",
+    options: sorts,
+    onChange: value => {
+      lp.setSort(value === sorts[0]?.value ? null : value);
+    },
+  };
+  const viewChoices = view === "held" && list?.groups.length && list.groups.length > 1 ? [groupChoices] : [];
 
   const panel = (
     <Tabs
@@ -87,7 +96,7 @@ export function ArchivePage() {
           tabs: (
             <TabsList variant="bar">
               {(["held", "rejected"] as const).map(v => (
-                <TabsTrigger key={v} value={v} count={counts[v]}>
+                <TabsTrigger key={v} value={v} count={counts[v] === 0 ? undefined : counts[v]}>
                   {v === "held" ? "Held" : "Rejected"}
                 </TabsTrigger>
               ))}
@@ -105,27 +114,14 @@ export function ArchivePage() {
               />
             ),
             controls: (
-              <>
-                <FilterMenu
-                  filters={filters}
-                  active={lp.filters}
-                  onToggle={lp.toggleFilter}
-                  onClear={() => {
-                    setParams({ filter: null, page: null });
-                  }}
-                />
-                <Select
-                  prefix="Sort"
-                  collapse
-                  value={lp.sort ?? sorts[0]?.value ?? ""}
-                  onValueChange={v => {
-                    lp.setSort(v === sorts[0]?.value ? null : v);
-                  }}
-                  options={sorts}
-                />
-              </>
+              <ListViewMenu
+                lp={lp}
+                views={viewChoices}
+                sort={sortChoices}
+                filters={filters}
+                selection={lp.group ? list?.groups.find(g => g.key === lp.group)?.label : undefined}
+              />
             ),
-            segments: segmented && <GroupSegments label="Fit" groups={list.groups} value={lp.group} onChange={lp.setGroup} />,
           }),
         }}
         footer={list && <Pagination variant="footer" noun="jobs" offset={list.offset} limit={list.limit} total={list.total} onChange={record.setPage} />}

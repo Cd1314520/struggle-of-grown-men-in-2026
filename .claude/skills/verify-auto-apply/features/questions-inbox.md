@@ -1,20 +1,19 @@
 # Questions inbox
 
-Questions holds every question a filling agent could not answer from the profile, grouped when the same employer asks the same thing, newest posting first under how long ago it opened. One question is open at a time beside the queue: answer it by picking an option or typing; by default the answer is also kept for the answer bank (`profile/answers.md`), which an agent edits to take it in; saving opens the next. Submit confirmations and browser hand-offs are not answered here: a line counts them and links to Pipeline.
-
+Questions holds every question a filling agent could not answer from the profile, grouped when the same employer asks the same thing, newest posting first under how long ago it opened. With one question, the answer form opens directly without a duplicate queue row or previous/next controls; with multiple questions, choose from the queue and answer by option or text. By default the answer is also kept for the answer bank (`profile/answers.md`), which an agent edits to take it in; saving opens the next. Submit confirmations and browser hand-offs are not answered here: a notice counts them and links to Pipeline.
 ## Sub-features
 
-- `inbox-list` the queue (`Opened today`, `This week`, `Older` headings, each row the question, the employer and when it was asked, a count when several applications ask it); the header count; a filter box; the Questions badge in the sidebar.
+- `inbox-list` the queue (`Opened today`, `This week`, `Older` headings, each row the question, the employer and when it was asked, a count when several applications ask it); the header count; a filter box when multiple questions need answering; the Questions badge in the sidebar.
 - `inbox-answer` an answer queues its application to resume; the next question opens (the same application's next one first). Up to 8 fixed options are one-click cards with number keys.
-- `inbox-bank` `checkbox "Also add it to your answers for future applications"`, ticked by default on questions: the answer also goes to every application in its group and is queued in `banked_answers` for the bank agent. Unticked, it stays with this application only.
-- `inbox-elsewhere` other gates are only counted ("1 more waits on you", the kinds named in its tooltip: "1 browser hand-off") with a link to Pipeline's Needs you.
-- `inbox-empty` with no question open the page says "All caught up" and the badge is gone.
+- `inbox-bank` `checkbox "Also save to my answers for reuse at other employers"`, ticked by default on questions: the answer also goes to every application in its group and is queued in `banked_answers` for the bank agent. Unticked, it stays with this application only.
+- `inbox-elsewhere` other gates are only counted ("1 more waits on you", the kinds named in its tooltip: "1 browser hand-off") with a link to Pipeline's Needs you; this notice remains visible when there are no questions.
+- `inbox-empty` with no question open the page says "All caught up" and the badge is gone. If other gates remain, their count and Pipeline link stay visible beside the empty state.
 
 ## How to get to it (user POV)
 
 - "Questions" in the sidebar or the phone's bottom bar, `G` then `Q`, or the Overview's Questions row.
+- `#questions/<group key>` opens one question directly (key from `groups[].key` in `/api/questions`); queue rows use the same route.
 - "Answer all matching in Questions" under a question gate on a job (opens that question).
-- `#questions/<group key>` opens one question (the key is `groups[].key` in `/api/questions`).
 
 ## Driving it with Playwright MCP and curl
 
@@ -23,11 +22,11 @@ Preconditions:
 - Fresh seed, doctor passes, viewport 1440×900.
 - Jobs 2 and 4 approved through the UI (`#review/2` and `#review/4`, `button "Approve A"`) and parked: `curl -s $B/api/questions` lists two groups, kinds `question` and `manual`.
 
-- **See the inbox.** `browser_navigate $B/#questions`, `browser_snapshot`. In `main`: `heading "Questions"` with the count `1`, an `alert` `1 more waits on you` (tooltip `1 browser hand-off`) with `link "Pipeline"` (`#pipeline?group=needs_you`), `searchbox "Filter questions"`, then `navigation "Questions to answer"`: heading row `Opened today 1` and `row "What is your desired annual base salary in USD? Verify Co B just now"`. Beside it `region "Open question"` (the first is open on a desktop; the URL stays `#questions`): a link to the application (`#pipeline/2`), `1 of 1`, `heading "What is your desired annual base salary in USD?"`, `Asked just now`, `On the form` with the context, `textbox "Your answer"`, `button "Skip"` (disabled with one question), `button "Save and next Ctrl ↵"` (disabled while empty), `checkbox "Also add it to your answers for future applications"` (checked), the fold `How answers are reused` and the key strip `J K Move ↵ Type Ctrl ↵ Save Esc Leave the box`. Sidebar `link "Questions 1"`.
-- **Answer it (keyboard).** `browser_press_key` `Enter`: the cursor is in `textbox "Your answer"`. `browser_type` `95000`, `browser_press_key` `Control+Enter`. Toast `Saved, application queued; adding it to your answers`. With nothing left, the page reads `All caught up` (`Nothing is waiting on an answer. …`) and keeps the hand-off alert; the Questions badge is gone.
-- **Answer it (mouse).** On a fresh pair, instead: `browser_type` `textbox "Your answer"` in `region "Open question"`, `browser_click` `button "Save and next Ctrl ↵"`. Same toast and result.
+- **See the inbox.** `browser_navigate $B/#questions`, `browser_snapshot`. With one open question: the count is `1`, the `alert` `1 more waits on you` (tooltip `1 browser hand-off`) links to Pipeline (`#pipeline?group=needs_you`), and the page opens `region "Open question"` directly without a duplicate queue row or search box. Its form has the application link (`#pipeline/2`), `heading "What is your desired annual base salary in USD?"`, `Asked just now`, `On the form` with the context, `textbox "Your answer"`, `button "Save answer Ctrl ↵"` (disabled while empty), `checkbox "Also save to my answers for reuse at other employers"` (checked), the fold `How answers are reused` and the key strip. There is no Skip button, previous/next controls or `1 of 1`; the phone also opens the form directly. `#questions/<group key>` opens the same question form.
+- **Answer it (keyboard).** `browser_press_key` `Enter`: the cursor is in `textbox "Your answer"`. `browser_type` `95000`, `browser_press_key` `Control+Enter`. Toast `Saved, application queued; adding it to your answers`. With nothing left, the page reads `All caught up` and keeps the hand-off alert; the Questions badge is gone.
+- **Answer it (mouse).** On a fresh pair, instead: `browser_type` `textbox "Your answer"` in `region "Open question"`, `browser_click` `button "Save answer Ctrl ↵"`. Same toast and result.
 - **Confirm.** `curl -s $B/api/jobs/2` reaches `"status":"awaiting_submit"` within 2 s; `curl -s $B/api/questions` holds only the `manual` group. `#activity/log` lists `Answered question (bank); queued applications: 2`; Highlights (`#activity`) reads `You answered a question and added it to your answers.`
-- **This application only.** (Fresh seed, job 2 approved.) Type `120000`, `browser_click` the checkbox to untick it, then `button "Save and next Ctrl ↵"`: toast `Saved, application queued`, job 2 reaches `awaiting_submit`, and the log reads `Answered question (application); …`.
+- **This application only.** (Fresh seed, job 2 approved.) Type `120000`, `browser_click` the checkbox to untick it, then `button "Save answer Ctrl ↵"`: toast `Saved, application queued`, job 2 reaches `awaiting_submit`, and the log reads `Answered question (application); …`.
 - **Browser hand-off.** It has no form here; follow the alert's `link "Pipeline"` to Needs you and clear it on `#pipeline/4` (see [fill-gates](./fill-gates.md)).
 - **Empty state.** Once both are cleared they wait at gate 2, and the alert reads `2 submits to confirm also wait on you`. Approve both submissions (`#pipeline/2`, `#pipeline/4`, `button "Approve submission"`), then `browser_navigate $B/#questions`: `All caught up`, no alert, no badge; `curl -s $B/api/questions` is `{"groups":[]}`.
 - **Proof.** Snapshot of the inbox before and after the answer, the toast text, `curl -s $B/api/questions` before and after, `curl -s $B/api/jobs/2`.

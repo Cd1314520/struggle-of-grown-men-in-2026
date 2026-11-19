@@ -46,19 +46,19 @@ export function FullLog({ head }: { head: ActivityHead }) {
   const days = useMemo(() => byDay(q.data?.pages.flatMap(p => p.items) ?? [], e => dayLabel(e.at)), [q.data]);
   const kind = (
     <Select
-      prefix="Kind"
+      aria-label="Filter by event kind"
       value={valid ? shown : "all"}
       onValueChange={v => {
         setParams({ kind: v === "all" ? null : v });
       }}
-      options={[{ value: "all", label: "All" }, ...KINDS.map(k => ({ value: k, label: cap(k) }))]}
+      options={[{ value: "all", label: "All kinds" }, ...KINDS.map(k => ({ value: k, label: cap(k) }))]}
     />
   );
 
   return (
     <Workspace
-      bar={activityBar(head, { controls: kind })}
-      footer={days.length > 0 && <LoadOlder more={q.hasNextPage} loading={q.isFetchingNextPage} onLoad={() => void q.fetchNextPage()} />}
+      bar={activityBar(head, days.length > 0 || valid ? kind : undefined)}
+      footer={days.length > 0 && q.hasNextPage && <LoadOlder loading={q.isFetchingNextPage} onLoad={() => void q.fetchNextPage()} />}
       bodyRole="table"
       bodyLabel="Full log"
     >
