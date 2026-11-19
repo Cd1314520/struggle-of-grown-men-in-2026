@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { serveUi } from "../src/ui";
 
 describe("the web UI", () => {
@@ -10,16 +13,46 @@ describe("the web UI", () => {
     expect(html).toContain('href="/assets/app.css"');
   });
 
-  it("bundles the app into one script the browser can run, and its Tailwind stylesheet", async () => {
-    const res = await serveUi("/assets/app.js");
-    expect(res?.status).toBe(200);
-    expect(res?.headers.get("content-type")).toStartWith("text/javascript");
-    const js = (await res?.text()) ?? "";
-    expect(js).toContain("/api/stream");
-    expect(js).not.toMatch(/^\s*import\s/m);
-    const css = await serveUi("/assets/app.css");
-    expect(css?.headers.get("content-type")).toStartWith("text/css");
-    expect(await css?.text()).toContain("--color-accent");
+  it("bundles the app and its Tailwind stylesheet from a foreign working directory", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "auto-apply-ui-"));
+    const foreignProperty = "--foreign-cwd-regression";
+    try {
+      writeFileSync(join(cwd, "index.html"), `<div class="[${foreignProperty}:1]"></div>`);
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "--eval",
+          String.raw`
+import assert from "node:assert/strict";
+import { serveUi } from ${JSON.stringify(join(import.meta.dir, "../src/ui.ts"))};
+
+const res = await serveUi("/assets/app.js");
+assert.equal(res?.status, 200);
+assert.ok(res.headers.get("content-type")?.startsWith("text/javascript"));
+const js = await res.text();
+assert.ok(js.includes("/api/stream"), "the app bundle should connect to the API stream");
+assert.ok(!/^\s*import\s/m.test(js), "the app bundle should not need separate scripts");
+
+const css = await serveUi("/assets/app.css");
+assert.equal(css?.status, 200);
+assert.ok(css.headers.get("content-type")?.startsWith("text/css"));
+const styles = await css.text();
+assert.ok(styles.includes("--color-accent"), "the stylesheet should include the UI theme");
+assert.ok(/\.sr-only\s*\{/.test(styles), "Tailwind should generate utilities used by the UI");
+assert.ok(!styles.includes(${JSON.stringify(foreignProperty)}), "Tailwind should not generate utilities from the working directory");
+assert.equal(await serveUi("/assets/nothing.js"), null);
+`,
+        ],
+        {
+          cwd,
+          env: { ...process.env, NODE_ENV: "test", AUTO_APPLY_UI: join(import.meta.dir, "../ui") },
+          stderr: "pipe",
+        },
+      );
+      if (child.exitCode !== 0) throw new Error(`UI build scenario failed (${child.exitCode}):\n${child.stderr.toString()}`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   }, 30_000);
 
   it("serves the fonts it ships with", async () => {
@@ -28,9 +61,8 @@ describe("the web UI", () => {
     expect((await font?.arrayBuffer())?.byteLength).toBeGreaterThan(10_000);
   });
 
-  it("leaves every other path to the API", async () => {
+  it("leaves non-asset paths to the API", async () => {
     expect(await serveUi("/api/state")).toBeNull();
     expect(await serveUi("/app.tsx")).toBeNull();
-    expect(await serveUi("/assets/nothing.js")).toBeNull();
   });
 });

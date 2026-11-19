@@ -31,6 +31,7 @@ function build(): Promise<Bundle> {
   building ??= (async () => {
     const built = await Bun.build({
       entrypoints: [join(UI, "app.tsx")],
+      root: UI,
       target: "browser",
       plugins: [tailwind],
       minify: !DEV,

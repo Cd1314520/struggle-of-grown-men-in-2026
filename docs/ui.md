@@ -2,6 +2,8 @@
 
 A React app in `ui/`, bundled by Bun on request (`src/ui.ts`; no build step) with Tailwind CSS v4. The daily workflow has three destinations: **Today** (`#overview`) for the next action, **Review** for approval decisions, and **Applications** for follow-up after sending. **More** holds the other workspaces on both desktop and phone. Keep direct links and the command palette: a user following a question or a failed application shouldn't have to navigate through More first.
 
+Bun uses the UI directory as its build root so Tailwind discovers classes there rather than scanning the server’s working directory.
+
 ## Layout of the code
 
 | Path | What |
