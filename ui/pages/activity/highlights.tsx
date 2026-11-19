@@ -1,7 +1,7 @@
 import { ArrowUpRight, Bot, Hand, MailWarning } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityResult, Summary } from "../../../src/api-types";
-import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { Button, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { host, num, plural } from "../../lib/format";
 import { href, setParams, useRoute } from "../../lib/router";
@@ -24,7 +24,7 @@ function Jobs({ jobs }: { jobs: readonly FeedJob[] }) {
 
 function Boards({ boards }: { boards: readonly FeedBoard[] }) {
   const list = (
-    <ul className="flex flex-col py-0.5 font-mono text-xs leading-5 text-fg-muted">
+    <ul className="pane-caption flex flex-col py-0.5 font-mono">
       {boards.map(b => (
         <li key={b.name} className={cn("break-all", b.lasting && "text-fg")}>
           {`${b.name}: ${b.reason}`}
@@ -41,42 +41,46 @@ function Row({ row }: { row: FeedRow }) {
   const repeats = row.n > 1 && !row.jobs.length && !row.boards.length;
   const many = row.jobs.length > 1;
   const boards = row.boards.length > 1;
-  const named = !many && !!row.job?.company && !row.url && !/https?:\/\//.test(row.text) && row.text.includes(row.job.company);
-  const status = row.kind === "mail" && row.outcome && <JobStatus status={row.outcome} className="ml-2 align-baseline" />;
+  const named = !many && !!row.job?.company && !row.url && !/https?:\/\/|mailto:/i.test(row.text) && row.text.includes(row.job.company);
+  const status = row.kind === "mail" && row.outcome && <JobStatus status={row.outcome} />;
   return (
     <ListRow
       lead={<KindIcon row={row} />}
-      titleLines="none"
-      titleClassName={WEIGHT[row.weight]}
+      titleClassName={cn(WEIGHT[row.weight], "whitespace-normal [overflow-wrap:anywhere]")}
       title={
-        <div className="flex flex-col [&>:first-child]:contents [&>:first-child>button]:order-2 [&>:first-child>button]:self-start">
-          <Clamp lines={2} touchLines={3}>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="pane-body min-w-0">
             {named && row.job ? (
               <a href={href("job", row.job.id)} className="hover:underline hover:underline-offset-2">
-                {row.text}
+                <Linkified text={row.text} />
               </a>
             ) : (
               <Linkified text={row.text} />
             )}
-            {status}
-            {row.url && (
-              <a href={row.url} target="_blank" rel="noopener noreferrer" className="ml-1.5 inline-flex items-center gap-0.5 text-accent-text hover:underline">
-                {host(row.url)}
-                <ArrowUpRight className="size-3.5" />
-              </a>
-            )}
-          </Clamp>
+          </div>
+          {status}
+          {row.url && (
+            <a
+              href={row.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pane-caption inline-flex items-center gap-0.5 text-accent-text hover:underline"
+            >
+              {host(row.url)}
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
           {(many || boards || (!!row.job && !named) || !!row.go) && (
-            <div className="order-1 mt-0.5 flex min-w-0 flex-col gap-1 font-normal touch:-my-2 touch:py-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
               {many ? <Jobs jobs={row.jobs} /> : row.job && !named && <JobLink job={row.job} />}
               {boards && (
                 <>
-                  {row.detail && <p className="text-sm text-fg-muted">{row.detail}</p>}
+                  {row.detail && <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">{row.detail}</p>}
                   <Boards boards={row.boards} />
                 </>
               )}
               {row.go && (
-                <a href={row.go.href} className="text-sm font-medium text-accent-text hover:underline touch:-my-2 touch:py-2">
+                <a href={row.go.href} className="pane-caption font-medium text-accent-text hover:underline touch:py-1">
                   {row.go.label}
                 </a>
               )}
@@ -90,8 +94,14 @@ function Row({ row }: { row: FeedRow }) {
           {repeats && <span title={`${num(row.n)} times this day`}>{`×${num(row.n)}`}</span>}
         </>
       }
-      snippet={!boards && row.detail && <div data-detail>{row.detail}</div>}
-      className="[&_div:has(>[data-detail])]:max-w-none"
+      snippet={
+        !boards &&
+        row.detail && (
+          <Fold label="Show details">
+            <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">{row.detail}</p>
+          </Fold>
+        )
+      }
     />
   );
 }

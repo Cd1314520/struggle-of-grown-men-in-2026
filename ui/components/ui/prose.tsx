@@ -10,7 +10,7 @@ export function Markdown({ text, className }: { text: string; className?: string
 
 const TOKEN = new RegExp(`${MD_LINK.source}|(${BARE_URL.source})`, "g"),
   WEB = /^https?:\/\//;
-export function Linkified({ text, className }: { text: string; className?: string }) {
+export function Linkified({ text, className, fullUrl = false }: { text: string; className?: string; fullUrl?: boolean }) {
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(TOKEN)) {
@@ -26,9 +26,20 @@ export function Linkified({ text, className }: { text: string; className?: strin
           title={to}
           target="_blank"
           rel="noopener noreferrer"
-          className={cn("text-accent-text underline-offset-2 hover:underline", !named && "[overflow-wrap:anywhere]")}
+          className="text-accent-text underline-offset-2 [overflow-wrap:anywhere] hover:underline"
         >
-          {named ? label : shortUrl(to)}
+          {fullUrl && named ? (
+            <>
+              <span className="block">{label}</span>
+              {to}
+            </>
+          ) : named ? (
+            label
+          ) : fullUrl ? (
+            to
+          ) : (
+            shortUrl(to)
+          )}
           <ArrowUpRight aria-hidden className="ml-px inline size-3 align-[-1px]" />
         </a>
       ) : (

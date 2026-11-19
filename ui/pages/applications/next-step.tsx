@@ -47,8 +47,7 @@ export function NextPhrase({ next, short, className }: { next: NextStep; short?:
 
 export function NextLabel({ next, company, className }: { next: NextStep; company: string; className?: string }) {
   return (
-    <span className={className} title={plain(next.label)}>
-      {next.whose === "them" && <span className="text-fg-subtle">Done: </span>}
+    <span className={cn("break-words [overflow-wrap:anywhere]", className)} title={plain(next.label)}>
       {brief(next.label, company)}
     </span>
   );

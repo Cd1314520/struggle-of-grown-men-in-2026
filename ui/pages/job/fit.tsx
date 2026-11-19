@@ -1,8 +1,9 @@
 import { Check, CircleHelp, X } from "lucide-react";
 import type { JobDetail, Summary } from "../../../src/api-types";
-import { Clamp, Disclosure, EmptyState, Properties, Score, Section, Subhead } from "../../components/ui";
+import { Clamp, Disclosure, EmptyState, Score, Section, Subhead } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { checklistOf, groupsOf, itemLabel, practiceOf, tally, type Item, type Phase } from "./model";
+import { AssessmentNotes } from "./overview";
 
 const MARK = {
   no: <X className="size-4 text-danger-text" />,
@@ -22,17 +23,17 @@ function ItemRow({ item }: { item: Item }) {
       <span className="mt-0.5 shrink-0">{MARK[item.answer]}</span>
       <div className="min-w-0 flex-1">
         {item.answer === "yes" ? (
-          <p className="text-sm font-medium text-fg" title={item.statement}>
+          <p className="pane-body font-medium" title={item.statement}>
             {itemLabel(item)}
           </p>
         ) : (
-          <p className="text-sm text-fg">
+          <p className="pane-body">
             <span className="font-medium">{itemLabel(item)}</span>
-            <span className="text-fg-muted">. {item.statement}</span>
+            <span className="pane-caption">. {item.statement}</span>
           </p>
         )}
         {item.evidence ? (
-          <Clamp lines={2} className="mt-1 text-sm text-fg-muted">
+          <Clamp lines={2} className="pane-caption mt-1">
             {weight}
             <span aria-hidden className="mx-1.5 text-fg-subtle">
               ·
@@ -40,7 +41,7 @@ function ItemRow({ item }: { item: Item }) {
             {item.evidence}
           </Clamp>
         ) : (
-          <p className="mt-1 text-sm">{weight}</p>
+          <p className="pane-caption mt-1">{weight}</p>
         )}
       </div>
     </li>
@@ -50,13 +51,13 @@ function ItemRow({ item }: { item: Item }) {
 function Passed({ items }: { items: Item[] }) {
   return (
     <Disclosure summary={`Passed ${items.length} must-pass ${items.length === 1 ? "check" : "checks"}`} className="py-3">
-      <ul className="flex flex-col gap-1.5">
+      <ul className="pane-body flex flex-col gap-1.5 [overflow-wrap:anywhere]">
         {items.map(i => (
           <li key={i.key} className="flex items-start gap-2" title={i.statement}>
             <Check className="mt-0.5 size-4 shrink-0 text-success-text" />
-            <span className="min-w-0">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
               <span className="text-fg">{itemLabel(i)}</span>
-              {i.evidence && <span className="text-fg-muted">: {i.evidence}</span>}
+              {i.evidence && <span className="pane-caption">: {i.evidence}</span>}
             </span>
           </li>
         ))}
@@ -119,62 +120,97 @@ function PracticeEvidence({ job, targets }: { job: JobDetail; targets: Summary["
   const repeats = p.rows.some(
     ([, value, evidence]) => reason.includes(value.toLowerCase()) || (!!evidence && reason.includes(evidence.toLowerCase().slice(0, 40))),
   );
+  const evidence =
+    p.rows.length > 0 ? (
+      <div className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+        {p.rows.map(([label, value, detail]) => (
+          <div key={label} className="flex flex-col gap-0.5">
+            <span className="pane-caption">{label}</span>
+            <span className="pane-body">{value}</span>
+            {detail && <p className="pane-caption">{detail}</p>}
+          </div>
+        ))}
+      </div>
+    ) : null;
+  const reasonText = !repeats ? <p className="pane-caption [overflow-wrap:anywhere]">{p.reason}</p> : null;
+  if (p.qualifies)
+    return (
+      <Disclosure summary={`Practice eligibility: ${p.verdict}`} inset={false}>
+        <div className="flex flex-col gap-3">
+          {reasonText}
+          {evidence}
+        </div>
+      </Disclosure>
+    );
   return (
     <Section title="Practice eligibility">
-      <p className="text-base text-fg">
-        <span className="font-semibold">{p.verdict}.</span>
-        {!repeats && ` ${/[.)]$/.test(p.reason) ? p.reason : `${p.reason}.`}`}
-      </p>
-      {p.rows.length > 0 && (
-        <Properties
-          className="mt-4"
-          items={p.rows.map(
-            ([label, value, evidence]) =>
-              [
-                label,
-                <div key={label}>
-                  <span className="text-fg">{value}</span>
-                  {evidence && <p className="mt-0.5 text-fg-muted">{evidence}</p>}
-                </div>,
-              ] as const,
-          )}
-        />
-      )}
+      <div className="flex flex-col gap-3">
+        <p className="pane-body font-medium">{p.verdict}</p>
+        {reasonText}
+        {evidence && (
+          <Disclosure summary="Evidence" inset={false}>
+            {evidence}
+          </Disclosure>
+        )}
+      </div>
     </Section>
   );
 }
 
-export function Fit({ job, phase, targets, threshold }: { job: JobDetail; phase: Phase; targets: Summary["targets"]; threshold: number | null }) {
+export function Fit({
+  job,
+  phase,
+  targets,
+  threshold,
+  includeNotes,
+}: {
+  job: JobDetail;
+  phase: Phase;
+  targets: Summary["targets"];
+  threshold: number | null;
+  includeNotes: boolean;
+}) {
   const items = checklistOf(job);
   const here = items.filter(i => i.phase === phase),
     other = items.filter(i => i.phase !== phase);
+  const notes = includeNotes && <AssessmentNotes rationale={job.rationale} concerns={job.concerns} />;
   if (job.score == null && !items.length)
     return (
-      <div className="flex flex-col gap-8">
-        <EmptyState title="Not scored yet" description="The checklist shows here once the job is assessed." className="py-10" />
+      <div className="flex flex-col gap-8 [overflow-wrap:anywhere]">
+        <div className="flex flex-col gap-3">
+          <EmptyState title="Not scored yet" description="The fit assessment appears here once the job is assessed." className="py-6" />
+          {threshold != null && (
+            <p className="pane-caption">
+              Needs {threshold} to meet the {phase} threshold.
+            </p>
+          )}
+        </div>
+        {notes}
         <PracticeEvidence job={job} targets={targets} />
       </div>
     );
   const t = tally(here),
     o = tally(other);
   return (
-    <div className="flex flex-col gap-8">
-      <p className="text-sm text-fg-muted">
-        {here.length ? (
-          <>
-            <span className="tabular font-medium text-fg">{t.points}</span> of <span className="tabular">{t.of}</span> points on the {phase} rubric
-            {job.score != null && (
-              <>
-                , a fit of <span className="tabular font-medium text-fg">{job.score}</span>
-              </>
-            )}
-          </>
-        ) : (
-          `Scored ${job.score ?? "–"} on the ${phase} rubric`
-        )}
-        {threshold != null && `, needs ${threshold}`}
-      </p>
-      {here.length ? <Checklist items={here} /> : <p className="text-sm text-fg-muted">This assessment predates the checklist.</p>}
+    <div className="flex flex-col gap-8 [overflow-wrap:anywhere]">
+      <Section title="Fit">
+        <div className="flex flex-col gap-3">
+          <p className="pane-heading tabular">{job.score == null ? "Not scored" : `${job.score}/100`}</p>
+          {threshold != null && (
+            <p className="pane-caption">
+              {phase === "practice" ? "Practice" : "Real"} threshold: {threshold}
+            </p>
+          )}
+          {here.length > 0 && (
+            <p className="pane-caption">
+              Checklist: <span className="tabular font-medium text-fg">{t.points}</span> of <span className="tabular">{t.of}</span> points on the {phase}{" "}
+              rubric.
+            </p>
+          )}
+        </div>
+      </Section>
+      {here.length > 0 && <Checklist items={here} />}
+      {notes}
       {other.length > 0 && (
         <Disclosure id="other-rubric" summary={`${phase === "practice" ? "Real" : "Practice"} rubric: ${o.points} of ${o.of} points`}>
           <div className="pt-2">
@@ -187,13 +223,7 @@ export function Fit({ job, phase, targets, threshold }: { job: JobDetail; phase:
   );
 }
 
-export function FitFact({ value, threshold, bare = false }: { value: number | null; threshold: number | null; bare?: boolean }) {
-  if (bare)
-    return (
-      <span title="Fit" aria-label={value == null ? "Fit not scored" : `Fit ${value}`}>
-        <Score value={value} threshold={threshold} className="inline-block min-w-[3ch] text-right" />
-      </span>
-    );
+export function FitFact({ value, threshold }: { value: number | null; threshold: number | null }) {
   return (
     <span className="flex items-baseline gap-1">
       Fit

@@ -342,7 +342,7 @@ export function feed(items: readonly ActivityItem[]): FeedRow[] {
     const s = said(e);
     if (s === null) continue;
     const text = e.kind === "error" ? shorten(s.text) : s.text;
-    const same = e.kind === "error" ? text.toLowerCase().replace(/\d+/g, "#") : text,
+    const same = e.kind === "error" ? e.message.toLowerCase().replace(/\d+/g, "#") : text,
       key = `${day}|${e.kind}|${same}|${s.detail ?? ""}`,
       twin = twins.get(key);
     if (twin) {
@@ -355,7 +355,7 @@ export function feed(items: readonly ActivityItem[]): FeedRow[] {
       continue;
     }
     const r = row(e, day, text);
-    r.detail = s.detail ?? null;
+    r.detail = e.kind === "error" ? e.message : (s.detail ?? null);
     r.url = s.url ?? null;
     if (e.message.startsWith("Track: ")) r.weight = "normal";
     if (e.kind === "mail") {

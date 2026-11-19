@@ -1,23 +1,11 @@
 import { ArrowRight, Inbox, MessageCircleWarning } from "lucide-react";
 import { Fragment, useRef } from "react";
-import {
-  Button,
-  CompanyMark,
-  EmptyState,
-  JobStatus,
-  ListGroup,
-  ListRow,
-  ListNotice,
-  Pagination,
-  SearchInput,
-  SkeletonRows,
-  Time,
-  Workspace,
-} from "../../components/ui";
+import { Button, CompanyMark, EmptyState, ListGroup, ListRow, ListNotice, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
 import { ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
 import type { ListChoiceSet } from "../../components/list/controls";
 import { useSummary } from "../../lib/api";
-import { date, place, plural, unent } from "../../lib/format";
+import { plural, unent } from "../../lib/format";
+import { STATUS } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
 import { useMedia, WIDE } from "../../lib/media";
 import { JobDetail } from "../job/detail";
@@ -59,7 +47,7 @@ export function ApplicationsPage() {
     label: "Segments",
     value: segment,
     options: [
-      { value: "all", label: "All", count: groups.reduce((total, group) => total + group.count, 0) },
+      { value: "all", label: "All" },
       ...groups.map(g => ({
         value: g.key,
         label: g.label,
@@ -90,7 +78,6 @@ export function ApplicationsPage() {
       loading={record.query.isPlaceholderData}
       bar={{
         title: "Applications",
-        count: data?.all,
         search: (
           <SearchInput
             ref={search}
@@ -153,7 +140,8 @@ export function ApplicationsPage() {
         rows.map((r, i) => {
           const group = headed && r.group !== rows[i - 1]?.group ? labelOf.get(r.group) : undefined;
           const sent = r.submitted_at ?? r.updated_at;
-          const closed = r.group === "closed";
+          const next = r.next;
+          const active = next && next.whose !== "them";
           return (
             <Fragment key={r.id}>
               {group && <ListGroup label={group.label} count={group.count} />}
@@ -163,15 +151,17 @@ export function ApplicationsPage() {
                 title={unent(r.title)}
                 secondary={unent(r.company)}
                 gist={
-                  r.next ? (
-                    <NextLabel next={r.next} company={r.company} />
-                  ) : closed ? (
-                    `Sent ${date(sent)}`
+                  r.group === "closed" || r.group === "offer" ? (
+                    STATUS[r.status][0]
+                  ) : active ? (
+                    <NextLabel next={next} company={r.company} />
+                  ) : next ? (
+                    <NextPhrase next={next} short />
                   ) : (
-                    r.location && <span title={r.location}>{place(r.location)}</span>
+                    <Time at={sent} short prefix="Sent " />
                   )
                 }
-                fact={r.next ? <NextPhrase next={r.next} short /> : closed ? <JobStatus status={r.status} /> : <Time at={sent} short prefix="Sent " />}
+                fact={active && r.group !== "closed" && r.group !== "offer" && (next.due || next.whose === "upcoming") && <NextPhrase next={next} short />}
               />
             </Fragment>
           );

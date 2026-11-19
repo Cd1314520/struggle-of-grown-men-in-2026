@@ -1,8 +1,5 @@
 import type { ReactNode } from "react";
-import { WorkspaceSection } from "../../components/ui";
 import { cn } from "../../lib/cn";
-
-export const MEASURED_HEAD = "[&>div:first-child]:max-w-[56rem]";
 
 export function SettingsPanel({
   id,
@@ -24,22 +21,23 @@ export function SettingsPanel({
   children: ReactNode;
 }) {
   return (
-    <div id={id} role="region" aria-label={title} className="scroll-mt-28 lg:scroll-mt-12">
-      <WorkspaceSection flush title={title} description={description} actions={actions} className={MEASURED_HEAD} {...(tone && { tone })}>
-        {notice && <div className="border-y border-border">{notice}</div>}
-        <div className="flex max-w-[56rem] flex-col divide-y divide-border px-(--list-x) pb-2 [&>:first-child]:pt-1">{children}</div>
-        {footer && (
-          <div className="max-w-[56rem] px-(--list-x) pb-6">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-3 text-xs text-fg-muted">{footer}</div>
-          </div>
-        )}
-      </WorkspaceSection>
-    </div>
+    <section id={id} role="region" aria-label={title} className="max-w-[56rem] scroll-mt-28 pb-6 lg:scroll-mt-12">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-(--list-x) pt-6 pb-3">
+        <div className="min-w-0 flex-1 basis-48">
+          <h2 className={cn("pane-title", tone === "danger" ? "text-danger-text" : "text-fg")}>{title}</h2>
+          {description && <div className="pane-caption mt-1 max-w-[65ch] [overflow-wrap:anywhere]">{description}</div>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </header>
+      {notice}
+      <div className="min-w-0 divide-y divide-border/70 px-(--list-x)">{children}</div>
+      {footer && <div className="pane-caption mx-(--list-x) border-t border-border/70 pt-3">{footer}</div>}
+    </section>
   );
 }
 
 export function SettingsGroup({ title }: { title: string }) {
-  return <h3 className="pt-6 pb-1.5 text-xs font-medium text-fg-muted">{title}</h3>;
+  return <h3 className="pane-heading pt-6 pb-1.5 text-fg first:pt-2">{title}</h3>;
 }
 
 export function SettingRow({
@@ -59,33 +57,30 @@ export function SettingRow({
   block?: boolean;
   className?: string;
 }) {
-  if (block)
-    return (
-      <div className={cn("flex flex-col gap-3 py-4", className)}>
-        <div className="max-w-xl min-w-0">
-          <p className="text-sm font-medium text-fg">
-            {label}
-            {tag}
-          </p>
-          {description && <div className="mt-0.5 text-sm text-fg-muted">{description}</div>}
-        </div>
-        {children !== undefined && <div className="flex min-w-0 items-start gap-2 text-sm text-fg">{children}</div>}
-      </div>
-    );
   return (
-    <div className={cn("flex gap-4 py-4 sm:items-center sm:gap-8", stack ? "flex-col sm:flex-row" : "items-start", className)}>
-      <div className="max-w-xl min-w-0 flex-1">
-        <p className="text-sm font-medium text-fg">
-          {label}
-          {tag}
-        </p>
-        {description && <div className="mt-0.5 text-sm text-fg-muted">{description}</div>}
+    <div
+      className={cn(
+        "grid min-w-0 gap-x-5 gap-y-1.5 py-3.5",
+        block ? "grid-cols-1" : stack ? "sm:grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-[minmax(0,1fr)_auto]",
+        className,
+      )}
+    >
+      <div className="pane-body min-w-0 self-center font-medium [overflow-wrap:anywhere]">
+        {label}
+        {tag}
       </div>
+      {description && (
+        <div className={cn("pane-caption min-w-0 max-w-[65ch] space-y-2 [overflow-wrap:anywhere]", !block && !stack && "max-sm:col-span-2")}>{description}</div>
+      )}
       {children !== undefined && (
         <div
           className={cn(
-            "ml-auto flex min-w-0 shrink-0 items-center gap-2 text-sm text-fg sm:max-w-[55%] sm:justify-end",
-            stack ? "max-sm:ml-0 max-sm:w-full" : "max-w-[55%] justify-end",
+            "pane-body flex min-w-0 flex-wrap items-center gap-2",
+            block && "mt-1.5",
+            !block && "sm:col-start-2 sm:row-start-1 sm:max-w-[26rem] sm:justify-end",
+            !block && !!description && "sm:row-span-2",
+            !block && !stack && "col-start-2 row-start-1 max-sm:justify-end",
+            stack && "max-sm:mt-1.5",
           )}
         >
           {children}

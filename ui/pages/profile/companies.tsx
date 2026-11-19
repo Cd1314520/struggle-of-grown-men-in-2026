@@ -77,16 +77,14 @@ export function useBoards(boards: readonly Board[]) {
           key={`${b.ats}:${b.slug}:${i}`}
           data-at={b.at}
           title={b.name}
-          titleLines={1}
           secondary={b.search && <span>only “{b.search}”</span>}
           fact={
-            <span
-              title={DROPPED[b.ats] ? `${b.ats}/${b.slug}: ${DROPPED[b.ats]}` : `${b.ats}/${b.slug}`}
-              className={DROPPED[b.ats] ? "text-sm text-fg-subtle" : "text-sm text-fg-muted"}
-            >
-              {b.ats}
+            <span title={`${b.ats}/${b.slug}: ${DROPPED[b.ats] ?? ""}`} className="block">
+              <span className="block pane-caption">{b.ats}</span>
+              {DROPPED[b.ats] && <span className="block pane-caption text-warning-text">{DROPPED[b.ats]}</span>}
             </span>
           }
+          className="max-w-[56rem] [overflow-wrap:anywhere]"
         />
       ))
     ) : (

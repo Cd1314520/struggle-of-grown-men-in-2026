@@ -1,77 +1,56 @@
-import { ChevronRight, ExternalLink } from "lucide-react";
-import { useState } from "react";
+import { ExternalLink } from "lucide-react";
 import type { JobDetail } from "../../../src/api-types";
-import { Properties, Time } from "../../components/ui";
-import { cn } from "../../lib/cn";
+import { Disclosure, Time } from "../../components/ui";
 import { cap, unent } from "../../lib/format";
 
 const SOURCE = (s: string) => (s === "linkedin" ? "LinkedIn" : cap(s));
 
-function Listed({ url, source, location }: { url: string; source: string; location?: string | null }) {
+function SourceLink({ url, source, original }: { url: string; source: string; original?: boolean }) {
   return (
-    <span className="flex flex-wrap items-baseline gap-x-2">
-      <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-text underline-offset-2 hover:underline">
-        {SOURCE(source)}
-        <ExternalLink className="size-3.5" />
-      </a>
-      {location && <span className="text-fg-muted">{location}</span>}
-    </span>
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="pane-body w-fit [overflow-wrap:anywhere] text-accent-text underline-offset-2 hover:underline"
+    >
+      {original ? `Original posting on ${SOURCE(source)}` : SOURCE(source)}
+      <ExternalLink aria-hidden className="ml-1 inline size-3.5 align-[-2px]" />
+    </a>
   );
 }
 
 export function Posting({ job }: { job: JobDetail }) {
-  const [open, setOpen] = useState(false);
   const desc = job.description ? unent(job.description).trim() : "";
   const long = desc.length > 1800 || desc.split("\n").length > 24;
+  const alternatives = job.sources.filter(s => s.url !== job.url);
+  const description = <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">{desc}</p>;
   return (
-    <div className="flex flex-col gap-6">
-      <Properties
-        items={[
-          ["Listed on", <Listed key="l" url={job.url} source={job.source} />],
-          ...job.sources
-            .filter(s => s.url !== job.url)
-            .map(
-              (s, i) =>
-                [
-                  i ? "" : "Also listed",
-                  <Listed key={s.url} url={s.url} source={s.source} location={s.location !== job.location ? s.location : null} />,
-                ] as const,
-            ),
-          job.posted_at ? ["Posted", <Time key="p" at={job.posted_at} />] : null,
-        ]}
-      />
-      <div className="border-t border-border pt-6">
-        {desc ? (
-          <div>
-            <div className={cn("relative", long && !open && "max-h-[440px] overflow-hidden")}>
-              <p className="text-base leading-relaxed break-words whitespace-pre-line text-fg">{desc}</p>
-              {long && !open && (
-                <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[var(--job-bg)] to-transparent" />
-              )}
-            </div>
-            {long && (
-              <button
-                type="button"
-                aria-expanded={open}
-                onClick={() => {
-                  setOpen(!open);
-                }}
-                className="mt-1 inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg touch:-my-2 touch:py-2"
-              >
-                <ChevronRight aria-hidden className={cn("size-3.5 transition-transform", open && "rotate-90")} />
-                {open ? "Show less" : "Show the whole description"}
-              </button>
-            )}
-          </div>
-        ) : (
-          <p className="text-base text-fg-muted">
-            Not captured.{" "}
-            <a href={job.url} target="_blank" rel="noopener noreferrer" className="text-accent-text underline-offset-2 hover:underline">
-              Open the posting
-            </a>
-          </p>
-        )}
+    <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-col gap-1">
+        <SourceLink url={job.url} source={job.source} original />
+        {job.posted_at && <Time at={job.posted_at} prefix="Posted " className="pane-caption" />}
       </div>
+      {!desc ? (
+        <p className="pane-caption">The description was not captured.</p>
+      ) : long ? (
+        <Disclosure summary="Show the whole description" inset={false}>
+          {description}
+        </Disclosure>
+      ) : (
+        description
+      )}
+      {alternatives.length > 0 && (
+        <Disclosure summary="Other listings" inset={false}>
+          <ul className="flex flex-col gap-2">
+            {alternatives.map(s => (
+              <li key={s.url} className="flex flex-col">
+                <SourceLink url={s.url} source={s.source} />
+                {s.location && s.location !== job.location && <p className="pane-caption [overflow-wrap:anywhere]">{s.location}</p>}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
     </div>
   );
 }

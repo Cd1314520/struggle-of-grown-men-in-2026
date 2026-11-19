@@ -69,27 +69,27 @@ export function Resume({ job }: { job: JobDetail }) {
     <div className={cn("grid grid-cols-1 gap-8", job.hasPdf && "@3xl:grid-cols-[minmax(0,1fr)_340px]")}>
       <div className="flex min-w-0 flex-col gap-8">
         {job.resumeFrozen && (
-          <p className="text-sm text-fg-muted" title={job.resume_sha ?? undefined}>
-            {job.submitted_at ? "This is the resume that was sent" : "Locked for this application"}
-            {job.resume_frozen_at && (
-              <>
-                , <Time at={job.resume_frozen_at} prefix="frozen " />
-              </>
-            )}
-          </p>
+          <div className="flex flex-col gap-1">
+            <p className="pane-body text-fg-muted">{job.submitted_at ? "This is the resume that was sent" : "Locked for this application"}</p>
+            {job.resume_frozen_at && <Time at={job.resume_frozen_at} prefix="Frozen " className="pane-caption" />}
+          </div>
         )}
         {job.hasPdf && !job.resumeFrozen && <AtsPanel jobId={job.id} version={job.resume_sha ?? job.updated_at} frozen={false} />}
         <Section title="What changed">
           {changes.length ? (
-            <ul className="flex list-disc flex-col gap-2 pl-5 text-base text-fg marker:text-fg-subtle">
-              {changes.map(c => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
+            <Disclosure summary={`Show tailoring rationale (${changes.length})`} inset={false}>
+              <ul className="flex list-disc flex-col gap-2 pl-5 pane-body text-fg marker:text-fg-subtle">
+                {changes.map(c => (
+                  <li key={c} className="[overflow-wrap:anywhere]">
+                    {c}
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
           ) : (
-            <p className="text-base text-fg-muted">Nothing recorded. This is your base resume.</p>
+            <p className="pane-caption">Nothing recorded. This is your base resume.</p>
           )}
-          {!job.hasPdf && <p className="mt-4 text-sm text-fg-muted">{job.resumeFrozen ? "No PDF on file." : "No PDF yet."}</p>}
+          {!job.hasPdf && <p className="mt-3 pane-caption">{job.resumeFrozen ? "No PDF on file." : "No PDF yet."}</p>}
         </Section>
         {job.hasPdf && job.resumeFrozen && <AtsPanel jobId={job.id} version={job.resume_sha ?? job.updated_at} frozen />}
       </div>

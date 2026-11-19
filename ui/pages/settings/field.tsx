@@ -310,14 +310,14 @@ export function ConfigRow({
   };
   return (
     <SettingRow
+      label={label}
       stack={field.kind !== "bool" && field.kind !== "choice"}
       block={field.kind === "words"}
-      label={label}
       tag={
         restart &&
         !waiting && (
           <Tooltip content="Read when the app starts: a change waits for a restart">
-            <span className="ml-2 inline-flex items-center gap-1 align-middle text-xs font-normal text-fg-subtle">
+            <span className="ml-2 inline-flex items-center gap-1 align-middle font-normal text-fg-subtle">
               <RotateCw className="size-3" aria-hidden />
               Restart
             </span>
@@ -326,10 +326,10 @@ export function ConfigRow({
       }
       description={
         (description || waiting) && (
-          <>
+          <div className="space-y-1.5">
             {description}
             {waiting && <span className="block text-warning-text">Saved. The app uses it after a restart.</span>}
-          </>
+          </div>
         )
       }
     >

@@ -14,12 +14,12 @@ export function Score({
   size?: "sm" | "lg";
   className?: string;
 }) {
-  if (value == null) return <span className={cn("text-sm text-fg-subtle", className)}>–</span>;
+  if (value == null) return <span className={cn("pane-caption", className)}>–</span>;
   const tone = threshold != null && value < threshold ? "text-fg-subtle" : value >= 80 ? "text-success-text" : "text-fg";
-  if (size === "sm") return <span className={cn("tabular inline-block min-w-[3ch] text-right text-sm font-semibold", tone, className)}>{value}</span>;
+  if (size === "sm") return <span className={cn("pane-body tabular font-semibold", tone, className)}>{value}</span>;
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <span className={cn("tabular text-2xl font-semibold", tone)}>{value}</span>
+      <span className={cn("pane-heading tabular", tone)}>{value}</span>
       <div className="relative h-1 w-16 overflow-hidden rounded-full bg-muted">
         <div
           className={cn("absolute inset-y-0 left-0 rounded-full", value >= 80 ? "bg-success" : value >= (threshold ?? 0) ? "bg-accent" : "bg-fg-subtle")}
@@ -84,13 +84,13 @@ export function Properties({
 }) {
   return (
     <div className={cn("@container", className)}>
-      <dl className="grid gap-y-3 text-sm @md:grid-cols-[minmax(96px,160px)_1fr] @md:gap-x-6 @md:gap-y-2.5">
+      <dl className="pane-body grid gap-y-3 @md:grid-cols-[minmax(96px,160px)_minmax(0,1fr)] @md:gap-x-6 @md:gap-y-2">
         {items.filter(Boolean).map((item, i) => {
           const [k, v] = item as readonly [ReactNode, ReactNode];
           return (
             <div key={i} className="flex min-w-0 flex-col gap-0.5 @md:contents">
-              <dt className="text-fg-muted">{k}</dt>
-              <dd className="min-w-0 break-words text-fg">{v}</dd>
+              <dt className="pane-caption">{k}</dt>
+              <dd className="pane-body text-fg">{v}</dd>
             </div>
           );
         })}

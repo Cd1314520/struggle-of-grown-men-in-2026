@@ -14,15 +14,6 @@
   }
 }
 
-@custom-variant row-wide {
-  @media not all and (pointer: coarse) {
-    @media (min-width: 40rem) {
-      @container ws (min-width: 48rem) {
-        @slot;
-      }
-    }
-  }
-}
 
 @theme {
   --color-*: initial;
@@ -266,6 +257,25 @@
 }
 
 @layer components {
+  /* Detail panes use one reading size. Headings, not metadata, change scale. */
+  .pane-title, .pane-heading, .pane-body, .pane-caption {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .pane-title {
+    @apply text-xl font-semibold;
+  }
+  .pane-heading {
+    font-size: 1rem;
+    line-height: 1.5;
+    font-weight: 600;
+  }
+  .pane-body, .pane-caption {
+    @apply text-base;
+  }
+  .pane-caption {
+    @apply text-fg-muted;
+  }
   .prose {
     @apply text-base text-fg;
     h1,

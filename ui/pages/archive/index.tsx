@@ -26,7 +26,6 @@ import { useMedia, WIDE } from "../../lib/media";
 import { navigate, useRoute } from "../../lib/router";
 import { JobDetail } from "../job/detail";
 import { ArchiveRow } from "./row";
-import { thresholdOf } from "../job/model";
 
 type View = "held" | "rejected";
 
@@ -133,9 +132,7 @@ export function ArchivePage() {
         ) : rows.length === 0 ? (
           <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} onClear={lp.clear} />
         ) : (
-          rows.map(job => (
-            <ArchiveRow key={job.id} job={job} threshold={thresholdOf(job.rubric, summary)} rejected={view === "rejected"} link={record.rowProps(job.id)} />
-          ))
+          rows.map(job => <ArchiveRow key={job.id} job={job} link={record.rowProps(job.id)} />)
         )}
       </Workspace>
     </Tabs>

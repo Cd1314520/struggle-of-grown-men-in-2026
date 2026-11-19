@@ -21,14 +21,14 @@ export function Section({
   return (
     <section id={id} className={cn("scroll-mt-6", className)}>
       <div className="mb-3">
-        <div className="flex min-h-8 items-center gap-3">
-          <h2 className="min-w-0 flex-1 text-lg font-semibold text-fg">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+          <h2 className="pane-heading flex-auto text-fg">
             {title}
             {count !== undefined && <span className="tabular ml-2 font-normal text-fg-subtle">{count.toLocaleString()}</span>}
           </h2>
           {actions}
         </div>
-        {description && <p className="text-sm text-fg-muted">{description}</p>}
+        {description && <p className="pane-caption mt-1 max-w-prose">{description}</p>}
       </div>
       {children}
     </section>
@@ -37,7 +37,7 @@ export function Section({
 
 export function Subhead({ children, count, className }: { children: ReactNode; count?: number | undefined; className?: string }) {
   return (
-    <div className={cn("text-sm font-semibold text-fg", className)}>
+    <div className={cn("pane-body font-semibold text-fg", className)}>
       {children}
       {count !== undefined && <span className="tabular ml-1.5 font-normal text-fg-subtle">{count.toLocaleString()}</span>}
     </div>

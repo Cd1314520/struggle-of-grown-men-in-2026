@@ -1,39 +1,32 @@
 import { ScrollText } from "lucide-react";
 import { useMemo } from "react";
 import type { ActivityItem } from "../../../src/api-types";
-import { Clamp, EmptyState, Linkified, ListGroup, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { EmptyState, Linkified, ListGroup, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cap, dayLabel } from "../../lib/format";
-import { href, setParams, useRoute } from "../../lib/router";
-import { activityBar, byDay, Clock, LoadOlder, useActivityPages, type ActivityHead } from "./parts";
+import { setParams, useRoute } from "../../lib/router";
+import { activityBar, byDay, Clock, JobLink, LoadOlder, useActivityPages, type ActivityHead } from "./parts";
 
 const KINDS = ["step", "tool", "agent", "gate", "user", "auto", "error", "system", "mail", "recheck", "migration"] as const;
 const KIND_TEXT: Record<string, string> = { error: "text-danger-text", gate: "text-warning-text", user: "text-accent-text" };
-const COLUMNS = "4.5rem 9rem";
-
 function Entry({ e }: { e: ActivityItem }) {
   return (
     <ListRow
-      dense
-      columns={COLUMNS}
-      cells={[
-        <Clock key="at" at={e.at} />,
-        <span key="kind" className="font-mono text-xs">
-          {e.worker && e.worker !== e.kind && <span className="mr-1.5">{e.worker}</span>}
-          <span className={KIND_TEXT[e.kind] ?? "text-fg-muted"}>{e.kind}</span>
-        </span>,
-      ]}
-      className="items-baseline"
-      titleClassName="whitespace-normal touch:line-clamp-none [&>div]:flex [&>div]:items-baseline [&>div]:gap-3 [&>div>button]:mt-0 [&>div>button]:shrink-0 touch:[&>div]:block touch:[&>div>button]:-mt-2"
+      titleClassName="whitespace-normal [overflow-wrap:anywhere]"
       title={
-        <Clamp lines={1} touchLines={2} className="min-w-0 flex-1">
-          {e.job_id && (
-            <a href={href("job", e.job_id)} className="mr-2 font-medium text-fg-muted hover:text-fg touch:-my-2 touch:py-2" title={e.title ?? undefined}>
-              {e.company ?? `Job ${e.job_id}`}
-            </a>
-          )}
-          <Linkified text={e.message} className="text-fg-muted" />
-        </Clamp>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          {e.job_id && <JobLink job={{ id: e.job_id, company: e.company, title: e.title }} />}
+          <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere]">
+            <Linkified fullUrl text={e.message} className={KIND_TEXT[e.kind] ?? ""} />
+          </p>
+        </div>
       }
+      secondary={
+        <>
+          {cap(e.kind)}
+          {e.worker && e.worker !== e.kind && <span className="block">{e.worker}</span>}
+        </>
+      }
+      fact={<Clock at={e.at} />}
     />
   );
 }
@@ -63,7 +56,7 @@ export function FullLog({ head }: { head: ActivityHead }) {
       bodyLabel="Full log"
     >
       {q.isPending ? (
-        <SkeletonRows dense rows={14} />
+        <SkeletonRows rows={14} />
       ) : !days.length ? (
         <EmptyState
           icon={<ScrollText />}

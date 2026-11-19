@@ -3,14 +3,13 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { BlockerCause, ListedBlocker } from "../../../src/blockers";
 import {
   Button,
-  Clamp,
   CompanyMark,
   EmptyState,
   JobStatus,
   Linkified,
-  ListGroup,
   ListIcon,
   ListRow,
+  ListGroup,
   Pagination,
   SearchInput,
   Menu,
@@ -25,7 +24,7 @@ import {
 } from "../../components/ui";
 import { NoMatch } from "../../components/list";
 import { useBlockers } from "../../lib/api";
-import { dayLabel, num } from "../../lib/format";
+import { dayLabel, num, plural } from "../../lib/format";
 import { useHotkeys } from "../../lib/hotkeys";
 import { CAUSE } from "../../lib/labels";
 import { cn } from "../../lib/cn";
@@ -51,38 +50,35 @@ function Row({ run, dim }: { run: readonly ListedBlocker[]; dim: boolean }) {
   const again = !many && run.length > 1;
   const faded = dim && run.every(x => !isStuck(x));
   const status = run.every(x => x.status === b.status) && <JobStatus status={b.status} className="shrink-0" />;
-  const employers = [...new Set(run.map(x => x.company))];
   return (
     <ListRow
       lead={many ? <ListIcon icon={num(run.length)} /> : <CompanyMark name={b.company} />}
-      titleLines="none"
-      titleClassName={cn(faded && "font-normal text-fg-muted")}
+      titleClassName={cn(faded && "font-normal text-fg-muted", "[overflow-wrap:anywhere]")}
       title={
         many ? (
-          <span className="line-clamp-1">{employers.join(", ")}</span>
+          <span>{plural(run.length, "blocker")}</span>
         ) : (
           <a href={href("job", b.job_id)} className="block hover:underline hover:underline-offset-2 touch:-my-2 touch:py-2">
-            <span className="line-clamp-2 @4xl/ws:line-clamp-1">{b.title}</span>
+            {b.title}
           </a>
         )
       }
       secondary={many ? undefined : b.company}
       gist={
-        <span className="flex min-w-0 items-center gap-2">
-          <span className={cn("min-w-0 truncate font-medium", faded ? "text-fg-muted" : "text-fg")}>
-            {CAUSE[b.cause]}
-            {again && <span className="font-normal text-fg-muted">{` · stopped ${num(run.length)}×`}</span>}
-          </span>
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className={cn("font-medium", faded ? "text-fg-muted" : "text-fg")}>{CAUSE[b.cause]}</span>
+          {again && <span>{`Stopped ${num(run.length)} times`}</span>}
           {status}
-        </span>
+        </div>
       }
-      className="[&_div:has(>[data-fold])]:line-clamp-none [&_div:has(>[data-fold])]:max-w-none"
       snippet={
         !faded && (
-          <div data-fold>
-            <Clamp lines={2} touchLines={2}>
-              <Linkified text={many ? gist(b) : b.detail} />
-            </Clamp>
+          <div className="flex min-w-0 flex-col gap-2">
+            <Fold label="Show details">
+              <div className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">
+                <Linkified text={b.detail} />
+              </div>
+            </Fold>
             {many && (
               <Fold label="Jobs">
                 <div className="flex flex-col gap-1 py-0.5">
@@ -94,12 +90,16 @@ function Row({ run, dim }: { run: readonly ListedBlocker[]; dim: boolean }) {
             )}
             {again && (
               <Fold label="Earlier stops">
-                <div className="flex flex-col gap-2 py-0.5 text-sm text-fg-muted">
+                <div className="pane-caption flex flex-col gap-2 py-0.5">
                   {run.slice(1).map(x => (
-                    <p key={x.id}>
-                      <Clock at={x.at} className="mr-2 text-fg-subtle" />
-                      {x.cause !== b.cause && <span className="mr-1.5 font-medium text-fg">{CAUSE[x.cause]}</span>}
-                      <Linkified text={x.detail} />
+                    <p key={x.id} className="flex flex-col gap-0.5">
+                      <span className="text-fg-subtle">
+                        <Clock at={x.at} />
+                        {x.cause !== b.cause && <span className="ml-2 font-medium text-fg">{CAUSE[x.cause]}</span>}
+                      </span>
+                      <span className="whitespace-pre-line [overflow-wrap:anywhere]">
+                        <Linkified text={x.detail} />
+                      </span>
                     </p>
                   ))}
                 </div>

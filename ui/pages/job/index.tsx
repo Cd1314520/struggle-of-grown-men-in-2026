@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { ASSESSING, FILL_STAGE, SENT, type Status } from "../../../src/status";
 import { Button, Workspace } from "../../components/ui";
 import { useJob } from "../../lib/api";
@@ -27,16 +27,10 @@ export function JobPage() {
         {home && (
           <Button asChild variant="ghost" size="sm" className="-ml-2.5 touch:-ml-3">
             <a href={`${home[1]}/${id}`}>
-              <ArrowLeft className="lg:hidden" />
+              <ArrowLeft aria-hidden />
               {home[0]}
             </a>
           </Button>
-        )}
-        {home && job && (
-          <>
-            <ChevronRight aria-hidden className="size-3.5 shrink-0 text-fg-subtle max-lg:hidden" />
-            <span className="min-w-0 truncate px-1 text-sm font-medium text-fg max-lg:hidden">{job.title}</span>
-          </>
         )}
       </div>
       <JobDetail id={id} layout="page" />

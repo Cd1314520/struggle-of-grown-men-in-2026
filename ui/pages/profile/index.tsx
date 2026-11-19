@@ -1,10 +1,11 @@
 import { FilePen, FileText, Pencil, TriangleAlert } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { NoMatch } from "../../components/list";
 import {
   Button,
   ConfirmDialog,
+  Disclosure,
   EmptyState,
   ListBody,
   ListNotice,
@@ -32,9 +33,7 @@ const label = (file: string) => PROFILE_LABEL[file] ?? file;
 
 interface Head {
   title: ReactNode;
-  description: ReactNode;
   actions: ReactNode;
-  notice: ReactNode;
 }
 
 const ANCHOR = 128;
@@ -75,8 +74,7 @@ function Companies({ boards, head, edit }: { boards: readonly Board[]; head: Hea
       flush
       title={head.title}
       count={b.count}
-      description={head.description}
-      className="border-b-0"
+      className="[&>div:first-child_h2]:pane-title border-b-0"
       actions={
         <>
           <div className="w-56 max-sm:w-auto max-sm:max-w-44 max-sm:min-w-0 max-sm:flex-1 [&_input]:h-7 [&_input]:touch:h-9">{b.search}</div>
@@ -88,7 +86,6 @@ function Companies({ boards, head, edit }: { boards: readonly Board[]; head: Hea
       }
     >
       <div ref={body} className="border-t border-border">
-        {head.notice}
         <ListBody label="Companies">{b.rows}</ListBody>
       </div>
       {b.footer}
@@ -104,12 +101,12 @@ function PhaseLine({ file }: { file: string }) {
     ? `Practice phase: targets are held, so the Practice ${file === "targets.md" ? "sections apply" : "rubric applies"}.`
     : "Real phase: targets use Real, other employers Practice.";
   return (
-    <span className="ml-1.5">
+    <p className="pane-caption max-w-[56rem] px-(--list-x) pt-3">
       {what}{" "}
       <a href={href("settings")} className="text-accent-text underline-offset-2 hover:underline">
         Settings
       </a>
-    </span>
+    </p>
   );
 }
 
@@ -182,12 +179,6 @@ function FileView({ file }: { file: string }) {
   const desc = PROFILE_DESC[file];
   const head: Head = {
     title: label(file),
-    description: (
-      <>
-        <code className="font-mono text-xs text-fg-muted">{file}</code>
-        {!editing && <PhaseLine file={file} />}
-      </>
-    ),
     actions: editing ? (
       <>
         <Button variant="ghost" size="sm" onClick={cancel} disabled={saving}>
@@ -216,7 +207,6 @@ function FileView({ file }: { file: string }) {
         </>
       )
     ),
-    notice: null,
   };
   if (boards && !editing) return <Companies boards={boards} edit={edit} head={head} />;
   return (
@@ -224,12 +214,14 @@ function FileView({ file }: { file: string }) {
       flush
       title={head.title}
       count={!editing && searchable && q.trim() ? view?.count : undefined}
-      description={head.description}
       actions={head.actions}
-      className={cn("border-b-0", editing && "flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col")}
+      className={cn(
+        "border-b-0 [&>div:first-child_h2]:pane-title",
+        editing && "flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col",
+      )}
     >
       <div ref={body} className="flex flex-1 flex-col border-t border-border">
-        {head.notice}
+        {!editing && <PhaseLine file={file} />}
         {isPending ? (
           <div className="max-w-[56rem] space-y-3 px-(--list-x) py-4">
             <Skeleton className="h-5 w-1/3" />
@@ -250,10 +242,7 @@ function FileView({ file }: { file: string }) {
             spellCheck={false}
             aria-label={`Edit ${file}`}
             placeholder={desc}
-            className={cn(
-              "block min-h-[max(24rem,calc(100dvh-20rem))] flex-1 resize-none rounded-none border-0 bg-surface py-4 font-mono text-sm shadow-none hover:border-0 focus:ring-0",
-              isMd ? "px-(--list-x)" : "pr-(--list-x) pl-[calc(var(--list-x)+3ch+1rem)]",
-            )}
+            className="pane-body block min-h-[max(24rem,calc(100dvh-20rem))] flex-1 resize-none rounded-none border-0 bg-surface px-(--list-x) py-4 font-mono shadow-none hover:border-0 focus:ring-0"
           />
         ) : !text?.trim() ? (
           <EmptyState
@@ -286,13 +275,18 @@ function FileView({ file }: { file: string }) {
           ) : (
             <Markdown
               text={view.text}
-              className="max-w-[56rem] px-(--list-x) py-4 [&_h1]:text-lg [&_h2]:text-base [&_h3]:text-sm [&_h4]:text-sm [&>:first-child]:mt-0"
+              className="pane-body max-w-[56rem] px-(--list-x) py-4 [overflow-wrap:anywhere] [&_h1]:pane-title [&_h2]:pane-heading [&_h3]:font-medium [&_h4]:font-medium [&_pre]:whitespace-pre-wrap [&>:first-child]:mt-0"
             />
           )
         ) : rubric ? (
           <RubricView phases={rubric} fallback={s?.thresholds ?? null} />
         ) : (
-          <CodeView text={text} file={file} />
+          <div className="max-w-[72rem] space-y-3 px-(--list-x) py-4">
+            <p className="pane-caption max-w-[56rem]">{desc}</p>
+            <Disclosure summary={`View ${file} source`} inset={false}>
+              <CodeView text={text} file={file} />
+            </Disclosure>
+          </div>
         )}
       </div>
     </WorkspaceSection>
@@ -303,16 +297,18 @@ function SetupNotice({ problems, files }: { problems: readonly string[]; files: 
   const named = problems.map(p => (p === "resume" ? (files.find(f => f.endsWith(".typ")) ?? "main.typ") : p));
   return (
     <ListNotice tone="warning" icon={<TriangleAlert />}>
-      <span className="font-medium">Setup isn&apos;t finished:</span>{" "}
-      {named.map((f, i) => (
-        <Fragment key={f}>
-          {i > 0 && (i === named.length - 1 ? " and " : ", ")}
-          <a href={href("profile", f)} className="font-medium text-accent-text underline-offset-2 hover:underline">
-            {label(f)}
-          </a>
-        </Fragment>
-      ))}{" "}
-      {named.length === 1 ? "needs" : "need"} filling in. Nothing is assessed or applied until then.
+      <div className="pane-body space-y-2">
+        <p className="font-medium">Finish these documents to enable assessment and applications:</p>
+        <ul className="list-disc space-y-1 pl-5">
+          {named.map(f => (
+            <li key={f}>
+              <a href={href("profile", f)} className="text-accent-text underline-offset-2 hover:underline">
+                {label(f)}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
     </ListNotice>
   );
 }

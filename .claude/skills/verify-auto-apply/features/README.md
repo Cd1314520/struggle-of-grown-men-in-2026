@@ -13,7 +13,7 @@ The maintained source for verifying what a user of auto-apply sees. Read this in
 
 - Viewport 1440×900 (`browser_resize`), where a list and its open job sit side by side. Recipes name the phone (390 wide) where it differs.
 - Open pages by hash route (`$B/#review/6`). Opening a job by route is the same as clicking its row, as long as the job is in that list's view (a job outside it opens too, without its place in the list).
-- Act through role and accessible name as `browser_snapshot` prints them (`button "Approve A"`, `tab "Resume"`), scoped to `region "Open job"` when the list's header has a button of the same name. CSS handles (`[data-decision="…"]`, `a[data-row="<id>"]`, `[data-stage]`, `[data-segment]`, `[data-nav]`) are for waiting and for names that carry counts. The table in SKILL.md lists them.
+- Act through role and accessible name as `browser_snapshot` prints them (`button "Approve A"`, `combobox "Job details"` → `option "Resume"`), scoped to `region "Open job"` when the list header has a control of the same name. Use `[data-decision="…"]`, `a[data-row="<id>"]` and `[data-nav]` for waiting and names that carry counts. SKILL.md lists the handles.
 - After an action that queues the stand-in worker, wait for the decision it leads to (`browser_wait_for` its title, or `[data-decision="<title>"]`). Each worker step takes about 0.4 s.
 - An action that moves the job out of its list opens the next one in its place. Navigate back to the job by route before reading its state.
 

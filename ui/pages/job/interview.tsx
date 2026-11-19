@@ -3,7 +3,7 @@
 import { NotebookPen } from "lucide-react";
 import { useState } from "react";
 import type { JobDetail } from "../../../src/api-types";
-import { Button, Disclosure, Markdown, Section, Time } from "../../components/ui";
+import { Button, Disclosure, Markdown, Time } from "../../components/ui";
 import { api, queryClient } from "../../lib/api";
 
 export function InterviewPrep({ job }: { job: JobDetail }) {
@@ -22,28 +22,35 @@ export function InterviewPrep({ job }: { job: JobDetail }) {
       });
   };
   return (
-    <Section
-      title="Interview prep"
-      description={
-        prep.noteAt ? (
-          <Time at={prep.noteAt} prefix="Note written " />
-        ) : (
-          "An agent reads the posting, your resume, your answers and your stories, and writes a short note for the next round."
-        )
-      }
-      actions={
+    <section className="border-b border-border py-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="pane-heading mr-auto text-fg">Interview prep</h2>
         <Button variant="secondary" size="sm" onClick={write} disabled={writing}>
           <NotebookPen />
-          {writing ? "Writing the note…" : prep.note ? "Write it again" : "Write a prep note"}
+          {writing ? "Writing…" : prep.note ? "Rewrite note" : "Write a note"}
         </Button>
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {prep.note && <Markdown text={prep.note} className="text-base text-fg" />}
-        <Disclosure id={`stories:${job.id}`} summary="Your story bank">
-          <Markdown text={prep.stories} />
-        </Disclosure>
       </div>
-    </Section>
+      {prep.noteAt && (
+        <p className="pane-caption mt-1">
+          <Time at={prep.noteAt} prefix="Updated " />
+        </p>
+      )}
+      {prep.note ? (
+        <Markdown
+          text={prep.note}
+          className="pane-body mt-3 break-words [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold"
+        />
+      ) : (
+        <p className="pane-caption mt-3">A short note for your next round.</p>
+      )}
+      {prep.stories && (
+        <Disclosure id={`stories:${job.id}`} summary="Your story bank">
+          <Markdown
+            text={prep.stories}
+            className="pane-body break-words [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:font-semibold"
+          />
+        </Disclosure>
+      )}
+    </section>
   );
 }

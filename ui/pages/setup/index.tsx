@@ -11,7 +11,7 @@ import { href } from "../../lib/router";
 function Code({ children }: { children: string }) {
   return (
     <div className="group relative my-2 rounded-md border border-border bg-subtle">
-      <pre className="overflow-x-auto px-3 py-2 pr-10 font-mono text-xs leading-5 text-fg max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere]">
+      <pre className="pane-body overflow-x-auto px-3 py-2 pr-10 font-mono leading-relaxed text-fg max-sm:whitespace-pre-wrap max-sm:[overflow-wrap:anywhere]">
         {children}
       </pre>
       <button
@@ -27,7 +27,7 @@ function Code({ children }: { children: string }) {
     </div>
   );
 }
-const Mono = ({ children }: { children: ReactNode }) => <code className="font-mono text-xs text-fg">{children}</code>;
+const Mono = ({ children }: { children: ReactNode }) => <code className="pane-body font-mono text-fg [overflow-wrap:anywhere]">{children}</code>;
 
 interface StepCopy {
   title: string;
@@ -77,7 +77,7 @@ function ScanNow({ primary, result }: { primary: boolean; result: SetupResult })
         Scan now
       </Button>
       {!ready && (
-        <span className="self-center text-sm text-fg-muted">
+        <span className="pane-caption self-center">
           Fill in{" "}
           <a href={href("profile", "targets.md")} className="text-accent-text underline-offset-2 hover:underline">
             targets.md
@@ -95,16 +95,21 @@ const STEPS: Record<SetupStepId, StepCopy> = {
     description: "Install the missing programs, then check again.",
     how: () => (
       <>
-        <p>On Debian or Ubuntu, most come from the package manager:</p>
+        <p>On Debian or Ubuntu, install these packages:</p>
         <Code>sudo apt install xvfb x11vnc websockify novnc poppler-utils git</Code>
         <p>
-          Install Google Chrome from its <Mono>.deb</Mono>, Typst from its releases (or <Mono>cargo install typst-cli</Mono>), and omp, Claude Code or Codex
-          (any of them), so that <Mono>omp --version</Mono>, <Mono>claude --version</Mono> or <Mono>codex --version</Mono> runs. On Windows the Codex desktop
-          app&apos;s own CLI is found without being on the PATH. Then restart the service so it sees them:
+          Install Google Chrome, Typst, and at least one configured agent CLI: omp, Claude Code, Codex or Antigravity. On Windows, Codex&apos;s desktop app CLI
+          also works.
         </p>
+        <p>Check an installed CLI:</p>
+        <Code>omp --version</Code>
+        <Code>claude --version</Code>
+        <Code>codex --version</Code>
+        <Code>agy --version</Code>
+        <p>Then restart the service so it sees them:</p>
         <Code>systemctl --user restart auto-apply</Code>
         <p>
-          The unit sets its own <Mono>PATH</Mono> (<Mono>deploy/systemd/auto-apply.service</Mono>): a program installed somewhere else needs adding there.
+          The service sets its own <Mono>PATH</Mono> in <Mono>deploy/systemd/auto-apply.service</Mono>. Add programs installed elsewhere to that path.
         </p>
       </>
     ),
@@ -119,12 +124,14 @@ const STEPS: Record<SetupStepId, StepCopy> = {
     how: () => (
       <>
         <p>
-          In a terminal on this machine, log in to a provider through omp (a subscription or an API key), sign in to Claude Code, or sign in to Codex for this
-          app (its workers keep their own sign-in under <Mono>data/codex</Mono>, apart from your own Codex setup), then check again:
+          In a terminal on this machine, sign in to at least one model provider. Codex workers keep their sign-in under <Mono>data/codex</Mono>, separate from
+          your own setup.
         </p>
         <Code>omp login</Code>
         <Code>claude auth login</Code>
         <Code>bun run codex:login</Code>
+        <p>For Antigravity, run:</p>
+        <Code>agy</Code>
       </>
     ),
     action: link(href("settings", "models"), "Choose models"),
@@ -136,13 +143,12 @@ const STEPS: Record<SetupStepId, StepCopy> = {
     how: r => (
       <>
         <p>
-          Settings saves to <Mono>{r.localConfig}</Mono>, which git does not track and which overrides <Mono>config.yml</Mono> key by key. To write it by hand,
-          copy the example and fill in the mailbox applications are sent from and the name on your resume:
+          Settings saves to <Mono>{r.localConfig}</Mono> (not tracked by git) and overrides <Mono>config.yml</Mono> key by key. To configure it by hand, copy
+          the example and fill in the application mailbox and your name:
         </p>
         <Code>cp config.local.example.yml config.local.yml</Code>
         <p>
-          Set <Mono>publicUrl</Mono> when you reach the app under another name (a tailnet address, say): requests to other names are refused, and the Gmail
-          sign-in returns there.
+          Set <Mono>publicUrl</Mono> if you use another address, such as a tailnet address. Other hostnames are refused; Gmail sign-in returns to this address.
         </p>
         <Button asChild size="sm">
           <a href={href("settings", "server")}>Set address</a>
@@ -224,7 +230,7 @@ function CheckRow({ c, optional }: { c: SetupCheck; optional: boolean }) {
     <li className="flex items-start gap-1 py-1">
       <Icon className={cn("mt-[3px] size-3.5 shrink-0", c.ok ? "text-success-text" : needed ? "text-danger-text" : "text-fg-subtle")} aria-hidden />
       <span className="sr-only">{c.ok ? "Done:" : needed ? "To do:" : "Optional:"}</span>
-      <span className="min-w-0 flex-1 text-sm">
+      <span className="pane-body min-w-0 flex-1 [overflow-wrap:anywhere]">
         {to ? (
           <a href={to} className="text-accent-text underline-offset-2 hover:underline">
             {c.label}
@@ -233,12 +239,12 @@ function CheckRow({ c, optional }: { c: SetupCheck; optional: boolean }) {
           <span className="text-fg">{c.label}</span>
         )}
         {!c.ok && !needed && (
-          <span aria-hidden className="ml-1.5 text-xs text-fg-subtle">
+          <span aria-hidden className="pane-caption ml-1.5">
             optional
           </span>
         )}
         {c.detail && (
-          <span className="block break-words text-fg-muted sm:ml-2 sm:inline">
+          <span className="pane-caption mt-0.5 block [overflow-wrap:anywhere]">
             {at ? (
               <time dateTime={at} title={dateTime(at)}>
                 Last scan {ago(at)}
@@ -257,9 +263,9 @@ function StepDetails({ step, result, current = false }: { step: SetupStep; resul
   const copy = STEPS[step.id];
   const checks = current ? step.checks.filter(c => c.ok || !c.required) : step.checks;
   return (
-    <div className="max-w-[66ch] space-y-4">
+    <div className="pane-body max-w-[66ch] space-y-4">
       {copy.how && (
-        <section aria-label="How to do it" className="space-y-2">
+        <section aria-label="How to do it" className="space-y-2 [overflow-wrap:anywhere]">
           {copy.how(result)}
         </section>
       )}
@@ -281,15 +287,15 @@ function CurrentStep({ step, n, result, action }: { step: SetupStep; n: number; 
   const hasDetails = !!copy.how || checks.length < step.checks.length;
   return (
     <section aria-current="step" aria-labelledby="setup-current" className="border-b border-border bg-accent-soft/30 px-(--list-x) py-6 sm:py-8">
-      <p className="mb-2 text-xs font-medium text-accent-text">
+      <p className="pane-caption mb-2 font-medium text-accent-text">
         {step.required ? `Step ${n} of ${result.steps.filter(st => st.required).length}` : "Optional next step"}
       </p>
-      <h1 id="setup-current" className="text-xl font-semibold text-fg">
+      <h1 id="setup-current" className="pane-title text-fg">
         {copy.title}
       </h1>
-      <p className="mt-1 text-sm text-fg-muted">{copy.description}</p>
+      <p className="pane-body mt-1 max-w-[66ch] text-fg">{copy.description}</p>
       {checks.length > 0 && (
-        <ul aria-label="Unmet checks" className="mt-3 max-w-[66ch]">
+        <ul aria-label="Unmet checks" className="pane-body mt-3 max-w-[66ch]">
           {checks.map(c => (
             <CheckRow key={c.key} c={c} optional={!step.required} />
           ))}
@@ -318,11 +324,11 @@ function ChecklistStep({ step, result }: { step: SetupStep; result: SetupResult 
     <li>
       <Disclosure
         id={`setup-${step.id}`}
-        className="border-b border-border/70 [&>button]:w-full [&>button]:py-1.5"
+        className="border-b border-border/70 [&>button]:flex [&>button]:min-h-10 [&>button]:w-full [&>button]:items-center [&>button]:gap-3 [&>button]:py-2 [&>button]:touch:min-h-12"
         summary={
           <>
-            <span className="min-w-0 flex-1 text-left font-medium text-fg">{copy.title}</span>
-            <span className={cn("flex items-center gap-1.5 text-xs", step.done ? "text-success-text" : "text-fg-muted")}>
+            <span className="pane-body min-w-0 flex-1 text-left font-medium [overflow-wrap:anywhere]">{copy.title}</span>
+            <span className={cn("pane-caption flex shrink-0 items-center gap-1.5", step.done ? "text-success-text" : "text-fg-muted")}>
               {step.done && <Check className="size-3.5" aria-hidden />}
               {state}
             </span>
@@ -330,7 +336,7 @@ function ChecklistStep({ step, result }: { step: SetupStep; result: SetupResult 
         }
       >
         <div className="space-y-3 pb-4">
-          <p>{step.done ? copy.summary?.(step) || copy.description : copy.description}</p>
+          <p className="pane-caption max-w-[66ch] [overflow-wrap:anywhere]">{step.done ? copy.summary?.(step) || copy.description : copy.description}</p>
           <StepDetails step={step} result={result} />
         </div>
       </Disclosure>
@@ -371,7 +377,7 @@ export function SetupPage() {
         title: "Setup",
         meta: status,
         controls: status && (
-          <span data-lead className="tabular flex-1 text-sm text-fg-muted lg:hidden">
+          <span data-lead className="pane-caption flex-1 tabular lg:hidden">
             {status}
           </span>
         ),

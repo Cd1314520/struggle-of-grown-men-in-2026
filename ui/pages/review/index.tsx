@@ -7,7 +7,7 @@ import { plural, unent } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
 import { TABLET, useMedia, WIDE } from "../../lib/media";
 import { JobDetail } from "../job/detail";
-import { AppliedHere, QueueRow } from "./queue-row";
+import { QueueRow } from "./queue-row";
 import { thresholdOf } from "../job/model";
 
 const SORTS = [
@@ -102,22 +102,11 @@ export function ReviewPage() {
             if (byAge && job.group !== prev?.group && showAgeHeadings) {
               const g = groups.get(job.group);
               heading = <ListGroup label={g?.label ?? job.group} />;
-            } else if (clustered && job.company !== prev?.company)
-              heading = (
-                <ListGroup
-                  label={unent(job.company)}
-                  hint={
-                    <span className="flex items-center gap-2">
-                      <AppliedHere times={job.appliedThere} />
-                      <span className="tabular">{job.companyCount} in the queue</span>
-                    </span>
-                  }
-                />
-              );
+            } else if (clustered && job.company !== prev?.company) heading = <ListGroup label={unent(job.company)} />;
             return (
               <div key={job.id} className="contents">
                 {heading}
-                <QueueRow job={job} threshold={thresholdOf(job.rubric, summary)} underCompany={clustered} byAge={byAge} link={record.rowProps(job.id)} />
+                <QueueRow job={job} threshold={thresholdOf(job.rubric, summary)} underCompany={clustered} link={record.rowProps(job.id)} />
               </div>
             );
           })

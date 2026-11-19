@@ -42,7 +42,8 @@ function RestartNotice() {
   if (!data?.pending.length) return null;
   return (
     <ListNotice tone="warning" icon={<RotateCw />}>
-      Restart to apply saved changes to {data.pending.join(", ")}: <code className="font-mono text-xs">systemctl --user restart auto-apply</code>
+      <span className="min-w-0 [overflow-wrap:anywhere]">Restart to apply saved changes to {data.pending.join(", ")}.</span>
+      <code className="pane-body max-w-full overflow-x-auto [overflow-wrap:anywhere] font-mono text-fg">systemctl --user restart auto-apply</code>
     </ListNotice>
   );
 }
@@ -118,12 +119,13 @@ function General({ s }: { s: Summary }) {
               : "You approve each job in Review and each submission before it sends."}
             {saved !== undefined && saved !== s.approval && (
               <span className="block text-warning-text">
-                Saved as {APPROVAL_LABEL[saved] ?? saved}; the app is running {APPROVAL_LABEL[s.approval] ?? s.approval}.
+                <span className="block">Saved: {APPROVAL_LABEL[saved] ?? saved}.</span>
+                <span className="block">Running: {APPROVAL_LABEL[s.approval] ?? s.approval}.</span>
               </span>
             )}
             {a.enabled && (
               <span className="block">
-                {num(a.approvedToday)} of {num(a.perDay)} auto-approvals used today.
+                {num(a.approvedToday)} of {num(a.perDay)} used today.
               </span>
             )}
           </>
@@ -146,7 +148,12 @@ function General({ s }: { s: Summary }) {
       <ConfigRow
         path="coverLetters"
         label="Required cover letters"
-        description="Skip or draft for your approval, even in Auto-apply. Optional letters stay blank."
+        description={
+          <>
+            <span className="block">Skip or draft required cover letters for your approval, even in Auto-apply.</span>
+            <span className="block">Optional letters stay blank.</span>
+          </>
+        }
         field={{ kind: "choice", options: COVER_LETTERS }}
       />
       <SettingRow label="Auto-apply rules" description="Control which jobs qualify and how many can be approved.">
@@ -186,11 +193,14 @@ function Targets({ s }: { s: Summary }) {
         label="Target employers"
         description={
           <>
-            Add employers that fit this description to the list in{" "}
-            <a className={link} href={href("profile", "employers.yml")}>
-              employers.yml
-            </a>
-            . Leave empty to use just the list.
+            <span className="block">
+              Add employers that fit this description to{" "}
+              <a className={link} href={href("profile", "employers.yml")}>
+                employers.yml
+              </a>
+              .
+            </span>
+            <span className="block">Leave empty to use just the list.</span>
           </>
         }
         field={{ kind: "words", placeholder: "The list alone" }}
@@ -224,11 +234,14 @@ function AutoApply({ s }: { s: Summary }) {
         description={
           t ? (
             <>
-              Fit thresholds in{" "}
-              <a className={link} href={href("profile", "rubric.yml")}>
-                rubric.yml
-              </a>
-              : practice {t.practice}, real {t.real}. A score alone never makes a job practice.
+              <span className="block">
+                Fit thresholds in{" "}
+                <a className={link} href={href("profile", "rubric.yml")}>
+                  rubric.yml
+                </a>
+                : practice {t.practice}, real {t.real}.
+              </span>
+              <span className="block">A score alone never makes a job practice.</span>
             </>
           ) : (
             "A score alone never makes a job practice."
@@ -251,7 +264,13 @@ function AutoApply({ s }: { s: Summary }) {
       <ConfigRow
         path="autoApply.perEmployer"
         label="Applications per employer"
-        description="Open at once: under way, sent or interviewing. Rejections and withdrawals free a place. Further passing roles there wait for your review."
+        description={
+          <>
+            <span className="block">Counts applications under way, sent or interviewing.</span>
+            <span className="block">Rejections and withdrawals free a place.</span>
+            <span className="block">Further passing roles at that employer wait for your review.</span>
+          </>
+        }
         field={{ kind: "number" }}
       />
       <ConfigRow
@@ -359,7 +378,7 @@ export function SettingsPage() {
   }, [section]);
   const panel = (id: Section, content: ReactNode) => visited.has(id) && <div hidden={section !== id}>{content}</div>;
   return (
-    <Workspace bar={{ title: "Settings", hint: "Changes override config.yml. Reset restores the config.yml value." }}>
+    <Workspace bar={{ title: "Settings", hint: "Changes override config.yml. Reset restores its value." }}>
       <nav aria-label="Settings sections" className="border-b border-border px-(--list-x) py-3">
         <Select
           aria-label={SETTINGS_CHOOSER}

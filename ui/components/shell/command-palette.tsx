@@ -8,7 +8,7 @@ import type { ListRow, ListView, Summary } from "../../../src/api-types";
 import { api, refreshAll, useSummary } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { setTheme } from "../../lib/theme";
-import { CompanyMark, Count, JobStatus, Kbd, useReturnFocus } from "../ui";
+import { CompanyMark, Count, Kbd, useReturnFocus } from "../ui";
 import { NAV, type NavItem } from "./nav";
 import { useShell } from "./state";
 
@@ -36,7 +36,7 @@ function Item({ onSelect, icon, children, hint, value }: { onSelect: () => void;
       className="flex min-h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-sm text-fg outline-none select-none data-[selected=true]:bg-muted touch:min-h-11 touch:py-1.5"
     >
       <span className="flex size-6 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg]:text-fg-subtle">{icon}</span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="pane-body min-w-0 flex-1">{children}</span>
       {hint && <span className="shrink-0 text-xs text-fg-subtle">{hint}</span>}
     </Command.Item>
   );
@@ -151,11 +151,10 @@ export function CommandPalette() {
                         go(jobPath(view, row.id));
                       }}
                       icon={<CompanyMark name={row.company} size="sm" />}
-                      hint={<JobStatus status={row.status} />}
                     >
-                      <span className="flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-2">
-                        <span className="truncate text-fg">{row.title}</span>
-                        <span className="truncate text-fg-subtle max-sm:text-xs">{row.company}</span>
+                      <span className="block py-1">
+                        <span className="block font-medium text-fg">{row.title}</span>
+                        <span className="pane-caption block">{row.company}</span>
                       </span>
                     </Item>
                   ))}

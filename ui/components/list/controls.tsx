@@ -35,7 +35,7 @@ export function FilterMenu({
             on.length && "border-accent/25 bg-accent-soft text-accent-text hover:border-accent/40 hover:bg-accent-soft",
           )}
         >
-          <span className="truncate @max-[80rem]/bar:sr-only">{label}</span>
+          <span className="min-w-0 wrap-anywhere @max-[80rem]/bar:sr-only">{label}</span>
         </Button>
       </MenuTrigger>
       <MenuContent className="w-60">
@@ -113,7 +113,7 @@ export function ListViewMenu({
           icon={selection ? undefined : <SlidersHorizontal />}
           className={cn("max-w-36 gap-1.5 px-2.5 touch:px-2.5", active > 0 && "border-accent/25 bg-accent-soft text-accent-text")}
         >
-          <span className="truncate">{label}</span>
+          <span className="min-w-0 wrap-anywhere">{label}</span>
           {active > 0 && (
             <span className="tabular text-xs" aria-label={`${active} active filters`}>
               {active}

@@ -36,7 +36,7 @@ Preconditions:
 
 ## Gotchas
 
-- The verification server overrides approval and schedules in memory initially. Settings reads the files, and General can show `Saved as Auto-apply; the app is running Gated.` Compare with `/api/summary`; do not enable auto-apply, schedule scans, or restart the live service to make those values agree.
+- The verification server overrides approval and schedules in memory initially. Settings reads the files, and General can show `Saved: Auto-apply.` and `Running: Gated.` on separate lines. Compare with `/api/summary`; do not enable auto-apply, schedule scans, or restart the live service to make those values agree.
 - `Connect Gmail` cannot complete without OAuth credentials; do not supply them. The Resume document (`main.typ`) edits the stock source under `state/resume/`, never `basic-resume/`.
 - A typed hash, a programmatic route change or browser history is not the link or picker that runs the dirty-draft confirmation. A same-document hash change can leave the draft in memory; going back reopens it. A full reload with a dirty draft can raise the browser's `beforeunload` prompt; handle it with `browser_handle_dialog`, or save first.
 - Danger zone (`#settings/danger`) has `button "Release held jobs"`, disabled if none are held; `alertdialog "Release N held job(s)?"` → **Release them**. This sends *all* held jobs back through triage, unlike the target switch. Check `held → found` in job history rather than expecting Review: the title screen can skip jobs before model-dependent assessment. It starts a scan, so drive it separately from the clean isolation proof.

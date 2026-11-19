@@ -12,6 +12,8 @@ systemctl --user status auto-apply
 
 Open **Today** to see what needs a decision. **Review** is for jobs you haven’t approved; **Applications** is for jobs already sent and what happens next. **More** opens the other workspaces, including Pipeline for applications still being filled, Setup for a new installation, and Settings. Search (Ctrl/⌘K) jumps directly to a job or command.
 
+An open job starts on **Decision**. Use **Job details** for the fit assessment, tailored resume, original posting or activity history. On a sent application, the decision pane shows the employer’s next requested step.
+
 | | |
 |---|---|
 | [docs/setup.md](docs/setup.md) | prerequisites, installing the service (Linux; Windows natively or through WSL2), the profile, Gmail, who can reach the app; the Setup page checks each step |

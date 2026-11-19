@@ -1,40 +1,29 @@
 import { Fragment } from "react";
 
 function lineStarts(lines: readonly string[]) {
-  const out: number[] = [];
+  const starts: number[] = [];
   let at = 0;
-  for (const l of lines) {
-    out.push(at);
-    at += l.length + 1;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 1;
   }
-  return out;
+  return starts;
 }
 
 export function CodeView({ text }: { text: string; file: string }) {
-  const lines = text.replace(/\n$/, "").split("\n");
-  const visible = lines.map((line, index) => ({ line, index }));
+  const lines = text.split("\n");
   const starts = lineStarts(lines);
   return (
-    <div className="py-4 font-mono text-sm">
-      <div className="grid grid-cols-[auto_minmax(0,1fr)]">
-        {visible.map(({ line, index }) => {
-          const indent = /^ *(?:(?:#|\/\/) *|- )?/.exec(line)?.[0].length ?? 0;
-          return (
-            <Fragment key={index}>
-              <span aria-hidden className="tabular min-w-[calc(var(--list-x)+3ch+1rem)] pr-4 pl-(--list-x) text-right text-fg-subtle select-none">
-                {index + 1}
-              </span>
-              <span
-                data-at={starts[index]}
-                className="pr-(--list-x) break-words whitespace-pre-wrap text-fg"
-                style={indent ? { paddingLeft: `min(${indent}ch, 20vw)`, textIndent: `max(-${indent}ch, -20vw)` } : undefined}
-              >
-                {line}
-              </span>
-            </Fragment>
-          );
-        })}
-      </div>
-    </div>
+    <pre className="pane-body max-w-[72rem] px-(--list-x) py-4 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {lines.map((line, index) => {
+        const start = starts[index] ?? 0;
+        return (
+          <Fragment key={index}>
+            {index > 0 && "\n"}
+            <span data-at={start}>{line}</span>
+          </Fragment>
+        );
+      })}
+    </pre>
   );
 }

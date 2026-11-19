@@ -3,30 +3,17 @@ import { useRef } from "react";
 import type { ListResult, ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
 import { ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
-import {
-  Button,
-  CompanyMark,
-  EmptyState,
-  JobStatus,
-  ListNotice,
-  ListRow,
-  Pagination,
-  SearchInput,
-  SkeletonRows,
-  StatusLabel,
-  Time,
-  Workspace,
-} from "../../components/ui";
+import { Button, CompanyMark, EmptyState, ListNotice, ListRow, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
 import type { ListChoiceSet } from "../../components/list/controls";
 import { useSummary } from "../../lib/api";
-import { cap, place, unent } from "../../lib/format";
+import { cap, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
 import { TABLET, useMedia, WIDE } from "../../lib/media";
 import { href, setParams } from "../../lib/router";
 import { JobDetail } from "../job/detail";
-import { FitFact } from "../job/fit";
 import { ATTENTION, stageSegments, STAGES } from "./stages";
+import { FitFact } from "../job/fit";
 import { thresholdOf } from "../job/model";
 
 const STUCK = new Set(["needs_you", "questions", "blocked", "failed"]);
@@ -47,16 +34,12 @@ const askOf = (row: Row) => {
   }
 };
 
-const splitNote = (note: string) => {
+const causeOf = (note: string) => {
   const at = note.indexOf(":");
-  return at > 0 ? [cap(note.slice(0, at).trim()), note.slice(at + 1).trim()] : [cap(note.trim()), ""];
+  return at > 0 ? cap(note.slice(0, at).trim()) : cap(note.trim());
 };
 
 const gateOf = (row: Row) => (row.group === "needs_you" ? row.gate : null);
-function Stage({ row }: { row: Row }) {
-  const gate = gateOf(row);
-  return gate ? <StatusLabel tone="warning" label={GATE[gate]} /> : <JobStatus status={row.status} />;
-}
 
 const timeOf = (group: string, row: Row) => (group === "assessing" ? row.opened_at : row.updated_at);
 
@@ -84,7 +67,6 @@ export function PipelinePage() {
   const { data, rows, openId } = record;
   const group = record.group ?? "needs_you";
   const stage = STAGES[group];
-  const mixed = new Set(rows.map(r => gateOf(r) ?? r.status)).size > 1;
 
   const wide = useMedia(WIDE),
     tablet = useMedia(TABLET);
@@ -185,44 +167,36 @@ export function PipelinePage() {
         )
       ) : (
         rows.map(r => {
-          const at = timeOf(group, r),
-            score = ASSESSING.includes(r.status) ? null : r.score,
-            ask = group === "needs_you" || group === "questions" ? askOf(r) : group === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null,
-            [cause, detail] = group === "failed" && r.note?.trim() ? splitNote(r.note) : [null, ""];
+          const at = timeOf(group, r);
+          const score = ASSESSING.includes(r.status) ? null : r.score;
+          const ask = group === "needs_you" || group === "questions" ? askOf(r) : group === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null;
+          const cause = group === "failed" && r.note?.trim() ? causeOf(r.note) : null;
+          const gate = gateOf(r);
+          const stageLabel = gate ? GATE[gate] : (cause ?? (group === "blocked" ? STAGES[group]?.label : null));
+          const primary = stageLabel ?? ask;
           return (
             <ListRow
               key={r.id}
               {...record.rowProps(r.id)}
               lead={<CompanyMark name={r.company} />}
               title={unent(r.title)}
-              secondary={
-                mixed && tablet ? (
-                  <>
-                    <span>{unent(r.company)}</span>
-                    <Stage row={r} />
-                  </>
-                ) : (
-                  unent(r.company)
-                )
-              }
+              secondary={unent(r.company)}
               gist={
-                mixed && !tablet ? (
-                  <span title={ask ?? undefined}>
-                    <Stage row={r} />
-                    {ask && <span className="ml-2">{ask}</span>}
+                primary && (
+                  <span
+                    className={`break-words whitespace-normal ${group === "failed" ? "text-danger-text" : gate || group === "blocked" ? "text-warning-text" : ""}`}
+                  >
+                    {primary}
                   </span>
-                ) : ask ? (
-                  <span title={ask}>{ask}</span>
-                ) : cause ? (
-                  <span title={r.note ?? undefined}>
-                    <StatusLabel tone="danger" label={cause} />
-                    {detail && <span className="ml-2">{detail}</span>}
-                  </span>
-                ) : (
-                  !(mixed && compact) && !!r.location?.trim() && <span title={r.location}>{place(r.location)}</span>
                 )
               }
-              fact={waiting || !scored ? <Time at={at} short /> : <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />}
+              fact={
+                !primary && (waiting || !scored) ? (
+                  <Time at={at} short />
+                ) : !primary ? (
+                  <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />
+                ) : null
+              }
             />
           );
         })

@@ -13,7 +13,6 @@ export interface WorkspaceBarProps {
   meta?: ReactNode;
   back?: ReactNode;
   tabs?: ReactNode;
-  segments?: ReactNode;
   search?: ReactNode;
   controls?: ReactNode;
   actions?: ReactNode;
@@ -31,14 +30,12 @@ export function WorkspaceBar({
   meta,
   back,
   tabs,
-  segments,
   search,
   controls,
   actions,
   hint,
 }: WorkspaceBarProps & { frame?: "page" | "column" }) {
   const col = frame === "column";
-  const inline = !col && !tabs;
   const tools = !!(search || controls || actions);
   const split = col && !!tabs && tools;
   return (
@@ -51,33 +48,22 @@ export function WorkspaceBar({
       <div
         className={cn(
           LINE,
-          "order-1 h-12 gap-2",
+          "order-1 min-h-12 max-w-full flex-wrap gap-x-2",
           col && (search ? "lg:shrink-0" : "lg:flex-1"),
-          noun && count !== undefined ? "max-lg:order-0 max-lg:h-auto max-lg:basis-full max-lg:pt-3" : "max-lg:sr-only",
+          noun && count !== undefined ? "max-lg:order-0 max-lg:min-h-0 max-lg:basis-full max-lg:pt-3" : "max-lg:sr-only",
         )}
       >
         {back}
-        <Title className="min-w-0 truncate text-sm font-medium text-fg max-lg:sr-only">{title}</Title>
+        <Title className="pane-body font-medium text-fg max-lg:sr-only">{title}</Title>
         {count !== undefined && (
           <span className="tabular shrink-0 text-sm text-fg-subtle max-lg:text-fg-muted">
             {count.toLocaleString()}
             {noun && <span className="lg:hidden"> {noun}</span>}
           </span>
         )}
-        {meta && <span className="min-w-0 truncate text-sm text-fg-muted max-lg:hidden">{meta}</span>}
+        {meta && <span className="pane-caption basis-full max-lg:hidden">{meta}</span>}
       </div>
-      {tabs && <div className={cn(LINE, "order-1 h-12 min-w-0 max-lg:flex-1 lg:order-2 lg:ml-3 [&_[role=tablist]]:min-w-0")}>{tabs}</div>}
-      {segments && (
-        <div
-          className={cn(
-            LINE,
-            "order-9 h-10 basis-full pb-1.5 max-lg:[&>*]:-mx-(--list-x) max-lg:[&>*]:scroll-px-(--list-x) max-lg:[&>*]:px-(--list-x) touch:h-11 touch:pb-1 lg:h-11 lg:pb-1 lg:[&>*]:-mx-1 lg:[&>*]:px-1",
-            inline && "lg:@[88rem]/bar:order-2 lg:@[88rem]/bar:ml-3 lg:@[88rem]/bar:h-12 lg:@[88rem]/bar:flex-1 lg:@[88rem]/bar:basis-0 lg:@[88rem]/bar:pb-0",
-          )}
-        >
-          {segments}
-        </div>
-      )}
+      {tabs && <div className={cn(LINE, "order-1 min-h-12 min-w-0 max-lg:flex-1 lg:order-2 lg:ml-3 [&_[role=tablist]]:min-w-0")}>{tabs}</div>}
       {tabs && tools && <div aria-hidden className={cn("order-3 basis-full", !split && "lg:hidden")} />}
       {search && (
         <div
@@ -92,13 +78,17 @@ export function WorkspaceBar({
           {search}
         </div>
       )}
-      {controls && <div className={cn(LINE, "order-5 h-12 gap-2 touch:h-14 lg:h-12", !search && !col && "lg:ml-auto")}>{controls}</div>}
+      {controls && (
+        <div className={cn(LINE, "order-5 min-h-12 max-w-full flex-wrap gap-2 py-1 touch:min-h-14 lg:min-h-12", !search && !col && "lg:ml-auto")}>
+          {controls}
+        </div>
+      )}
       {actions && (
         <div
           className={cn(
             LINE,
-            "order-6 h-12 gap-1.5 touch:h-14 lg:h-12",
-            tabs && "max-lg:order-2 max-lg:h-12",
+            "order-6 min-h-12 max-w-full flex-wrap gap-1.5 py-1 touch:min-h-14 lg:min-h-12",
+            tabs && "max-lg:order-2 max-lg:min-h-12",
             controls && "lg:-ml-1",
             !search && !controls && "ml-auto",
           )}
@@ -143,7 +133,6 @@ export function Workspace({
   "aria-rowcount"?: number | undefined;
 }) {
   const col = frame === "column";
-  const two = bar?.segments && (bar.tabs ? "lg:[--group-top:calc(5.75rem+1px)]" : "lg:@max-[88rem]/ws:[--group-top:calc(5.75rem+1px)]");
   return (
     <section
       aria-label={ariaLabel}
@@ -161,7 +150,7 @@ export function Workspace({
         aria-rowcount={rowCount}
         className={cn(
           "min-w-0 [--group-top:3rem]",
-          col ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]" : cn("flex flex-1 flex-col lg:[--group-top:calc(3rem+1px)]", two),
+          col ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]" : "flex flex-1 flex-col lg:[--group-top:calc(3rem+1px)]",
           loading && "opacity-60 transition-opacity",
         )}
       >
@@ -194,16 +183,16 @@ export function WorkspaceSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className={cn("scroll-mt-14 border-b border-border", !flush && "pb-6", className)}>
-      <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 px-(--list-x) pt-6", flush ? "pb-3" : "pb-4")}>
+    <section id={id} className={cn("scroll-mt-14 border-b border-border", !flush && "pb-4", className)}>
+      <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 px-(--list-x) pt-4", flush ? "pb-2" : "pb-3")}>
         <div className="min-w-0 flex-1 basis-60">
-          <h2 className={cn("flex min-h-8 items-center gap-2 text-base font-semibold", tone === "danger" ? "text-danger-text" : "text-fg")}>
+          <h2 className={cn("pane-heading", tone === "danger" ? "text-danger-text" : "text-fg")}>
             {title}
-            {count !== undefined && <span className="tabular font-normal text-fg-subtle">{count.toLocaleString()}</span>}
+            {count !== undefined && <span className="tabular ml-2 font-normal text-fg-muted">{count.toLocaleString()}</span>}
           </h2>
-          {description && <p className="max-w-[56rem] text-sm text-fg-muted">{description}</p>}
+          {description && <p className="pane-caption mt-1 max-w-prose">{description}</p>}
         </div>
-        {actions && <div className="flex min-h-8 shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
       </div>
       <div className={cn(!flush && "px-(--list-x)")}>{children}</div>
     </section>

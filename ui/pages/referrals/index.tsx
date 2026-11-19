@@ -58,15 +58,15 @@ async function copy(text: string, what: string) {
 function Draft({ label, text }: { label: string; text: string }) {
   if (!text) return null;
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
-        <span className="flex-1 text-sm font-medium text-fg">{label}</span>
-        <span className="tabular text-xs text-fg-subtle">{text.length} characters</span>
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="pane-body min-w-0 flex-1 font-medium">{label}</span>
+        <span className="pane-caption">{text.length} characters</span>
         <Button size="sm" icon={<Copy />} onClick={() => void copy(text, label)}>
           Copy
         </Button>
       </div>
-      <pre className="rounded-md border border-border bg-subtle p-3 font-sans text-sm whitespace-pre-wrap text-fg">{text}</pre>
+      <pre className="pane-body max-w-[56rem] rounded-md border border-border bg-subtle p-3 font-sans whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
     </div>
   );
 }
@@ -80,8 +80,36 @@ function ContactPanel({ c, state }: { c: ReferralContact; state: ReferralsState 
     void refreshAll();
   };
   const d = c.drafts;
+  const drafts = d
+    ? [
+        { label: "Invite note", text: d.note },
+        { label: "Message", text: d.message },
+        { label: "Follow-up", text: d.followup },
+        ...(d.email ? [{ label: "Email", text: `Subject: ${d.email.subject}\n\n${d.email.body}` }] : []),
+        { label: "Referral packet", text: d.packet },
+        { label: "Thank-you", text: d.thanks },
+      ]
+    : [];
+  const primaryLabel =
+    c.stage === "drafted"
+      ? c.email && d?.email
+        ? "Email"
+        : "Invite note"
+      : c.stage === "connected"
+        ? "Message"
+        : c.stage === "messaged"
+          ? "Follow-up"
+          : c.stage === "replied"
+            ? d?.packet
+              ? "Referral packet"
+              : "Thank-you"
+            : c.stage === "referred"
+              ? "Thank-you"
+              : null;
+  const primary = drafts.find(draft => draft.label === primaryLabel && draft.text);
+  const otherDrafts = drafts.filter(draft => draft !== primary && draft.text);
   return (
-    <div className="space-y-4 pb-4">
+    <div className="space-y-5 pb-4">
       <div className="flex flex-wrap items-center gap-2">
         <Select<Stage>
           aria-label="Where this contact stands"
@@ -125,19 +153,19 @@ function ContactPanel({ c, state }: { c: ReferralContact; state: ReferralsState 
       </div>
       {d ? (
         <div className="space-y-4">
-          <Draft label="Invite note" text={d.note} />
-          <Draft label="Message" text={d.message} />
-          <Draft label="Follow-up" text={d.followup} />
-          {d.email && <Draft label="Email" text={`Subject: ${d.email.subject}\n\n${d.email.body}`} />}
-          <Disclosure summary="If they say yes, and after the referral">
-            <div className="space-y-4 pt-2">
-              <Draft label="Referral packet" text={d.packet} />
-              <Draft label="Thank-you" text={d.thanks} />
-            </div>
-          </Disclosure>
+          {primary ? <Draft label={primary.label} text={primary.text} /> : <p className="pane-caption">No draft for this stage.</p>}
+          {otherDrafts.length > 0 && (
+            <Disclosure summary="Other drafts">
+              <div className="space-y-4 pt-2">
+                {otherDrafts.map(draft => (
+                  <Draft key={draft.label} label={draft.label} text={draft.text} />
+                ))}
+              </div>
+            </Disclosure>
+          )}
         </div>
       ) : (
-        <p className="text-sm text-fg-muted">Drafts appear once profile/referral.yml is filled in.</p>
+        <p className="pane-caption">Drafts appear once profile/referral.yml is filled in.</p>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Email (for an email draft)">
@@ -189,8 +217,13 @@ function ContactRow({ c, state, open, onToggle }: { c: ReferralContact; state: R
         className="cursor-pointer hover:bg-subtle"
         selected={open}
         lead={<CompanyMark name={c.company} />}
-        title={`${c.name}${c.title ? `, ${c.title}` : ""}`}
-        secondary={<span>{c.company}</span>}
+        title={c.name}
+        secondary={
+          <span>
+            {c.title && <span className="block">{c.title}</span>}
+            <span className="block">{c.company}</span>
+          </span>
+        }
         gist={c.next.what}
         fact={overdue ? "Overdue" : stageLabel(c.stage)}
       />
@@ -327,8 +360,13 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
               <ListRow
                 key={p.key}
                 lead={<CompanyMark name={p.company} />}
-                title={`${p.name}${p.position ? `, ${p.position}` : ""}`}
-                secondary={<span>{p.company}</span>}
+                title={p.name}
+                secondary={
+                  <span>
+                    {p.position && <span className="block">{p.position}</span>}
+                    <span className="block">{p.company}</span>
+                  </span>
+                }
                 gist={p.why}
                 actions={
                   <>
@@ -359,8 +397,7 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
           <div key={co.key} className="space-y-1 border-b border-border py-2 last:border-b-0 last:pb-0">
             <div className="flex flex-wrap items-center gap-2">
               <CompanyMark name={co.company} size="sm" />
-              <span className="font-medium text-fg">{co.company}</span>
-              {co.place && co.place !== "Anywhere" && <span className="text-sm text-fg-muted">{co.place}</span>}
+              <span className="pane-body font-medium">{co.company}</span>
               <span className="flex-1" />
               <Button
                 size="sm"
@@ -374,24 +411,26 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
                 Add contact
               </Button>
             </div>
-            <p className="text-sm text-fg-muted">
-              {co.kind === "watchlist"
-                ? "Ask about the team and upcoming roles."
-                : co.kind === "prep"
-                  ? "In process · Ask about the team, not for a referral."
-                  : co.kind === "applied"
-                    ? "Applied"
-                    : "Applying"}
+            {co.place && co.place !== "Anywhere" && <p className="pane-caption">{co.place}</p>}
+            <div className="space-y-1">
+              <p className="pane-caption">
+                {co.kind === "watchlist"
+                  ? "Ask about the team and upcoming roles."
+                  : co.kind === "prep"
+                    ? "In process · Ask about the team, not for a referral."
+                    : co.kind === "applied"
+                      ? "Applied"
+                      : "Applying"}
+              </p>
               {co.job && (
-                <>
-                  {" · "}
+                <p className="pane-caption">
                   <a className="text-accent-text hover:underline" href={href("job", co.job.id)}>
                     {co.job.title}
                   </a>
-                </>
+                </p>
               )}
-            </p>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+            </div>
+            <div className="pane-caption flex flex-wrap gap-x-3 gap-y-1">
               {co.links.map(l => (
                 <a key={l.url} className="text-accent-text hover:underline" href={l.url} target="_blank" rel="noreferrer">
                   {l.label}
@@ -461,15 +500,14 @@ export function ReferralsPage() {
         <SkeletonRows />
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b border-border px-(--list-x) py-3 text-sm text-fg-muted">
-            <p>Messages are never sent automatically. Send them yourself.</p>
-            <p>
-              <span className="font-medium text-fg">
-                {state.notes.left} of {state.notes.perMonth}
-              </span>{" "}
-              invite notes left this month
-              <span className="text-fg-subtle"> · {state.notes.limit} characters each</span>
-            </p>
+          <div className="grid gap-2 border-b border-border px-(--list-x) py-3 sm:grid-cols-2 sm:gap-4">
+            <p className="pane-caption">Messages are never sent automatically. Send them yourself.</p>
+            <div className="space-y-1 sm:text-right">
+              <p className="pane-body">
+                {state.notes.left} of {state.notes.perMonth} invite notes left this month
+              </p>
+              <p className="pane-caption">{state.notes.limit} characters each</p>
+            </div>
           </div>
           {contacts.length > 0 && (
             <div className="px-(--list-x) pt-3">
@@ -494,12 +532,15 @@ export function ReferralsPage() {
           <WorkspaceSection title="Outreach tools">
             <div className="space-y-4">
               <div className="space-y-2">
-                <p className="text-sm text-fg-muted">
-                  {state.linkedin.lastExportOn
-                    ? `Last LinkedIn export: ${state.linkedin.lastExportOn}${state.linkedin.due ? " · A fresh export is due." : "."}`
-                    : "Import LinkedIn connections, invitations, and replies from your data export."}
-                  {state.linkedin.connections > 0 && ` ${state.linkedin.connections.toLocaleString()} connections.`}
-                </p>
+                <div className="space-y-1">
+                  <p className="pane-caption">
+                    {state.linkedin.lastExportOn
+                      ? `Last LinkedIn export: ${state.linkedin.lastExportOn}`
+                      : "Import LinkedIn connections, invitations, and replies from your data export."}
+                  </p>
+                  {state.linkedin.due && <p className="pane-caption text-warning-text">A fresh export is due.</p>}
+                  {state.linkedin.connections > 0 && <p className="pane-caption">{state.linkedin.connections.toLocaleString()} connections</p>}
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <UploadExport />
                   <Button size="sm" variant="ghost" icon={<ExternalLink />} asChild>

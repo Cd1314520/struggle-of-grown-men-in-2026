@@ -6,7 +6,7 @@ import { Kbd } from "./kbd";
 import { Spinner } from "./spinner";
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md font-medium transition-[background-color,border-color,color,box-shadow,opacity] duration-100 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex max-w-full shrink-0 select-none items-center justify-center gap-1.5 rounded-md font-medium wrap-anywhere transition-[background-color,border-color,color,box-shadow,opacity] duration-100 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -18,9 +18,9 @@ const buttonVariants = cva(
         link: "h-auto px-0 text-accent-text hover:underline underline-offset-2",
       },
       size: {
-        sm: "h-7 px-2.5 text-sm touch:h-9 touch:px-3 [&_svg]:size-3.5",
-        md: "h-8 px-3 text-sm touch:h-10",
-        lg: "h-9 px-4 text-base touch:h-11",
+        sm: "min-h-7 px-2.5 py-0.5 text-sm touch:min-h-9 touch:px-3 [&_svg]:size-3.5",
+        md: "min-h-8 px-3 py-1 text-sm touch:min-h-10",
+        lg: "min-h-9 px-4 py-1 text-base touch:min-h-11",
         icon: "size-8 touch:size-10",
         "icon-sm": "size-7 touch:size-9 [&_svg]:size-3.5",
       },

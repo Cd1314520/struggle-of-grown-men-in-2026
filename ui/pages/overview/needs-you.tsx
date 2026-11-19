@@ -19,6 +19,7 @@ import { PROFILE_LABEL } from "../../lib/labels";
 export interface TodayAction {
   label: string;
   description: string;
+  details?: readonly string[];
   count?: number;
   href: string;
   cta: string;
@@ -51,12 +52,12 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
     a.confirmSubmit > 0 && `${plural(a.confirmSubmit, "submission")} to approve`,
     a.manual > 0 && plural(a.manual, "browser hand-off"),
     a.coverLetter > 0 && `${plural(a.coverLetter, "cover letter")} to write`,
-  ].filter(Boolean);
+  ].filter((item): item is string => Boolean(item));
   if (gates.length)
     work.push({
       label: "Applications need your input",
-      description: `${gates.join(" · ")}.`,
-      count: a.ambiguous + a.confirmSubmit + Math.max(0, a.manual) + a.coverLetter,
+      description: "Choose the next step for each application.",
+      details: gates,
       href: "#pipeline?group=needs_you",
       cta: "Open Pipeline",
       icon: Send,
