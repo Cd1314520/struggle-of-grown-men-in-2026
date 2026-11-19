@@ -23,8 +23,9 @@ It is a fork of [auto-apply](https://github.com/TheRatLord/auto-apply) by Doomy.
 6. **Keeps track afterwards.** With Gmail connected (read only), it notices confirmations, rejections,
    assessments and interview invitations, and prepares interview notes.
 7. **Helps you reach people.** The Referrals page tracks who you ask for referrals. The Early outreach
-   page finds fresh "we're hiring" posts and startups that just raised money, and drafts short emails to
-   the founders for you to send yourself. The app never sends a message for you.
+   page lists small hardware startups that YC shows as hiring, HN's hiring posts, fresh "we're
+   hiring" posts and startups that just raised money, and drafts short emails to the founders for you
+   to send yourself. The app never sends a message for you.
 
 You decide how much it does on its own: in `config.yml`, `approval: gated` makes it wait for your yes
 before each application and again before each submit; `approval: auto` lets it apply on its own to jobs
@@ -87,7 +88,7 @@ A few settings worth knowing, all in `config.yml` (override them in `config.loca
 
 - `limits.prepPerDay` and `limits.applyPerDay`: how many jobs it assesses and applies to each day.
 - `screen.titles` and `screen.terms`: which titles and terms (for example `Summer 2027`) it reads at all.
-- `outreach.minutes`: how often Early outreach looks for leads; set it to `0` to turn it off.
+- `outreach.minutes`: how often Early outreach looks for leads (once a day); `0` turns it off.
 - `fallback` and `claudeAccounts`: which models and accounts take over when one hits its usage limit.
 
 ## Good to know

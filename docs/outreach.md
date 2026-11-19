@@ -10,13 +10,25 @@ results only).
 
 ## Where leads come from
 
-A scout agent runs every `outreach.minutes` (default 240) while fewer drafts wait than today still has room
-for, and looks for three kinds of lead:
+A scout agent runs every `outreach.minutes` (default 1440: once a day) while fewer drafts wait than today
+still has room for. Before it starts, the app reads two lists without a model (`src/outreach-sources.ts`):
+
+- **YC's startups that are hiring** (a public daily copy of YC's directory, read once a day): small
+  (`outreach.ycMaxTeam`, default 50) US hardware, energy, robotics, space, manufacturing, semiconductor
+  and defense companies that are not leads yet, Texas first, then the smallest, then the newest batch.
+  For the few it hands over each run it reads the company's YC jobs page for the founders and open roles.
+- **HN's "Who is hiring?" thread**: posts from the last 3 days that name interns or co-ops and hardware
+  work, with any addresses they give.
+
+`outreach.sources` turns either off. The scout judges and writes to these first, then searches the web
+while the day still has room. It does not look at LinkedIn at all (LinkedIn is already searched for
+jobs). The kinds of lead:
 
 | Kind | What | Fresh for |
 |---|---|---|
-| `post` | a "we're hiring" post on LinkedIn or X, under 100 likes | 1 day |
-| `listing` | a new role on YC's Work at a Startup, or a comment in HN's "Who is hiring?" | 3 days |
+| `startup` | a small company YC lists as hiring (its time is when it was found) | 7 days |
+| `listing` | a post in HN's "Who is hiring?" | 3 days |
+| `post` | a "we're hiring" post on X, under 100 likes | 1 day |
 | `seed` | a startup that announced a seed or pre-seed round | 7 days |
 
 It scores each company's fit against `profile/targets.md` and keeps those at `outreach.minScore` or above.
@@ -50,7 +62,7 @@ In `config.yml`, overridable in `config.local.yml`:
 
 ```yaml
 outreach:
-  minutes: 240 # 0 turns early outreach off
+  minutes: 1440 # once a day; 0 turns early outreach off
   perDay: 20
   leadsPerRun: 8
   minScore: 60
@@ -59,6 +71,8 @@ outreach:
   hunterPerDay: 3
   sendFrom: null # config.local.yml: the address you send from
   hunterKey: null # config.local.yml only
+  sources: { yc: true, hn: true }
+  ycMaxTeam: 50
 ```
 
 `models.outreach` picks the model (default: the discover model, with discover's fallbacks).
@@ -69,6 +83,7 @@ outreach:
 |---|---|
 | `src/leads.ts` | the `outreach_leads` and `outreach_people` tables |
 | `src/outreach-plan.ts` | freshness, the daily list, follow-up dates, address guesses. Pure |
+| `src/outreach-sources.ts` | the YC list and HN thread, read without a model |
 | `src/outreach-scout.ts` | the scout and follow-up runs, their host tools, when they run |
 | `src/outreach-leads-api.ts` | the page's state, the owner's changes, the reply check |
 | `prompts/outreach.md`, `prompts/outreach-followup.md` | the two runs' tasks |

@@ -21,10 +21,11 @@ import {
 import { backedOff, due } from "./limits";
 import { dayIn } from "./referral-plan";
 import { arg, S, schema, type HostTool, type RunWorker, type ToolArgs } from "./worker";
+import { foundLeads } from "./outreach-sources";
 import { humanizerRules, render, workDir } from "./worker-tools";
 
 export const OUTREACH_DEFAULTS = {
-  minutes: 240,
+  minutes: 1440,
   perDay: 20,
   leadsPerRun: 8,
   minScore: 60,
@@ -33,8 +34,13 @@ export const OUTREACH_DEFAULTS = {
   hunterPerDay: 3,
   sendFrom: null as string | null,
   hunterKey: null as string | null,
+  sources: { yc: true, hn: true },
+  ycMaxTeam: 50,
 };
-export const outreachSettings = () => ({ ...OUTREACH_DEFAULTS, ...config.outreach });
+export const outreachSettings = () => {
+  const own = config.outreach ?? {};
+  return { ...OUTREACH_DEFAULTS, ...own, sources: { ...OUTREACH_DEFAULTS.sources, ...own.sources } };
+};
 export const outreachTimeZone = () => config.questionDigest?.timeZone ?? "America/Chicago";
 export const leadsStore = outreachStore(db);
 
@@ -224,7 +230,7 @@ function recentlyContacted(store: OutreachStore, now: Date) {
   );
 }
 
-export function scoutPrompt(store: OutreachStore, now = new Date()): string {
+export function scoutPrompt(store: OutreachStore, now = new Date(), found = "(none today)"): string {
   const s = outreachSettings();
   return render("outreach", {
     minScore: s.minScore,
@@ -232,6 +238,7 @@ export function scoutPrompt(store: OutreachStore, now = new Date()): string {
     wanted: Math.max(0, draftsWanted(store.people(), store.leads(), s.perDay, now, outreachTimeZone(), s.resuggestDays)),
     sendFrom: s.sendFrom ?? "his own address",
     contacted: recentlyContacted(store, now),
+    found,
     targets: readProfile("targets.md"),
     answers: readProfile("answers.md"),
     humanizer: humanizerRules(),
@@ -332,6 +339,7 @@ export async function runFollowUps(run: RunWorker, store: OutreachStore = leadsS
 // One scout run: drops drafts that went stale, then asks the agent for new leads.
 export async function runScout(run: RunWorker, store: OutreachStore = leadsStore): Promise<void> {
   const now = new Date();
+  const s = outreachSettings();
   store.deleteExpiredDrafts(expiredDrafts(store.people(), store.leads(), now));
   closeQuiet(store, now);
   kvSet("last.outreach", now.toISOString());
@@ -342,7 +350,19 @@ export async function runScout(run: RunWorker, store: OutreachStore = leadsStore
     builtins: ["read", "web_search"],
     cwd: workDir(),
     maxTime: "25m",
-    prompt: scoutPrompt(store, now),
+    prompt: scoutPrompt(
+      store,
+      now,
+      await foundLeads({
+        fetchFn: fetch,
+        now,
+        // Every company that is a lead already, whatever became of it, is not handed over again.
+        skip: new Set(store.leads().map(l => l.company_key)),
+        limit: s.leadsPerRun,
+        maxTeam: s.ycMaxTeam,
+        sources: s.sources,
+      }),
+    ),
     tools: scoutTools(store),
   });
   await done;

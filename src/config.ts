@@ -56,6 +56,9 @@ export interface Config {
     hunterPerDay?: number;
     sendFrom?: string | null;
     hunterKey?: string | null;
+    // Read without a model before each scout run (src/outreach-sources.ts): YC's hiring startups, HN's thread.
+    sources?: { yc?: boolean; hn?: boolean };
+    ycMaxTeam?: number;
   };
   questionDigest?: { enabled: boolean; time: string; timeZone: string };
   // A form that requires a cover letter: "skip" drops the application; "draft" has the fill worker

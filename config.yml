@@ -100,7 +100,7 @@ schedule:
 #   sendFrom   the address you send from, for the drafts' sign-off (set it in config.local.yml)
 #   hunterKey  an optional Hunter.io API key for finding addresses (config.local.yml only)
 outreach:
-  minutes: 240 # between scout runs; 0 turns early outreach off
+  minutes: 1440 # between scout runs: once a day; 0 turns early outreach off
   perDay: 20 # emails on the day's list
   leadsPerRun: 8
   minScore: 60 # the scout's fit score a lead needs
@@ -109,6 +109,8 @@ outreach:
   hunterPerDay: 3 # Hunter.io lookups a day, when hunterKey is set
   sendFrom: null
   hunterKey: null
+  sources: { yc: true, hn: true } # YC's small hardware startups that are hiring, and HN's "Who is hiring?" thread
+  ycMaxTeam: 50 # YC startups this size or smaller
 
 # Titles a posting must match to be read at all, as a case-insensitive regular expression: the rest
 # are dropped before triage, at no cost, which matters when the watched boards list far more roles

@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`schema migrations produces exactly the recorded schema 1`] = `
-"version 13
+"version 14
 
 CREATE TRIGGER jobs_blockers_forgotten AFTER DELETE ON jobs
 BEGIN
@@ -163,9 +163,9 @@ submitted_at TEXT
 
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
-CREATE TABLE outreach_leads (
+CREATE TABLE "outreach_leads" (
 id INTEGER PRIMARY KEY,
-kind TEXT NOT NULL CHECK (kind IN ('post', 'listing', 'seed')),
+kind TEXT NOT NULL CHECK (kind IN ('post', 'listing', 'seed', 'startup')),
 company TEXT NOT NULL,
 company_key TEXT NOT NULL,
 domain TEXT NOT NULL DEFAULT '',

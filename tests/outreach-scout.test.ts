@@ -147,6 +147,13 @@ describe("scout tools", () => {
     expect(prompt).toContain("Humanizer");
     expect(prompt).toContain("never open a linkedin.com");
   });
+
+  it("hands the scout the leads found for it first, and looks for no LinkedIn posts", () => {
+    const prompt = scoutPrompt(store(), new Date(), "### YC: Acme Robotics");
+    expect(prompt).toContain("## Leads found for you");
+    expect(prompt).toContain("### YC: Acme Robotics");
+    expect(prompt).not.toMatch(/posts on LinkedIn/);
+  });
 });
 
 describe("follow-ups and when to run", () => {

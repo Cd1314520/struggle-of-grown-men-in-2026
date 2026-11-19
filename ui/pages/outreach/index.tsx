@@ -30,7 +30,7 @@ const STAGES = [
 ] as const;
 type Stage = (typeof STAGES)[number][0];
 const stageLabel = (s: string) => STAGES.find(([k]) => k === s)?.[1] ?? s;
-const KIND = { post: "Hiring post", listing: "New listing", seed: "Seed round" } as const;
+const KIND = { post: "Hiring post", listing: "New listing", seed: "Seed round", startup: "Startup hiring" } as const;
 
 async function copy(text: string, what: string) {
   try {

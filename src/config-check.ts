@@ -121,6 +121,8 @@ const CONFIG = shape(
         hunterPerDay: count(),
         sendFrom: orNull(matching(/^\S+@\S+$/, "an email address")),
         hunterKey: orNull(text),
+        sources: shape({}, { yc: bool, hn: bool }),
+        ycMaxTeam: count(1),
       },
     ),
     vncUrl: orNull(url),

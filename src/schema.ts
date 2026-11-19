@@ -588,6 +588,34 @@ function earlyOutreach(db: Database) {
   ]);
 }
 
+// Early outreach's startup list (see outreach-sources.ts): a lead may be a small company that is hiring
+// now, found in a list rather than in a dated post. SQLite cannot change a CHECK in place, so the leads
+// table is rebuilt with its rows; outreach_people still refers to it by name.
+function outreachStartups(db: Database) {
+  runEach(db, [
+    `CREATE TABLE outreach_leads_new (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('post', 'listing', 'seed', 'startup')),
+      company TEXT NOT NULL,
+      company_key TEXT NOT NULL,
+      domain TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL UNIQUE,
+      source_title TEXT NOT NULL DEFAULT '',
+      posted_at TEXT NOT NULL,          -- ISO time the post, listing or round appeared
+      likes INTEGER,                    -- NULL: not shown where it was found
+      what_they_do TEXT NOT NULL DEFAULT '',
+      why_fit TEXT NOT NULL DEFAULT '',
+      score INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'active', 'done', 'dropped')),
+      found_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    "INSERT INTO outreach_leads_new SELECT * FROM outreach_leads",
+    "DROP TABLE outreach_leads",
+    "ALTER TABLE outreach_leads_new RENAME TO outreach_leads",
+    "CREATE INDEX outreach_leads_company ON outreach_leads(company_key)",
+  ]);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
   { version: 2, name: "status history", up: statusHistory },
@@ -602,6 +630,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 11, name: "site blocks", up: siteBlocks },
   { version: 12, name: "referrals", up: referrals },
   { version: 13, name: "early outreach", up: earlyOutreach },
+  { version: 14, name: "outreach startups", up: outreachStartups },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
