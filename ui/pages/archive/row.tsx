@@ -1,5 +1,6 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
+import { MatchExcerpt } from "../../components/list/match-excerpt";
 import { ListRow } from "../../components/ui";
 import { cap, unent } from "../../lib/format";
 
@@ -44,12 +45,13 @@ export function ArchiveRow({ job, link }: { job: Row; link: RowLink }) {
       secondary={unent(job.company)}
       gist={
         label && (
-          <span className="break-words whitespace-normal">
-            {label}
-            {why.detail ? `: ${why.detail}` : ""}
-          </span>
+          <>
+            <span className="block">{label}</span>
+            {why.detail && <span className="pane-caption block">{why.detail}</span>}
+          </>
         )
       }
+      snippet={job.match && <MatchExcerpt match={job.match} />}
     />
   );
 }

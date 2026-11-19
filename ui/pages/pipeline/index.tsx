@@ -1,10 +1,11 @@
 import { ArrowRight, CircleCheck, MessageSquareText, Send } from "lucide-react";
 import { useRef } from "react";
-import type { ListResult, ListRow as Row } from "../../../src/api-types";
+import type { ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
-import { ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
-import { Button, CompanyMark, EmptyState, ListNotice, ListRow, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
+import { ActiveFilters, ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
+import { MatchExcerpt } from "../../components/list/match-excerpt";
 import type { ListChoiceSet } from "../../components/list/controls";
+import { Button, CompanyMark, EmptyState, ListGroup, ListNotice, ListRow, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { cap, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
@@ -17,8 +18,6 @@ import { FitFact } from "../job/fit";
 import { thresholdOf } from "../job/model";
 
 const STUCK = new Set(["needs_you", "questions", "blocked", "failed"]);
-
-const firstStage = (list: ListResult) => Object.keys(STAGES).find(key => list.groups.some(g => g.key === key && g.count > 0)) ?? "needs_you";
 
 const askOf = (row: Row) => {
   if (!row.pending) return null;
@@ -48,13 +47,14 @@ const EMPTY: Record<string, string> = {
   questions: "No applications waiting on answers",
   blocked: "No site is refusing the agent",
   failed: "Nothing has failed",
+  all: "No applications in the pipeline",
   applying: "Nothing is applying right now",
   assessing: "Nothing waiting to be assessed",
 };
 
 const sortsFor = (group: string) => [
-  ...(STUCK.has(group) ? [{ value: "default", label: "Longest waiting" }] : []),
-  { value: STUCK.has(group) ? "newest" : "default", label: "Newest posting" },
+  { value: "default", label: group === "all" ? "Stage order" : STUCK.has(group) ? "Longest waiting" : "Newest posting" },
+  ...(group === "all" || STUCK.has(group) ? [{ value: "newest", label: "Newest posting" }] : []),
   { value: "updated", label: "Recently updated" },
   { value: "score", label: "Best fit" },
 ];
@@ -63,17 +63,15 @@ export function PipelinePage() {
   const lp = useListParams();
   const { data: summary } = useSummary();
   const search = useRef<HTMLInputElement>(null);
-  const record = useOpenRecord({ base: "pipeline", view: "pipeline", lp, search, defaultGroup: firstStage });
-  const { data, rows, openId } = record;
-  const group = record.group ?? "needs_you";
+  const record = useOpenRecord({ base: "pipeline", view: "pipeline", lp, search });
+  const { data, rows } = record;
+  const group = lp.group ?? "all";
   const stage = STAGES[group];
 
   const wide = useMedia(WIDE),
     tablet = useMedia(TABLET);
-  const compact = openId !== null && wide;
+  const compact = record.panelOpen && wide;
   const current = data?.groups.find(g => g.key === group);
-  const scored = group !== "assessing";
-  const waiting = STUCK.has(group) && lp.sort !== "score";
   const attention = data?.groups.filter(g => ATTENTION.includes(g.key)).reduce((n, g) => n + g.count, 0);
   const awaiting = summary?.counts["awaiting_approval"] ?? 0;
   const idle =
@@ -88,9 +86,12 @@ export function PipelinePage() {
   const stageViews: ListChoiceSet = {
     label: "Stages",
     value: group,
-    options: stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null),
+    options: [
+      { value: "all", label: "All stages", count: data?.groups.reduce((n, g) => n + g.count, 0) },
+      ...stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null),
+    ],
     onChange: key => {
-      setParams({ group: key, page: null, sort: null });
+      setParams({ group: key === "all" ? null : key, page: null });
     },
   };
   const sortChoices: ListChoiceSet = {
@@ -118,35 +119,63 @@ export function PipelinePage() {
             ref={search}
             value={lp.search}
             onValueChange={lp.setSearch}
-            placeholder={tablet ? `Search ${(stage?.short ?? "this stage").toLowerCase()}` : "Search"}
-            aria-label="Search this stage"
+            placeholder="Role or skill"
+            aria-label={`Search ${stage?.short.toLowerCase() ?? "all stages"} by role, skill, company, location, or source`}
           />
         ),
         controls: data && (
-          <ListViewMenu lp={lp} views={[stageViews]} sort={sortChoices} filters={data.filters} selection={lp.group ? stage?.short : undefined} />
+          <ListViewMenu
+            lp={lp}
+            views={[stageViews]}
+            sort={sortChoices}
+            filters={data.filters}
+            selection={lp.group ? stage?.short : undefined}
+            pending={record.query.isPlaceholderData || lp.search !== lp.q}
+            total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+          />
         ),
       }}
       notice={
-        group === "questions" &&
-        tablet &&
-        !!current?.count && (
-          <ListNotice icon={<MessageSquareText />}>
-            <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
-              <a href={href("questions")}>
-                Answer these in Questions
-                <ArrowRight />
-              </a>
-            </Button>
-          </ListNotice>
+        data && (
+          <>
+            <ActiveFilters
+              filters={data.filters}
+              active={lp.filters}
+              total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+              q={lp.q}
+              onToggle={lp.toggleFilter}
+              onClear={lp.clearFilters}
+              scope={
+                lp.group
+                  ? {
+                      label: stage?.short ?? lp.group,
+                      onClear: () => {
+                        setParams({ group: null, page: null });
+                      },
+                    }
+                  : undefined
+              }
+            />
+            {group === "questions" && tablet && !!current?.count && (
+              <ListNotice icon={<MessageSquareText />}>
+                <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
+                  <a href={href("questions")}>
+                    Answer these in Questions
+                    <ArrowRight />
+                  </a>
+                </Button>
+              </ListNotice>
+            )}
+          </>
         )
       }
       footer={data && <Pagination variant="footer" noun="jobs" offset={data.offset} limit={data.limit} total={data.total} onChange={record.setPage} />}
     >
-      {!data ? (
+      {!data || record.query.isPlaceholderData || lp.search !== lp.q ? (
         <SkeletonRows rows={8} />
       ) : rows.length === 0 ? (
         lp.q || lp.filters.length > 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0} onClear={lp.clear} />
+          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
         ) : (
           <EmptyState
             icon={group === "applying" ? <Send /> : <CircleCheck />}
@@ -166,38 +195,47 @@ export function PipelinePage() {
           />
         )
       ) : (
-        rows.map(r => {
-          const at = timeOf(group, r);
+        rows.map((r, i) => {
+          const rowGroup = lp.group ?? r.group;
+          const rowStage = STAGES[rowGroup];
+          const at = timeOf(rowGroup, r);
           const score = ASSESSING.includes(r.status) ? null : r.score;
-          const ask = group === "needs_you" || group === "questions" ? askOf(r) : group === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null;
-          const cause = group === "failed" && r.note?.trim() ? causeOf(r.note) : null;
+          const waiting = STUCK.has(rowGroup) && lp.sort !== "score";
+          const scored = rowGroup !== "assessing";
+          const ask = rowGroup === "needs_you" || rowGroup === "questions" ? askOf(r) : rowGroup === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null;
+          const cause = rowGroup === "failed" && r.note?.trim() ? causeOf(r.note) : null;
           const gate = gateOf(r);
-          const stageLabel = gate ? GATE[gate] : (cause ?? (group === "blocked" ? STAGES[group]?.label : null));
+          const stageLabel = gate ? GATE[gate] : (cause ?? (rowGroup === "blocked" ? rowStage?.label : null));
           const primary = stageLabel ?? ask;
           return (
-            <ListRow
-              key={r.id}
-              {...record.rowProps(r.id)}
-              lead={<CompanyMark name={r.company} />}
-              title={unent(r.title)}
-              secondary={unent(r.company)}
-              gist={
-                primary && (
-                  <span
-                    className={`break-words whitespace-normal ${group === "failed" ? "text-danger-text" : gate || group === "blocked" ? "text-warning-text" : ""}`}
-                  >
-                    {primary}
-                  </span>
-                )
-              }
-              fact={
-                !primary && (waiting || !scored) ? (
-                  <Time at={at} short />
-                ) : !primary ? (
-                  <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />
-                ) : null
-              }
-            />
+            <div key={r.id} className="contents">
+              {!lp.group && r.group !== rows[i - 1]?.group && (
+                <ListGroup label={rowStage?.label ?? rowGroup} count={data.groups.find(g => g.key === rowGroup)?.count} />
+              )}
+              <ListRow
+                {...record.rowProps(r.id)}
+                lead={<CompanyMark name={r.company} />}
+                title={unent(r.title)}
+                secondary={unent(r.company)}
+                gist={
+                  primary && (
+                    <span
+                      className={`break-words whitespace-normal ${rowGroup === "failed" ? "text-danger-text" : gate || rowGroup === "blocked" ? "text-warning-text" : ""}`}
+                    >
+                      {primary}
+                    </span>
+                  )
+                }
+                snippet={r.match && <MatchExcerpt match={r.match} />}
+                fact={
+                  !primary && (waiting || !scored) ? (
+                    <Time at={at} short />
+                  ) : !primary ? (
+                    <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />
+                  ) : null
+                }
+              />
+            </div>
           );
         })
       )}
@@ -208,7 +246,7 @@ export function PipelinePage() {
     <ListDetail
       layout="split"
       label="Open job"
-      open={openId !== null}
+      open={record.panelOpen}
       onListClick={record.onListClick}
       detail={record.panel && <JobDetail key={record.panel.id} layout="panel" {...record.panel} />}
     >

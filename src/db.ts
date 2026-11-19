@@ -78,11 +78,12 @@ export const getJob = (id: number) => db.query<Job, [number]>("SELECT * FROM job
 // Best estimate of when a posting opened, in ms. Applying in the first hours matters, so this drives
 // both the order jobs are assessed in and how the lists are sorted.
 export function openedAt(j: Pick<Job, "posted_at" | "found_at">): number {
-  const found = Date.parse(j.found_at.replace(" ", "T") + "Z");
+  const found = Date.parse(j.found_at.includes(" ") ? j.found_at.replace(" ", "T") + "Z" : j.found_at);
   const said = j.posted_at ? Date.parse(j.posted_at) : NaN;
-  if (!j.posted_at || Number.isNaN(said)) return found;
+  if (Number.isNaN(said)) return found;
+  if (Number.isNaN(found)) return said;
   // Only the day is known: a first sighting within a day or so of it is the closer estimate.
-  if (j.posted_at.length === 10) return found - said < 36 * 3600_000 ? found : said + 12 * 3600_000;
+  if (j.posted_at?.length === 10) return found - said < 36 * 3600_000 ? found : said + 12 * 3600_000;
   return Math.min(said, found);
 }
 
@@ -136,6 +137,27 @@ export const listedJobs = (statuses: readonly Status[]) =>
       FROM jobs WHERE status IN (SELECT value FROM json_each(?))`,
     )
     .all(JSON.stringify(statuses));
+
+// Only jobs whose list metadata did not match every term need their long text.
+export const listedJobTexts = (ids: readonly number[]) =>
+  db
+    .query<Pick<Job, "id" | "description" | "rationale">, [string]>("SELECT id, description, rationale FROM jobs WHERE id IN (SELECT value FROM json_each(?))")
+    .iterate(JSON.stringify(ids));
+
+export const listedJobChecklists = (ids: readonly number[]) =>
+  db
+    .query<{ id: number; checklist: string }, [string]>("SELECT id, checklist FROM jobs WHERE id IN (SELECT value FROM json_each(?)) AND checklist IS NOT NULL")
+    .iterate(JSON.stringify(ids));
+
+// Only one field per visible search hit is needed to render the excerpt.
+export const listedMatchTexts = (matches: readonly (readonly [number, "posting" | "assessment"])[]) =>
+  db
+    .query<{ id: number; text: string | null }, [string]>(
+      `SELECT j.id, CASE m.value ->> 1 WHEN 'posting' THEN j.description ELSE j.rationale END AS text
+       FROM json_each(?) m JOIN jobs j ON j.id = m.value ->> 0`,
+    )
+    .iterate(JSON.stringify(matches));
+
 // How many jobs in the given statuses each employer has.
 export const countByCompany = (statuses: readonly Status[]) =>
   new Map(

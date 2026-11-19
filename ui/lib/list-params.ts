@@ -1,26 +1,31 @@
 import { useEffect, useState } from "react";
-import { setParams, useRoute } from "./router";
+import { route, setParams, useRoute } from "./router";
 
 export const PAGE_SIZE = 50;
 
 export function useListParams() {
-  const { params } = useRoute();
+  const { page: section, parts, params } = useRoute();
+  const scope = section === "archive" ? `archive/${parts[0] ?? "held"}` : section;
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
-  const [seen, setSeen] = useState(q);
-  if (seen !== q) {
-    setSeen(q);
+  const [seen, setSeen] = useState({ q, scope });
+  if (seen.q !== q || seen.scope !== scope) {
+    setSeen({ q, scope });
     setDraft(q);
   }
   useEffect(() => {
     if (draft === q) return;
     const t = setTimeout(() => {
-      setParams({ q: draft, page: null });
+      if (draft.trim()) setParams({ q: draft, page: null });
+      else {
+        setDraft("");
+        setParams({ q: null, page: null });
+      }
     }, 200);
     return () => {
       clearTimeout(t);
     };
-  }, [draft, q]);
+  }, [draft, q, scope]);
   const page = Math.max(1, Number(params.get("page")) || 1);
   return {
     group: params.get("group"),
@@ -38,12 +43,11 @@ export function useListParams() {
       setParams({ sort, page: null });
     },
     toggleFilter: (key: string) => {
-      const now = params.getAll("filter");
+      const now = route().params.getAll("filter");
       setParams({ filter: now.includes(key) ? now.filter(f => f !== key) : [...now, key], page: null });
     },
-    clear: () => {
-      setDraft("");
-      setParams({ q: null, filter: null, group: null, page: null });
+    clearFilters: () => {
+      setParams({ filter: null, page: null });
     },
     setOffset: (offset: number) => {
       setParams({ page: offset ? String(Math.floor(offset / PAGE_SIZE) + 1) : null });

@@ -1,7 +1,7 @@
 import { Archive, Ellipsis, RotateCcw } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
 import type { ListChoiceSet } from "../../components/list/controls";
 import {
   Button,
@@ -48,19 +48,19 @@ const EMPTY: Record<View, [title: string, description: string]> = {
 };
 
 export function ArchivePage() {
-  const { parts } = useRoute();
+  const { parts, params } = useRoute();
   const view: View = parts[0] === "rejected" ? "rejected" : "held";
   const lp = useListParams();
   const search = useRef<HTMLInputElement>(null);
   const record = useOpenRecord({ base: `archive/${view}`, view, lp, search });
-  const { data: list, query, openId } = record;
+  const { data: list, query } = record;
   const { data: summary } = useSummary();
-  const compact = useMedia(WIDE) && openId !== null;
+  const compact = useMedia(WIDE) && record.panelOpen;
 
   const counts = summary?.counts ?? {};
   const held = counts["held"] ?? 0;
   const rows = record.rows;
-  const filters = (list?.filters ?? []).filter(f => !(view === "held" && f.key === "top"));
+  const filters = list?.filters ?? [];
   const sorts = SORTS[view];
   const [emptyTitle, emptyText] = EMPTY[view];
   const tools = list?.all !== 0;
@@ -78,8 +78,19 @@ export function ArchivePage() {
   const panel = (
     <Tabs
       value={view}
-      onValueChange={v => {
-        navigate(`archive/${v}`);
+      onValueChange={value => {
+        const nextView: View = value === "rejected" ? "rejected" : "held";
+        const next = new URLSearchParams(params);
+        next.delete("page");
+        if (!(nextView === "held" && ["strong", "other"].includes(next.get("group") ?? ""))) next.delete("group");
+        if (nextView === "rejected") {
+          const supported = next.getAll("filter").filter(filter => filter !== "top" && filter !== "first");
+          next.delete("filter");
+          for (const filter of supported) next.append("filter", filter);
+        }
+        if (!SORTS[nextView].some(option => option.value === next.get("sort"))) next.delete("sort");
+        const query = next.toString();
+        navigate(`archive/${nextView}${query ? `?${query}` : ""}`);
       }}
       className="contents"
     >
@@ -108,8 +119,8 @@ export function ArchivePage() {
                 ref={search}
                 value={lp.search}
                 onValueChange={lp.setSearch}
-                placeholder="Search"
-                aria-label={`Search ${view} jobs by title, company, place or reason`}
+                placeholder="Role or skill"
+                aria-label={`Search ${view} jobs by role, skill, company, location, source, or reason`}
               />
             ),
             controls: (
@@ -118,19 +129,47 @@ export function ArchivePage() {
                 views={viewChoices}
                 sort={sortChoices}
                 filters={filters}
+                pending={query.isPlaceholderData || lp.search !== lp.q}
                 selection={lp.group ? list?.groups.find(g => g.key === lp.group)?.label : undefined}
+                total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list?.total}
               />
             ),
           }),
         }}
-        footer={list && <Pagination variant="footer" noun="jobs" offset={list.offset} limit={list.limit} total={list.total} onChange={record.setPage} />}
+        footer={
+          list && !query.isPlaceholderData && lp.search === lp.q ? (
+            <Pagination variant="footer" noun="jobs" offset={list.offset} limit={list.limit} total={list.total} onChange={record.setPage} />
+          ) : null
+        }
+        notice={
+          list && (
+            <ActiveFilters
+              filters={filters}
+              active={lp.filters}
+              total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
+              q={lp.q}
+              onToggle={lp.toggleFilter}
+              onClear={lp.clearFilters}
+              scope={
+                view === "held" && lp.group
+                  ? {
+                      label: list.groups.find(g => g.key === lp.group)?.label ?? lp.group,
+                      onClear: () => {
+                        lp.setGroup(null);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
       >
-        {list?.all === 0 ? (
-          <EmptyState icon={<Archive />} title={emptyTitle} description={emptyText} className="pt-24" />
-        ) : !list ? (
+        {!list || query.isPlaceholderData || lp.search !== lp.q ? (
           <SkeletonRows rows={12} />
+        ) : list.all === 0 ? (
+          <EmptyState icon={<Archive />} title={emptyTitle} description={emptyText} className="pt-24" />
         ) : rows.length === 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} onClear={lp.clear} />
+          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
         ) : (
           rows.map(job => <ArchiveRow key={job.id} job={job} link={record.rowProps(job.id)} />)
         )}
@@ -142,7 +181,7 @@ export function ArchivePage() {
     <ListDetail
       layout="split"
       label="Open job"
-      open={openId !== null}
+      open={record.panelOpen}
       onListClick={record.onListClick}
       detail={record.panel && <JobDetail key={record.panel.id} layout="panel" {...record.panel} />}
     >

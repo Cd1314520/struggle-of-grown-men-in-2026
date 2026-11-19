@@ -10,13 +10,17 @@ A React app in `ui/`, bundled by Bun on request (`src/ui.ts`; no build step) wit
 | `ui/styles.css` | Design tokens (`@theme`) and the few global styles. Tailwind's default palette, type scale, radii and shadows are switched off: only the tokens named here exist |
 | `ui/components/ui/` | Design-system primitives. `Workspace`, `WorkspaceBar`, `WorkspaceSection`, `WorkspaceBody` and `ListBody` compose pages. `ListRow`, `ListGroup`, `ListNotice` and `ListFooter` compose queues. |
 | `ui/components/shell/` | Sidebar, phone tab bar, ⌘K palette, Add a posting, shortcuts |
-| `ui/components/list/` | Shared list/detail behavior: `useOpenRecord` selects and advances across pages; `ListDetail` presents the split or full-screen record; `useRecordHistory` supports Back; `ListViewMenu` groups view options, sort and filters. |
+| `ui/components/list/` | Shared list/detail behavior: `useOpenRecord` selects and advances across pages; `ListDetail` presents the split or full-screen record; `useRecordHistory` supports Back. `ListViewMenu` exposes filters and optional sort/group controls; `ActiveFilters` shows how to broaden a narrowed list. |
 | `ui/lib/` | `api.ts` (fetchers and React Query hooks), `router.ts` (hash routes), `list-params.ts` (a list's URL state), `hotkeys.ts`, `media.ts` (`useMedia` and the breakpoints that switch components), `scroller.ts` (what scrolls the page: the panel from lg, the window below), `format.ts`, `labels.ts` (how every status, gate, cause and step kind reads), `live.ts` (SSE refetch) |
 | `ui/pages/<page>/` | One folder per page. `index.tsx` exports `<Name>Page` |
 
 Data: every query refetches when `/api/stream` says something changed, so pages never poll. After a write, call `refreshAll()`.
 
 Routes are hash based: `#review/123?sort=score&filter=remote`. A list keeps group, sort, filters, search and page in the params (`useListParams`).
+
+Search is literal, not an eligibility judgment. All query terms must occur somewhere across the job’s searchable fields. A bounded, source-labelled passage explains a hit in posting or assessment text when the compact metadata alone does not explain it. For “does this job meet my requirement?”, use **Assessed qualities**: only a recorded **yes** on the job’s scoring rubric counts. Unknown, no, absent, and answers on the alternate rubric do not qualify.
+
+`filter` is repeatable. Workplace choices (`remote`, `hybrid`) are alternatives; other filters intersect, including `quality:<recorded criterion label>`. Evaluate search and facets before grouping, sorting and paging. Option counts reflect the current search and other active filters; workplace counts describe each individual mode in that context. The `total` is the matching result count, not the number of rows on screen.
 
 ## API the UI reads
 

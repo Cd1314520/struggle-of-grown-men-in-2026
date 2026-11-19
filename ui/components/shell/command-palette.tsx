@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Command } from "cmdk";
+import { Command, defaultFilter } from "cmdk";
 import { Dialog as D } from "radix-ui";
-import { Mail, Monitor, Moon, Plus, Radar, RefreshCw, Search, Sun } from "lucide-react";
+import { ArrowRight, Mail, Monitor, Moon, Plus, Radar, RefreshCw, Search, Sun } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { ListRow, ListView, Summary } from "../../../src/api-types";
+import type { ListView, Summary } from "../../../src/api-types";
 import { api, refreshAll, useSummary } from "../../lib/api";
 import { navigate } from "../../lib/router";
 import { setTheme } from "../../lib/theme";
@@ -12,8 +12,23 @@ import { CompanyMark, Count, Kbd, useReturnFocus } from "../ui";
 import { NAV, type NavItem } from "./nav";
 import { useShell } from "./state";
 
-const jobPath = (view: ListView, id: number) => (view === "held" || view === "rejected" ? `archive/${view}/${id}` : `${view}/${id}`);
-const SEARCHED: readonly ListView[] = ["review", "pipeline", "applications", "held", "rejected"];
+const queuePath = (view: ListView) => (view === "held" || view === "rejected" ? `archive/${view}` : view);
+const SEARCHED = [
+  ["review", "Review"],
+  ["pipeline", "Pipeline"],
+  ["applications", "Applications"],
+  ["held", "Archive — Held"],
+  ["rejected", "Archive — Rejected"],
+] as const;
+const JOB_PREVIEW = 5;
+
+// The API has already matched these options. Keep queue handoffs first on overflow,
+// followed by direct jobs and then the locally filtered actions/pages.
+function paletteFilter(value: string, search: string) {
+  if (value.startsWith("queue:")) return 3;
+  if (value.startsWith("job:")) return 2;
+  return defaultFilter(value, search.trim());
+}
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
@@ -35,7 +50,9 @@ function Item({ onSelect, icon, children, hint, value }: { onSelect: () => void;
       onSelect={onSelect}
       className="flex min-h-9 cursor-pointer items-center gap-3 rounded-md px-2.5 text-sm text-fg outline-none select-none data-[selected=true]:bg-muted touch:min-h-11 touch:py-1.5"
     >
-      <span className="flex size-6 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg]:text-fg-subtle">{icon}</span>
+      <span aria-hidden className="flex size-6 shrink-0 items-center justify-center [&>svg]:size-4 [&>svg]:text-fg-subtle">
+        {icon}
+      </span>
       <span className="pane-body min-w-0 flex-1">{children}</span>
       {hint && <span className="shrink-0 text-xs text-fg-subtle">{hint}</span>}
     </Command.Item>
@@ -65,25 +82,28 @@ export function CommandPalette() {
   const { paletteOpen, setPaletteOpen, setAddOpen } = useShell();
   const [q, setQ] = useState("");
   const { data: summary } = useSummary();
-  const term = useDebounced(q.trim(), 160);
-  const { data: jobs, isFetching } = useQuery({
+  const search = q.trim();
+  const term = useDebounced(search, 160);
+  const current = search.length >= 2 && search === term;
+  const { data, isPending, isError } = useQuery({
     queryKey: ["search", term],
-    enabled: paletteOpen && term.length >= 2,
-    queryFn: async () => {
-      const lists = await Promise.all(SEARCHED.map(view => api.list({ view, q: term, limit: 6 })));
-      return lists.flatMap(l => l.rows.map(row => ({ row, view: l.view }))).slice(0, 12);
-    },
-    placeholderData: prev => prev,
+    enabled: paletteOpen && current,
+    queryFn: () =>
+      Promise.all(
+        SEARCHED.map(async ([view, label]) => {
+          const { rows, total } = await api.list({ view, q: term, limit: JOB_PREVIEW });
+          return { view, label, rows, total };
+        }),
+      ),
   });
-  const [selected, setSelected] = useState("");
-  const searching = q.trim() !== term || isFetching;
-  const jobValue = (id: number, title: string, company: string) => `job ${id} ${title} ${company} ${term}`;
-  const first = term.length >= 2 && jobs?.[0] ? jobValue(jobs[0].row.id, jobs[0].row.title, jobs[0].row.company) : null;
-  const [landed, setLanded] = useState<string | null>(null);
-  if (first !== landed) {
-    setLanded(first);
-    if (first) setSelected(first);
-  }
+  const lists = current ? data : undefined;
+  const searching = search.length >= 2 && (!current || isPending);
+  const jobs = lists?.flatMap(({ view, rows }) => rows.map(row => ({ view, row }))).slice(0, JOB_PREVIEW);
+  const queues = lists && lists.reduce((total, list) => total + list.total, 0) > JOB_PREVIEW ? lists.filter(list => list.total > 0) : [];
+  const query = new URLSearchParams({ q: term });
+  // Replace the option set only once the current search settles, so cmdk picks
+  // the first visible result and owns both keyboard focus and its ARIA identity.
+  const showCommands = !!search && !searching;
   const focus = useReturnFocus();
   const close = () => {
     setPaletteOpen(false);
@@ -119,7 +139,14 @@ export function CommandPalette() {
         >
           <D.Title className="sr-only">Search and commands</D.Title>
           <D.Description className="sr-only">Search jobs and pages, or run a command</D.Description>
-          <Command label="Search and commands" shouldFilter={true} loop value={selected} onValueChange={setSelected}>
+          <Command
+            label="Search and commands"
+            filter={paletteFilter}
+            loop
+            onKeyDown={e => {
+              if (searching && e.key === "Enter") e.preventDefault();
+            }}
+          >
             <div className="flex items-center gap-3 border-b border-border px-4">
               <span className="flex size-6 shrink-0 items-center justify-center">
                 <Search className="size-4 text-fg-subtle" />
@@ -132,23 +159,52 @@ export function CommandPalette() {
               />
             </div>
             <Command.List className="max-h-[min(60vh,420px)] overflow-y-auto p-1.5">
-              <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">
-                {q.trim().length === 0
-                  ? "Search jobs and pages, or type a command."
-                  : q.trim().length < 2
-                    ? "Keep typing to search jobs."
-                    : searching
-                      ? "Searching…"
-                      : "No matches."}
-              </Command.Empty>
-              {!!jobs?.length && term.length >= 2 && (
+              {searching && (
+                <div role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
+                  Searching…
+                </div>
+              )}
+              {!searching && (
+                <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">
+                  {!search
+                    ? "Search jobs and pages, or type a command."
+                    : search.length < 2
+                      ? "Keep typing to search jobs."
+                      : isError
+                        ? "Could not search jobs."
+                        : "No matches."}
+                </Command.Empty>
+              )}
+              {!!queues.length && (
+                <Command.Group heading="Search in queues" className={groupClass}>
+                  {queues.map(({ view, label, total }) => (
+                    <Item
+                      key={view}
+                      value={`queue:${view}`}
+                      onSelect={() => {
+                        go(`${queuePath(view)}?${query}`);
+                      }}
+                      icon={<ArrowRight />}
+                      hint={
+                        <span className="tabular">
+                          {total.toLocaleString()}
+                          <span className="sr-only"> matching {total === 1 ? "job" : "jobs"}</span>
+                        </span>
+                      }
+                    >
+                      {label}
+                    </Item>
+                  ))}
+                </Command.Group>
+              )}
+              {!!jobs?.length && (
                 <Command.Group heading="Jobs" className={groupClass}>
-                  {jobs.map(({ row, view }: { row: ListRow; view: ListView }) => (
+                  {jobs.map(({ row, view }) => (
                     <Item
                       key={row.id}
-                      value={jobValue(row.id, row.title, row.company)}
+                      value={`job:${row.id}`}
                       onSelect={() => {
-                        go(jobPath(view, row.id));
+                        go(`${queuePath(view)}/${row.id}`);
                       }}
                       icon={<CompanyMark name={row.company} size="sm" />}
                     >
@@ -160,7 +216,7 @@ export function CommandPalette() {
                   ))}
                 </Command.Group>
               )}
-              {!!q.trim() && (
+              {showCommands && (
                 <Command.Group heading="Actions" className={groupClass}>
                   <Item
                     value="add a posting url"
@@ -201,7 +257,7 @@ export function CommandPalette() {
                   </Item>
                 </Command.Group>
               )}
-              {!!q.trim() && (
+              {showCommands && (
                 <Command.Group heading="Go to" className={groupClass}>
                   {NAV.map(n => (
                     <Item
@@ -218,7 +274,7 @@ export function CommandPalette() {
                   ))}
                 </Command.Group>
               )}
-              {q.trim() && (
+              {showCommands && (
                 <Command.Group heading="Theme" className={groupClass}>
                   {(
                     [

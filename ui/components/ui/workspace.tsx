@@ -23,6 +23,7 @@ const LINE = "flex min-w-0 shrink-0 items-center";
 
 export function WorkspaceBar({
   frame = "page",
+  pinSearch = false,
   title,
   titleAs: Title = "h1",
   count,
@@ -34,7 +35,7 @@ export function WorkspaceBar({
   controls,
   actions,
   hint,
-}: WorkspaceBarProps & { frame?: "page" | "column" }) {
+}: WorkspaceBarProps & { frame?: "page" | "column"; pinSearch?: boolean }) {
   const col = frame === "column";
   const tools = !!(search || controls || actions);
   const split = col && !!tabs && tools;
@@ -43,6 +44,7 @@ export function WorkspaceBar({
       className={cn(
         "@container/bar z-20 flex shrink-0 flex-wrap items-center gap-x-3 border-b border-border bg-surface px-(--list-x)",
         col ? "lg:relative lg:before:absolute lg:before:inset-x-0 lg:before:top-12 lg:before:h-px lg:before:bg-border" : "lg:sticky lg:top-0",
+        pinSearch && "max-lg:sticky max-lg:top-[calc(3rem+env(safe-area-inset-top))]",
       )}
     >
       <div
@@ -133,6 +135,7 @@ export function Workspace({
   "aria-rowcount"?: number | undefined;
 }) {
   const col = frame === "column";
+  const pinSearch = bodyRole === "table" && !!bar?.search && !!bar.controls;
   return (
     <section
       aria-label={ariaLabel}
@@ -142,7 +145,7 @@ export function Workspace({
         className,
       )}
     >
-      {bar && <WorkspaceBar frame={frame} {...bar} />}
+      {bar && <WorkspaceBar frame={frame} pinSearch={pinSearch} {...bar} />}
       {notice}
       <div
         role={bodyRole === "none" ? undefined : bodyRole}
@@ -151,6 +154,7 @@ export function Workspace({
         className={cn(
           "min-w-0 [--group-top:3rem]",
           col ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]" : "flex flex-1 flex-col lg:[--group-top:calc(3rem+1px)]",
+          pinSearch && "max-lg:[&_[role=row].sticky]:static",
           loading && "opacity-60 transition-opacity",
         )}
       >

@@ -10,9 +10,11 @@ bun run check               # typecheck, lint, format check, tests
 systemctl --user status auto-apply
 ```
 
-Open **Today** to see what needs a decision. **Review** is for jobs you haven’t approved; **Applications** is for jobs already sent and what happens next. **More** opens the other workspaces, including Pipeline for applications still being filled, Setup for a new installation, and Settings. Search (Ctrl/⌘K) jumps directly to a job or command.
+Open **Today** to see what needs a decision. **Review** is for jobs you haven’t approved; **Applications** is for jobs already sent and what happens next. **More** opens the other workspaces, including Pipeline for applications still being filled, Setup for a new installation, and Settings. Search (Ctrl/⌘K) jumps directly to a job or command. For a broad search, pick a queue to see all its matches without retyping.
 
 An open job starts on **Decision**. Use **Job details** for the fit assessment, tailored resume, original posting or activity history. On a sent application, the decision pane shows the employer’s next requested step.
+
+To narrow a long queue, type a role, skill, or employer. Search reads the whole queue, including posting text; a result that matches inside a posting or assessment shows the relevant passage. For a requirement rather than a mention, open **Filters → Assessed qualities** and choose a criterion from your rubric. Only jobs assessed **yes** qualify. Combine that with location, fit, or recency, then bookmark the filtered URL to reuse it.
 
 | | |
 |---|---|

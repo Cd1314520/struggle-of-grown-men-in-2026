@@ -73,7 +73,7 @@ Primary surface: the web UI, driven with the Playwright MCP browser tools (`mcp_
 | `#overview` | Today: recommended next action, other work and optional performance detail |
 | `#review`, `#review/<id>` | The approval queue. On a desktop a job is always open: `#review` becomes `#review/<first id>` |
 | `#questions`, `#questions/<group key>` | One question at a time beside the queue (the first opens by itself on a desktop) |
-| `#pipeline?group=<stage>`, `#pipeline/<id>` | Applications past review, by stage: `needs_you`, `failed`, `questions`, `applying`, `assessing`. Without `group` it opens on the first stage holding anything; a linked job opens on its own stage |
+| `#pipeline?group=<stage>`, `#pipeline/<id>` | Applications past review. Without an explicit `group`, search spans every stage; a stage link limits the scope. |
 | `#applications?group=<g>`, `#applications/<id>` | Sent applications: `offer`, `your_move`, `upcoming`, `waiting`, `quiet`, `no_reply`, `closed` |
 | `#archive/held`, `#archive/rejected`, `#archive/<held\|rejected>/<id>` | Jobs set aside; the job opens in a panel over the table (`#archive` is Held) |
 | `#activity?kind=<k>`, `#activity/blockers?cause=<c>`, `#activity/log?kind=<k>` | Highlights (`gate`, `user`, `error`, `system`, `mail`), every stop by cause, the raw event log |
@@ -84,7 +84,7 @@ Primary surface: the web UI, driven with the Playwright MCP browser tools (`mcp_
 | `#resume` | The stock resume, the import (upload, draft, ask for changes, accept), the notes |
 | `#job/<id>` | Any job on a page of its own, with a breadcrumb back to its list |
 
-List params: `q` (search), `filter` (repeatable: `top`, `remote`, `near`, `first`), `sort`, `group`, `page` (50 a page). Old links redirect (`history.replaceState`): `#progress/<id>` → `#pipeline/<id>`, `#applied/<id>` → `#applications/<id>`, `#held` → `#archive/held`, `#rejected` → `#archive/rejected`, `#blockers` → `#activity/blockers`, `#more` → `#overview`. A route can open a job its list does not hold (`#pipeline/2` while job 2 is still in Review opens it beside the Failed stage, with no "N of M"); use the route of the list that holds it, or `#job/<id>`, whose breadcrumb names that list.
+List params: `q` (terms across job metadata, posting and assessment), repeatable `filter` (`remote`, `hybrid`, `top`, `near`, `new`, `first`, `quality:<label>` as available), `sort`, `group`, `page` (50 per page). Workplace selections mean either; assessed qualities require positive checklist answers. Open a job from the list to retain the search in the URL. An unfiltered historical link can still open a job outside the queue; an explicitly narrowed list never selects an excluded job. Legacy routes still redirect.
 
 ### Handles
 
@@ -93,9 +93,9 @@ Role and accessible name as `browser_snapshot` prints them, verified against the
 | What | Handle |
 |---|---|
 | Shell | `navigation "Sections"`: Today, Review and Applications. `button "More"` opens the other destinations in a dialog. Links carry `[data-nav="<page>"]`; `overview` is the route key for Today. Search and Add a posting live in the desktop sidebar or phone top bar. |
-| Command palette | Ctrl/⌘K or Search opens `dialog "Search and commands"`. Type part of a job, page or action name; choose an `option` or press Enter. Job search starts at two letters. Scan, check mail and discovery are commands, not permanent navigation. |
+| Command palette | Ctrl/⌘K or Search opens `dialog "Search and commands"`. Job search starts at two letters. Precise queries offer direct jobs; broad queries offer the full results in each matching queue, with counts. Choosing a queue keeps the search. Scan, check mail and discovery are commands, not permanent navigation. |
 | List row | `row` whose name starts with the full job title. Review normally shows title, employer and fit; a decision-changing warning replaces fit. CSS `a[data-row="<id>"]` (Questions: `a[data-question="<group key>"]`). Group headings are rows without `data-row`. |
-| List controls | Search with the page's `searchbox` or `/`. The list view control contains group, sort and filter choices. Read the active value and verify the URL changes (`group`, `sort`, `filter`). See [Review](features/review-queue.md) and [Applications](features/applied-steps.md) for specific actions. |
+| List controls | Press `/` to search. Open **Filters** to narrow, group or sort. Changes update results immediately; **Show N matches**, Escape or clicking outside closes the panel. Remove one active constraint without losing the others. Check the matching total and URL (`q`, `group`, `sort`, repeatable `filter`). See [Review](features/review-queue.md) and [Applications](features/applied-steps.md). |
 | Open job | `region "Open job"` beside a list; `[data-job="<id>"]` works there and on `#job/<id>`. Job title, employer link, optional previous/next/close controls. `combobox "Job details"` chooses the decision or its evidence; keys 1–5 select the same views. |
 | Decision | `[data-decision="<title>"]`. Review's docked action bar asks whether to apply. Stops show a focused decision with the user's next action; submitted jobs show “Next steps”. Approving a job is **not** the final gated submission. Only the explicit “Approve submission” control authorizes that, against the displayed summary. See [fill gates](features/fill-gates.md). |
 | Gate fields | `textbox "Your answer For this application only. …"` (then "Answer in Questions" or "Answer all N that ask this in Questions"), `textbox "Cover letter Entered exactly as you write it"` (Ctrl+Enter saves either); a question's fixed options are `radiogroup "Options"` `radio`s that fill the box; gate 2's `button "Change something"` → `textbox "Changes for this application"`, `button "Save changes and queue"` |

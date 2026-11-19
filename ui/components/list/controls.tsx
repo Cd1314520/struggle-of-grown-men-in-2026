@@ -1,8 +1,10 @@
-import { ChevronDown, ListFilter, SearchX, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, ListFilter, SearchX, X } from "lucide-react";
+import { Popover } from "radix-ui";
+import { useMemo, useState } from "react";
 import type { ListGroup } from "../../../src/api-types";
 import { Button, EmptyState, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "../ui";
 import { cn } from "../../lib/cn";
-import { setParams } from "../../lib/router";
+import { plural } from "../../lib/format";
 import type { Segment } from "../ui";
 
 export function FilterMenu({
@@ -69,6 +71,69 @@ export function FilterMenu({
   );
 }
 
+export function ActiveFilters({
+  filters,
+  active,
+  total,
+  q,
+  onToggle,
+  onClear,
+  scope,
+}: {
+  filters: readonly ListGroup[];
+  active: readonly string[];
+  total: number | undefined;
+  q: string;
+  onToggle: (key: string) => void;
+  onClear: () => void;
+  scope?: { label: string; onClear: () => void } | undefined;
+}) {
+  if (!q.trim() && !active.length && !scope) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-(--list-x) py-1.5">
+      {total !== undefined && (
+        <span role="status" className="tabular text-xs font-medium whitespace-nowrap text-fg-muted">
+          {plural(total, "match", "matches")}
+        </span>
+      )}
+      {filters
+        .filter(filter => active.includes(filter.key))
+        .map(filter => (
+          <Button
+            key={filter.key}
+            size="sm"
+            variant="ghost"
+            aria-label={`Remove filter: ${filter.label}`}
+            className="min-w-0 max-w-full whitespace-normal rounded-full bg-accent-soft text-accent-text hover:bg-accent-soft hover:underline"
+            onClick={() => {
+              onToggle(filter.key);
+            }}
+          >
+            <span className="min-w-0 whitespace-normal wrap-anywhere">{filter.label}</span>
+            <X aria-hidden />
+          </Button>
+        ))}
+      {scope && (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Remove group: ${scope.label}`}
+          className="min-w-0 max-w-full whitespace-normal rounded-full bg-accent-soft text-accent-text hover:bg-accent-soft hover:underline"
+          onClick={scope.onClear}
+        >
+          <span className="min-w-0 whitespace-normal wrap-anywhere">{scope.label}</span>
+          <X aria-hidden />
+        </Button>
+      )}
+      {active.length > 0 && (
+        <Button size="sm" variant="link" onClick={onClear}>
+          Clear filters
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export interface ListChoiceSet {
   label: string;
   value: string;
@@ -96,110 +161,191 @@ export function ListViewMenu({
   sort,
   filters = [],
   selection,
+  pending = false,
+  total,
 }: {
-  lp: { filters: readonly string[]; toggleFilter: (key: string) => void };
+  lp: { filters: readonly string[]; toggleFilter: (key: string) => void; clearFilters: () => void };
   views?: readonly ListChoiceSet[];
   sort?: ListChoiceSet;
   filters?: readonly ListGroup[];
   selection?: string | undefined;
+  total?: number | undefined;
+  pending?: boolean;
 }) {
   const active = lp.filters.length;
-  const label = selection ?? "View";
+  const closeLabel = pending || total === undefined ? "Show results" : `Show ${plural(total, "match", "matches")}`;
+  const commonFilters = useMemo(() => filters.filter(filter => !filter.key.startsWith("quality:")), [filters]);
+  const qualities = useMemo(() => filters.filter(filter => filter.key.startsWith("quality:")), [filters]);
+  const choices = [
+    ...(views?.filter(view => view.options.length > 1).map(choice => ({ choice, showCounts: true })) ?? []),
+    ...(sort ? [{ choice: sort, showCounts: false }] : []),
+  ];
+  const [open, setOpen] = useState(false);
+  const arrangements = commonFilters.filter(filter => filter.key === "remote" || filter.key === "hybrid");
+  const otherFilters = commonFilters.filter(filter => filter.key !== "remote" && filter.key !== "hybrid");
+  const [qualitySearch, setQualitySearch] = useState("");
+  const qualitySearchVisible = qualities.length > 6;
+  const visibleQualities = qualitySearchVisible
+    ? qualities.filter(filter => filter.label.toLocaleLowerCase().includes(qualitySearch.trim().toLocaleLowerCase()))
+    : qualities;
+  const renderFilter = (filter: ListGroup) => (
+    <label key={filter.key} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted touch:min-h-10">
+      <input
+        type="checkbox"
+        checked={lp.filters.includes(filter.key)}
+        onChange={() => {
+          lp.toggleFilter(filter.key);
+        }}
+        className="size-4 shrink-0 accent-accent"
+      />
+      <span className="min-w-0 flex-1 wrap-anywhere">{filter.label}</span>
+      {!pending && <span className="tabular text-xs text-fg-subtle">{filter.count.toLocaleString()}</span>}
+    </label>
+  );
   return (
-    <Menu modal={false}>
-      <MenuTrigger asChild>
+    <Popover.Root
+      open={open}
+      onOpenChange={nextOpen => {
+        setOpen(nextOpen);
+        if (!nextOpen) setQualitySearch("");
+      }}
+    >
+      <Popover.Trigger asChild>
         <Button
           variant="secondary"
-          icon={selection ? undefined : <SlidersHorizontal />}
-          className={cn("max-w-36 gap-1.5 px-2.5 touch:px-2.5", active > 0 && "border-accent/25 bg-accent-soft text-accent-text")}
+          icon={<ListFilter />}
+          className={cn("gap-1.5 px-2.5 touch:px-2.5", active > 0 && "border-accent/25 bg-accent-soft text-accent-text")}
         >
-          <span className="min-w-0 wrap-anywhere">{label}</span>
+          Filters
           {active > 0 && (
             <span className="tabular text-xs" aria-label={`${active} active filters`}>
               {active}
             </span>
           )}
-          {selection && <ChevronDown className="size-3.5 shrink-0" />}
         </Button>
-      </MenuTrigger>
-      <MenuContent aria-label="View options" className="max-h-(--radix-dropdown-menu-content-available-height) w-56 overflow-y-auto">
-        {views
-          ?.filter(view => view.options.length > 1)
-          .map(view => (
-            <ViewChoices key={view.label} {...view} />
-          ))}
-        {filters.length > 0 && (
-          <>
-            <MenuLabel>Filters</MenuLabel>
-            {filters.map(filter => (
-              <MenuItem
-                key={filter.key}
-                role="menuitemcheckbox"
-                aria-checked={lp.filters.includes(filter.key)}
-                checked={lp.filters.includes(filter.key)}
-                count={filter.count > 0 ? filter.count.toLocaleString() : undefined}
-                onSelect={event => {
-                  event.preventDefault();
-                  lp.toggleFilter(filter.key);
-                }}
-              >
-                {filter.label}
-              </MenuItem>
-            ))}
-          </>
-        )}
-        {active > 0 && (
-          <MenuItem
-            onSelect={() => {
-              setParams({ filter: null, page: null });
-            }}
-          >
-            Clear filters
-          </MenuItem>
-        )}
-        {sort && <ViewChoices {...sort} last />}
-      </MenuContent>
-    </Menu>
-  );
-}
-
-function ViewChoices({ label, value, options, onChange, last }: ListChoiceSet & { last?: boolean }) {
-  return (
-    <>
-      <MenuLabel>{label}</MenuLabel>
-      {options.map(option => (
-        <MenuItem
-          key={option.value}
-          role="menuitemradio"
-          aria-checked={option.value === value}
-          checked={option.value === value}
-          count={option.count ? option.count.toLocaleString() : undefined}
-          onSelect={() => {
-            if (option.value !== value) onChange(option.value);
-          }}
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={4}
+          collisionPadding={8}
+          aria-label="Filters"
+          className="z-50 flex max-h-[min(32rem,calc(100dvh-1rem))] w-[min(26rem,calc(100vw-1rem))] flex-col overflow-hidden animate-pop rounded-lg border border-border-strong bg-surface shadow-lg"
         >
-          <span
-            className={cn(option.count && option.tone === "warning" && "text-warning-text", option.count && option.tone === "danger" && "text-danger-text")}
-          >
-            {option.label}
-          </span>
-        </MenuItem>
-      ))}
-      {!last && <MenuSeparator />}
-    </>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+            <div className="flex flex-col gap-1">
+              {otherFilters.map(renderFilter)}
+              {arrangements.length > 0 && (
+                <fieldset className="min-w-0 border-0 p-0">
+                  <legend className="px-2 pt-1.5 pb-1 text-xs font-medium text-fg-subtle">
+                    Work arrangement{arrangements.some(filter => lp.filters.includes(filter.key)) ? " · Any selected" : " · Either"}
+                  </legend>
+                  {arrangements.map(renderFilter)}
+                </fieldset>
+              )}
+              {qualities.length > 0 && (
+                <details className="group">
+                  <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1 text-sm text-fg-muted hover:bg-muted hover:text-fg touch:min-h-10 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+                    Assessed qualities
+                  </summary>
+                  {qualitySearchVisible && (
+                    <>
+                      <label className="sr-only" htmlFor="assessed-quality-search">
+                        Search assessed qualities
+                      </label>
+                      <input
+                        id="assessed-quality-search"
+                        type="search"
+                        value={qualitySearch}
+                        onChange={event => {
+                          setQualitySearch(event.target.value);
+                        }}
+                        placeholder="Find a quality"
+                        className="my-1 h-8 w-full rounded-md border border-border bg-surface px-2 text-sm outline-none focus-visible:border-accent"
+                      />
+                    </>
+                  )}
+                  {qualitySearch.trim() && !visibleQualities.length && <p className="px-2 py-2 text-sm text-fg-muted">No matching qualities</p>}
+                  {visibleQualities.map(filter => (
+                    <div key={filter.key}>{renderFilter(filter)}</div>
+                  ))}
+                </details>
+              )}
+              {active > 0 && (
+                <button type="button" className="min-h-8 rounded-md px-2 text-left text-sm text-fg hover:bg-muted touch:min-h-10" onClick={lp.clearFilters}>
+                  Clear filters
+                </button>
+              )}
+              {choices.length > 0 && (
+                <details className="group border-t border-border pt-1">
+                  <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1 text-sm text-fg-muted hover:bg-muted hover:text-fg touch:min-h-10 [&::-webkit-details-marker]:hidden">
+                    <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-transform group-open:rotate-90" />
+                    View{selection ? ` · ${selection}` : ""}
+                  </summary>
+                  <div className="flex flex-col gap-2 px-2 py-2">
+                    {choices.map(({ choice, showCounts }) => (
+                      <ViewChoices key={choice.label} {...choice} pending={pending} showCounts={showCounts} />
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+          </div>
+          <div className="shrink-0 border-t border-border p-2">
+            <Popover.Close asChild>
+              <Button size="sm" variant="secondary" className="w-full justify-center">
+                {closeLabel}
+              </Button>
+            </Popover.Close>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
-export function NoMatch({ noun, q, filtered, onClear }: { noun: string; q: string; filtered: boolean; onClear: () => void }) {
+function ViewChoices({ label, value, options, onChange, pending, showCounts }: ListChoiceSet & { pending: boolean; showCounts: boolean }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-fg-subtle">
+      {label}
+      <select
+        value={value}
+        onChange={event => {
+          if (event.target.value !== value) onChange(event.target.value);
+        }}
+        className="min-h-8 min-w-0 rounded-md border border-border-strong bg-surface px-2 text-sm font-normal text-fg outline-none focus-visible:border-accent touch:min-h-10"
+      >
+        {options.map(option => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+            {showCounts && !pending && option.count !== undefined ? ` (${option.count.toLocaleString()})` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function NoMatch({ noun, q, filtered, onClear }: { noun: string; q: string; filtered: boolean; onClear?: () => void }) {
   const q1 = q.trim();
+  const clearLabel = q1 && filtered ? "Clear search and filters" : q1 ? "Clear search" : "Clear filters";
   return (
     <EmptyState
       size="sm"
-      className="pt-24"
+      className="pt-24 wrap-anywhere"
       icon={<SearchX />}
       title={`No ${noun} match`}
-      description={q1 ? `Nothing matches “${q1}”${filtered ? " with these filters" : ""}.` : "Nothing fits these filters."}
-      action={<Button onClick={onClear}>{q1 && filtered ? "Clear search and filters" : q1 ? "Clear search" : "Clear filters"}</Button>}
+      description={
+        q1 && filtered
+          ? "Try a different keyword or remove a filter."
+          : q1
+            ? "Try a different keyword."
+            : filtered
+              ? "Remove a filter to broaden the list."
+              : undefined
+      }
+      action={onClear && <Button onClick={onClear}>{clearLabel}</Button>}
     />
   );
 }

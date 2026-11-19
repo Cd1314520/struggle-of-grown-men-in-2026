@@ -1,5 +1,6 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
+import { MatchExcerpt } from "../../components/list/match-excerpt";
 import { ListRow } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
@@ -22,6 +23,7 @@ export function QueueRow({ job, threshold, underCompany, link }: { job: Row; thr
       title={unent(job.title)}
       secondary={underCompany ? where : unent(job.company)}
       gist={reason && <span className="break-words whitespace-normal text-warning-text">{reason}</span>}
+      snippet={job.match && <MatchExcerpt match={job.match} />}
       fact={!reason && <FitFact value={job.score} threshold={threshold} />}
     />
   );

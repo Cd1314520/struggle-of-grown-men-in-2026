@@ -3,7 +3,7 @@ import type { ListResult } from "../../../src/api-types";
 import { prefetchJobs, queryClient, useJobList, type ListParams } from "../../lib/api";
 import { useHotkeys } from "../../lib/hotkeys";
 import { PAGE_SIZE, type useListParams } from "../../lib/list-params";
-import { navigate, route, setParams, useRoute } from "../../lib/router";
+import { navigate, route, useRoute } from "../../lib/router";
 import { scrollPageTop } from "../../lib/scroller";
 import { useRecordHistory } from "./history";
 
@@ -27,10 +27,9 @@ export interface OpenRecordOptions {
   search: RefObject<HTMLInputElement | null>;
   autoOpen?: boolean;
   advance?: boolean;
-  defaultGroup?: (list: ListResult) => string;
 }
 
-export function useOpenRecord({ base, view, lp, search, autoOpen = false, advance = true, defaultGroup }: OpenRecordOptions) {
+export function useOpenRecord({ base, view, lp, search, autoOpen = false, advance = true }: OpenRecordOptions) {
   const { parts } = useRoute();
   const openId = Number(parts[base.split("/").length - 1]) || null;
 
@@ -39,14 +38,17 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
   const query = useJobList(seek === null ? params : { ...params, focus: seek });
   const data = query.data?.view === view ? query.data : undefined;
   const fresh = !!data && !query.isPlaceholderData;
-  const group = lp.group ?? (data && defaultGroup ? (data.focusGroup ?? defaultGroup(data)) : null);
-  const rows = (data?.rows ?? []).filter(r => !defaultGroup || r.group === group);
+  const group = lp.group;
+  const rows = data?.rows ?? [];
   const at = rows.findIndex(r => r.id === openId);
 
   const [seen, setSeen] = useState(openId);
   if (seen !== openId) {
     setSeen(openId);
     setSeek(openId !== null && at < 0 ? openId : null);
+  } else if (seek !== null && fresh && data.focusIndex !== null && data.offset === lp.offset) {
+    // The focused page has landed; ordinary paging must no longer follow this ID.
+    setSeek(null);
   }
 
   const hrefOf = (id: number | null) => {
@@ -69,29 +71,25 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
   };
 
   useEffect(() => {
-    if (!lp.group && group && fresh) setParams({ group }, { replace: true });
-  }, [lp.group, group, fresh]);
-
-  const answered = useRef<number | null>(null);
-  useEffect(() => {
-    if (seek === null || !data || !fresh || (defaultGroup && !lp.group)) return;
-    const first = answered.current !== seek;
-    answered.current = seek;
-    if (data.focusIndex === null && first && lp.group !== null && data.focusGroup !== null && data.focusGroup !== lp.group)
-      setParams({ group: data.focusGroup, page: null });
-    else if (data.focusIndex !== null && data.offset !== lp.offset) {
-      const landed = { ...params, offset: data.offset };
-      queryClient.setQueryData(["jobs", landed], data);
-      queryClient.setQueryData(["jobs", { ...landed, focus: seek }], data);
-      lp.setOffset(data.offset);
+    if (seek === null || !data || !fresh || seen !== openId) return;
+    if (data.focusIndex !== null) {
+      if (data.offset !== lp.offset) {
+        const landed = { ...params, offset: data.offset };
+        queryClient.setQueryData(["jobs", landed], data);
+        queryClient.setQueryData(["jobs", { ...landed, focus: seek }], data);
+        lp.setOffset(data.offset);
+      }
+    } else if (lp.q || lp.filters.length > 0 || lp.group) {
+      if (autoOpen) open(rows[0]?.id ?? null);
+      else close();
     }
   });
 
   const pending = useRef<Pending | null>(null);
-  const listKey = [lp.q, lp.group, lp.sort, ...lp.filters].join("|");
+  const listKey = JSON.stringify([lp.q, lp.group, lp.sort, lp.filters]);
   const seenKey = useRef(listKey);
   useEffect(() => {
-    if (!data || !fresh) return;
+    if (!data || !fresh || seen !== openId) return;
     const p = pending.current;
     if (p?.offset === data.offset && query.dataUpdatedAt > p.after) {
       pending.current = null;
@@ -108,7 +106,15 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
     if (p) return;
     const changed = seenKey.current !== listKey;
     seenKey.current = listKey;
-    if (!autoOpen || (openId !== null && !(changed && at < 0))) return;
+    if (changed) scrollPageTop();
+    if (changed && openId !== null && at < 0) {
+      if (autoOpen) open(rows[0]?.id ?? null);
+      else {
+        close();
+      }
+      return;
+    }
+    if (!autoOpen || openId !== null) return;
     const first = rows[0]?.id ?? null;
     if (first !== openId) open(first);
   });
@@ -155,8 +161,9 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
     },
   ]);
 
-  const present = at >= 0,
-    linked = seek !== null && seek === openId;
+  const present = seen === openId && at >= 0 && !query.isPlaceholderData && lp.search === lp.q,
+    linked = seen === openId && seek !== null && seek === openId && !lp.q && lp.filters.length === 0 && !lp.group && lp.search === lp.q,
+    panelOpen = openId !== null && (present || linked);
   useEffect(() => {
     const row = document.querySelector<HTMLElement>(`a[data-row="${openId}"]`);
     if (!row) return;
@@ -220,6 +227,7 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
     }),
     setPage,
     onListClick,
-    panel: openId === null ? null : { id: openId, position, onActed, onClose: autoOpen ? undefined : close },
+    panelOpen,
+    panel: panelOpen ? { id: openId, position, onActed, onClose: autoOpen ? undefined : close } : null,
   };
 }

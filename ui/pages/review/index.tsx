@@ -1,11 +1,11 @@
 import { ArrowRight, Inbox } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
 import { Button, EmptyState, ListGroup, Pagination, SearchInput, SkeletonRows, Workspace } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { plural, unent } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
-import { TABLET, useMedia, WIDE } from "../../lib/media";
+import { useMedia, WIDE } from "../../lib/media";
 import { JobDetail } from "../job/detail";
 import { QueueRow } from "./queue-row";
 import { thresholdOf } from "../job/model";
@@ -19,12 +19,11 @@ const SORTS = [
 const SHORT: Record<string, string> = { new: "New", today: "Today", week: "Week", older: "Older" };
 
 export function ReviewPage() {
-  const wide = useMedia(WIDE),
-    tablet = useMedia(TABLET);
+  const wide = useMedia(WIDE);
   const lp = useListParams();
   const search = useRef<HTMLInputElement>(null);
   const record = useOpenRecord({ base: "review", view: "review", lp, search, autoOpen: wide });
-  const { data: list, query, openId } = record;
+  const { data: list, query } = record;
   const { data: summary } = useSummary();
 
   if (list?.all === 0) return <AllClear />;
@@ -53,10 +52,10 @@ export function ReviewPage() {
     <ListDetail
       layout="column"
       label="Open job"
-      open={openId !== null}
+      open={record.panelOpen}
       onListClick={record.onListClick}
       detail={record.panel && <JobDetail key={record.panel.id} layout="panel" {...record.panel} />}
-      empty={list && <EmptyState size="sm" title={list.total ? "No job open" : "No job matches"} className="h-full" />}
+      empty={list?.total ? <EmptyState size="sm" title="No job open" className="h-full" /> : undefined}
     >
       <Workspace
         frame="column"
@@ -73,8 +72,8 @@ export function ReviewPage() {
               ref={search}
               value={lp.search}
               onValueChange={lp.setSearch}
-              placeholder={tablet && !wide ? "Search title, company or place" : "Search"}
-              aria-label="Search the queue"
+              placeholder="Role or skill"
+              aria-label="Search jobs by role, skill, company, location, or source"
             />
           ),
           controls: list && (
@@ -83,16 +82,39 @@ export function ReviewPage() {
               views={[groupChoices]}
               sort={sortChoices}
               filters={list.filters}
-              selection={lp.group ? (SHORT[lp.group] ?? groups.get(lp.group)?.label) : undefined}
+              pending={query.isPlaceholderData || lp.search !== lp.q}
+              total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
             />
           ),
         }}
+        notice={
+          list && (
+            <ActiveFilters
+              filters={list.filters}
+              active={lp.filters}
+              total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
+              q={lp.q}
+              onToggle={lp.toggleFilter}
+              onClear={lp.clearFilters}
+              scope={
+                lp.group
+                  ? {
+                      label: SHORT[lp.group] ?? groups.get(lp.group)?.label ?? lp.group,
+                      onClear: () => {
+                        lp.setGroup(null);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
         footer={list && <Pagination variant="footer" noun="jobs" offset={list.offset} limit={list.limit} total={list.total} onChange={record.setPage} />}
       >
-        {!list ? (
+        {!list || query.isPlaceholderData || lp.search !== lp.q ? (
           <SkeletonRows rows={10} />
         ) : rows.length === 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} onClear={lp.clear} />
+          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
         ) : (
           rows.map((job, i) => {
             const prev = rows[i - 1],
