@@ -250,10 +250,11 @@ function AnswerBox({
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
-export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobActions): { decision: Decision | null; dialogs: ReactNode } {
+export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobActions): { decision: Decision | null; dialogs: ReactNode; openRedo: () => void } {
   const { data: summary } = useSummary();
   const gate = job.gate;
   const [answer, setAnswer] = useDraft(`answer:${gate?.id ?? job.id}`);
+  const [letterEdited, setLetterEdited] = useState(false);
   const [change, setChange] = useDraft(`change:${gate?.id ?? job.id}`);
   const [feedback, setFeedback] = useDraft(`redo:${job.id}`);
   const feedbackBox = useRef<HTMLTextAreaElement>(null);
@@ -474,11 +475,12 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
     };
   } else if ((kind === "question" || kind === "cover_letter") && gate) {
     const letter = kind === "cover_letter";
-    // A letter gate carries the agent's draft as its one option: the box starts from it.
-    const text = answer || (letter ? (gate.options[0] ?? "") : "");
+    // A letter gate carries the agent's draft as its one option: seed once, then allow clearing.
+    const text = letter && !letterEdited && !answer ? (gate.options[0] ?? "") : answer;
     const save = () => {
       typed(text, () => {
         setAnswer("");
+        setLetterEdited(false);
       });
     };
     d = {
@@ -512,7 +514,10 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
             }
             rows={letter ? 12 : 3}
             value={text}
-            onChange={setAnswer}
+            onChange={v => {
+              if (letter) setLetterEdited(true);
+              setAnswer(v);
+            }}
             onSubmit={save}
             placeholder={letter ? "Dear hiring team," : "Type the answer the agent should enter"}
           />
@@ -670,7 +675,13 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       evidence,
     };
   }
-  return { decision: d, dialogs };
+  return {
+    decision: d,
+    dialogs,
+    openRedo: () => {
+      setRedoOpen(true);
+    },
+  };
 }
 
 const toastTypeFirst = () => toast.error("Type something first.");
@@ -698,6 +709,7 @@ function ActButton({
         </a>
       </Button>
     );
+  const shortcut = variant === "primary" ? (act.keyable ? "A" : act.shortcut) : act.shortcut;
   return (
     <Button
       variant={act.danger && variant !== "primary" ? "danger-ghost" : variant}
@@ -706,7 +718,7 @@ function ActButton({
       icon={act.icon}
       loading={busy === act.key}
       disabled={!!busy && busy !== act.key}
-      {...(variant === "primary" && (act.keyable ? { shortcut: "A" } : act.shortcut && { shortcut: act.shortcut }))}
+      {...(shortcut && { shortcut })}
       onClick={act.run}
     >
       {act.label}
@@ -742,25 +754,31 @@ function MoreMenu({ acts, busy, label = "More actions", className }: { acts: Act
   );
 }
 
-export function useDecisionKeys(d: Decision | null, busy: string | null) {
+export function useDecisionKeys(d: Decision | null, busy: string | null, enabled = true) {
   const find = (key: string) => [...(d?.menu ?? []), ...(d?.secondary ?? [])].find(x => x.key === key);
   useHotkeys([
     {
       key: "a",
       run: () => {
-        if (!busy && d?.primary?.keyable) d.primary.run();
+        if (enabled && !busy && d?.primary?.keyable) d.primary.run();
+      },
+    },
+    {
+      key: "mod+Enter",
+      run: () => {
+        if (enabled && !busy && d?.primary?.shortcut === combo("↵")) d.primary.run();
       },
     },
     {
       key: "x",
       run: () => {
-        if (!busy) find("reject")?.run();
+        if (enabled && !busy) find("reject")?.run();
       },
     },
     {
       key: "h",
       run: () => {
-        if (!busy) find("hold")?.run();
+        if (enabled && !busy) find("hold")?.run();
       },
     },
   ]);
@@ -770,21 +788,28 @@ function Evidence({ job }: { job: JobDetail }) {
   const shot = job.gate?.shot,
     c = job.checkpoint;
   return (
-    <Disclosure id="gate-evidence" summary={shot ? (c ? "Saved page and checkpoint" : "Saved page") : "Saved checkpoint"}>
-      <div className="flex min-w-0 flex-col gap-3 pt-1">
-        {shot && (
+    <div className="flex min-w-0 flex-col gap-3">
+      {shot && (
+        <div className="flex flex-col gap-1">
+          <p className="pane-caption">Saved application page — click to open full size</p>
           <a
             href={`/api/jobs/${job.id}/gate.png?v=${shot}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="block overflow-hidden rounded-lg border border-border shadow-xs"
+            className="block overflow-hidden rounded-lg border border-border bg-surface shadow-xs transition-shadow hover:shadow-md"
             title="Open full size"
           >
-            <img src={`/api/jobs/${job.id}/gate.png?v=${shot}`} alt="Saved application page, not a live browser" className="w-full" />
+            <img
+              src={`/api/jobs/${job.id}/gate.png?v=${shot}`}
+              alt="Saved application page, not a live browser"
+              className="max-h-72 w-full object-cover object-top"
+            />
           </a>
-        )}
-        {c && (
-          <div className="flex min-w-0 flex-col gap-2">
+        </div>
+      )}
+      {c && (
+        <Disclosure id="gate-evidence" summary="Saved checkpoint details" inset={false}>
+          <div className="flex min-w-0 flex-col gap-2 pt-1">
             <p className="pane-caption">Saved checkpoint — not a live browser</p>
             <div>
               <div className="pane-caption">Saved</div>
@@ -813,9 +838,9 @@ function Evidence({ job }: { job: JobDetail }) {
               </div>
             )}
           </div>
-        )}
-      </div>
-    </Disclosure>
+        </Disclosure>
+      )}
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { JobDetail } from "../../../src/api-types";
-import { Disclosure, Linkified, Section, StatusDot } from "../../components/ui";
+import { Clamp, Disclosure, Linkified, Section, StatusDot } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { cap, clock, dayLabel, plural } from "../../lib/format";
 import { CAUSE, STATUS, type Tone } from "../../lib/labels";
@@ -21,11 +21,9 @@ const clean = (text: string) => text.replace(SESSION, "");
 function Detail({ text }: { text: string }) {
   if (!text) return null;
   return (
-    <Disclosure summary="Show details" className="mt-1" inset={false}>
-      <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">
-        <Linkified fullUrl text={cap(clean(text))} />
-      </p>
-    </Disclosure>
+    <Clamp lines={3} className="pane-body mt-1 whitespace-pre-line [overflow-wrap:anywhere] text-fg-muted">
+      <Linkified fullUrl text={cap(clean(text))} />
+    </Clamp>
   );
 }
 
@@ -137,11 +135,6 @@ function Row({ e, last }: { e: Entry; last: boolean }) {
   return (
     <Line tone={d.tone} title={d.title} time={e.type === "run" ? span(e.from, e.at) : clock(e.at)} last={last}>
       <Detail text={d.detail} />
-      {e.type === "run" && (
-        <Disclosure summary="Show steps" className="mt-1">
-          <Steps steps={e.steps} />
-        </Disclosure>
-      )}
     </Line>
   );
 }

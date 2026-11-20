@@ -1,8 +1,10 @@
 import { ScrollText } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ActivityItem } from "../../../src/api-types";
-import { EmptyState, Linkified, ListGroup, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { NoMatch } from "../../components/list";
+import { EmptyState, Linkified, ListGroup, ListRow, SearchInput, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cap, dayLabel } from "../../lib/format";
+import { useHotkeys } from "../../lib/hotkeys";
 import { setParams, useRoute } from "../../lib/router";
 import { activityBar, byDay, Clock, JobLink, LoadOlder, useActivityPages, type ActivityHead } from "./parts";
 
@@ -35,8 +37,24 @@ export function FullLog({ head }: { head: ActivityHead }) {
   const { params } = useRoute();
   const shown = params.get("kind") ?? "";
   const valid = (KINDS as readonly string[]).includes(shown);
+  const [search, setSearch] = useState("");
+  const box = useRef<HTMLInputElement>(null);
+  useHotkeys([
+    {
+      key: "/",
+      run: () => {
+        box.current?.focus();
+      },
+    },
+  ]);
   const q = useActivityPages("all", valid ? [shown] : []);
-  const days = useMemo(() => byDay(q.data?.pages.flatMap(p => p.items) ?? [], e => dayLabel(e.at)), [q.data]);
+  const allItems = useMemo(() => q.data?.pages.flatMap(p => p.items) ?? [], [q.data]);
+  const filtered = useMemo(() => {
+    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return allItems;
+    return allItems.filter(e => words.every(w => `${e.company ?? ""} ${e.title ?? ""} ${e.kind} ${e.worker ?? ""} ${e.message}`.toLowerCase().includes(w)));
+  }, [allItems, search]);
+  const days = useMemo(() => byDay(filtered, e => dayLabel(e.at)), [filtered]);
   const kind = (
     <Select
       aria-label="Filter by event kind"
@@ -50,20 +68,36 @@ export function FullLog({ head }: { head: ActivityHead }) {
 
   return (
     <Workspace
-      bar={activityBar(head, days.length > 0 || valid ? kind : undefined)}
-      footer={days.length > 0 && q.hasNextPage && <LoadOlder loading={q.isFetchingNextPage} onLoad={() => void q.fetchNextPage()} />}
+      bar={activityBar(head, allItems.length > 0 || valid ? kind : undefined, {
+        ...(allItems.length > 0 && {
+          search: <SearchInput ref={box} value={search} onValueChange={setSearch} placeholder="Search loaded events" aria-label="Search loaded events" />,
+        }),
+      })}
+      footer={allItems.length > 0 && q.hasNextPage && <LoadOlder loading={q.isFetchingNextPage} onLoad={() => void q.fetchNextPage()} />}
       bodyRole="table"
       bodyLabel="Full log"
     >
       {q.isPending ? (
         <SkeletonRows rows={14} />
       ) : !days.length ? (
-        <EmptyState
-          icon={<ScrollText />}
-          title="The log is empty"
-          description={valid ? `No ${shown} entries yet.` : "Entries appear as the workers run."}
-          className="pt-24"
-        />
+        search.trim() ? (
+          <NoMatch
+            noun="events"
+            q={search}
+            filtered={valid}
+            onClear={() => {
+              setSearch("");
+              if (valid) setParams({ kind: null });
+            }}
+          />
+        ) : (
+          <EmptyState
+            icon={<ScrollText />}
+            title="The log is empty"
+            description={valid ? `No ${shown} entries yet.` : "Entries appear as the workers run."}
+            className="pt-24"
+          />
+        )
       ) : (
         days.map((d, i) => (
           <div key={d.day} className="contents">

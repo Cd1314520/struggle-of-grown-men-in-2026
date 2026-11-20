@@ -1,8 +1,9 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { ListRow } from "../../components/ui";
-import { cap, unent } from "../../lib/format";
+import { ListRow, Time } from "../../components/ui";
+import { cap, place, unent } from "../../lib/format";
+import { FitFact } from "../job/fit";
 
 const BLOCKER: Record<string, string> = {
   site_down: "Site down",
@@ -35,14 +36,15 @@ function shortReason(label: string) {
   return cap(text);
 }
 
-export function ArchiveRow({ job, link }: { job: Row; link: RowLink }) {
+export function ArchiveRow({ job, threshold, at, link }: { job: Row; threshold: number | null; at: string | number; link: RowLink }) {
   const why = job.reason;
   const label = why && shortReason(why.label);
+  const where = job.location?.trim() ? place(job.location) : null;
   return (
     <ListRow
       {...link}
       title={unent(job.title)}
-      secondary={unent(job.company)}
+      secondary={where ? `${unent(job.company)} · ${where}` : unent(job.company)}
       gist={
         label && (
           <>
@@ -52,6 +54,12 @@ export function ArchiveRow({ job, link }: { job: Row; link: RowLink }) {
         )
       }
       snippet={job.match && <MatchExcerpt match={job.match} />}
+      fact={
+        <>
+          {job.score !== null && <FitFact value={job.score} threshold={threshold} />}
+          <Time at={at} short />
+        </>
+      }
     />
   );
 }

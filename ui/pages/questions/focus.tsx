@@ -40,7 +40,12 @@ function FormContext({ text }: { text: string }) {
 }
 
 function ForJob({ group, gateId, onGateId }: { group: QuestionGroup; gateId: string; onGateId: (id: string) => void }) {
-  const label = (j: Job) => j.title || `Job ${j.id}`;
+  const multiCompany = new Set(group.jobs.map(j => j.company)).size > 1;
+  const label = (j: Job) => {
+    const title = j.title || `Job ${j.id}`;
+    const base = multiCompany ? `${j.company} — ${title}` : title;
+    return j.score != null ? `${base} (Fit ${j.score})` : base;
+  };
   const job = group.jobs.find(j => j.gateId === gateId) ?? group.jobs[0];
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -244,12 +249,15 @@ export function FocusPane({
               <div className="flex flex-col gap-0.5 [overflow-wrap:anywhere]">
                 {many ? (
                   <>
-                    <p className="pane-caption">{job.company}</p>
+                    {new Set(group.jobs.map(j => j.company)).size === 1 && <p className="pane-caption">{job.company}</p>}
                     <ForJob group={group} gateId={gateId} onGateId={setGateId} />
                   </>
                 ) : (
                   <>
-                    <p className="pane-body">{job.title}</p>
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <p className="pane-body font-medium">{job.title}</p>
+                      {job.score != null && <span className="pane-caption tabular font-medium text-fg">Fit {job.score}</span>}
+                    </div>
                     <a href={href("pipeline", job.id)} className="pane-caption group self-start underline-offset-2 hover:text-fg hover:underline touch:py-1">
                       {job.company}
                       <ArrowUpRight aria-hidden className="ml-0.5 inline size-3.5 align-[-0.125em]" />
@@ -258,12 +266,10 @@ export function FocusPane({
                 )}
               </div>
             )}
-            {total === 1 && (
-              <p className="pane-caption">
-                Asked <Time at={group.createdAt} />
-              </p>
-            )}
-            {total === 1 && after > 0 && <p className="pane-caption">{plural(after, "more question")} after this</p>}
+            <p className="pane-caption">
+              Asked <Time at={group.createdAt} />
+              {after > 0 && ` · ${plural(after, "more question")} after this`}
+            </p>
             {missing && <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">Missing: {missing}</p>}
           </div>
 
@@ -282,12 +288,16 @@ export function FocusPane({
                       setKeep(v === true);
                     }}
                   />
-                  <span>{many ? "Save to my answers for reuse" : keep ? "Also save to my answers for reuse" : "This application only"}</span>
+                  <span>Save to my answers for reuse</span>
                 </label>
                 {(many || privateScope) && (
                   <div id={scopeHint} className="pane-caption flex flex-col gap-1 pl-6.5">
                     {many && (
-                      <p>{keep ? `Answers all ${plural(group.jobs.length, "application")} at this employer.` : "Answers only the selected application."}</p>
+                      <p>
+                        {keep
+                          ? `Answers all ${plural(group.jobs.length, "application")}${new Set(group.jobs.map(j => j.company)).size === 1 ? " at this employer" : " that ask this"}.`
+                          : "Answers only the selected application."}
+                      </p>
                     )}
                     {privateScope && (
                       <p>

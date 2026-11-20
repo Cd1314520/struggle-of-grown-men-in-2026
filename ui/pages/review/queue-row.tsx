@@ -1,7 +1,7 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { ListRow } from "../../components/ui";
+import { ListRow, Time } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
 
@@ -17,14 +17,26 @@ function noteReason(job: Row): string | null {
 export function QueueRow({ job, threshold, underCompany, link }: { job: Row; threshold: number | null; underCompany: boolean; link: RowLink }) {
   const where = job.location?.trim() ? place(job.location) : null;
   const reason = noteReason(job);
+  const secondary = underCompany ? where : [unent(job.company), where].filter(Boolean).join(" · ");
   return (
     <ListRow
       {...link}
       title={unent(job.title)}
-      secondary={underCompany ? where : unent(job.company)}
-      gist={reason && <span className="break-words whitespace-normal text-warning-text">{reason}</span>}
+      secondary={secondary}
+      gist={
+        reason ? (
+          <span className="break-words whitespace-normal text-warning-text">{reason}</span>
+        ) : job.appliedThere > 0 ? (
+          <span className="text-fg-subtle">Applied here before</span>
+        ) : null
+      }
       snippet={job.match && <MatchExcerpt match={job.match} />}
-      fact={!reason && <FitFact value={job.score} threshold={threshold} />}
+      fact={
+        <>
+          <FitFact value={job.score} threshold={threshold} />
+          <Time at={job.opened_at} short />
+        </>
+      }
     />
   );
 }

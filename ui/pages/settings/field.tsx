@@ -58,7 +58,6 @@ function Typed({
     const parsed = parse(draft);
     if ("error" in parsed) {
       toast.error(parsed.error);
-      setDraft(value);
     } else if (!(await onCommit(parsed.value))) setDraft(value);
   };
   const { multiline, ...rest } = props;
@@ -337,7 +336,7 @@ export function ConfigRow({
         <>
           {changed && (
             <Tooltip content="Back to config.yml's value">
-              <Button size="icon-sm" variant="ghost" aria-label={`Reset ${label} to config.yml's value`} disabled={busy} onClick={() => void save(undefined)}>
+              <Button size="icon-sm" variant="ghost" aria-label={`Reset ${label} to config.yml's value`} disabled={busy} onClick={() => void ask(undefined)}>
                 <RotateCcw />
               </Button>
             </Tooltip>

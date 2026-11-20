@@ -1,23 +1,27 @@
 import { Menu as MenuIcon, Plus, Search, WifiOff } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { Toaster } from "sonner";
+import { useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { typing, useHotkeys } from "../../lib/hotkeys";
 import { useOnline } from "../../lib/live";
 import { href, navigate, useRoute } from "../../lib/router";
+import { scrollPageTop } from "../../lib/scroller";
 import { useTheme } from "../../lib/theme";
-import { Sheet } from "../ui";
+import { Count, Sheet } from "../ui";
 import { AddPostingDialog } from "./add-posting";
 import { CommandPalette } from "./command-palette";
-import { NAV, navItem, TABS } from "./nav";
+import { moreAttention, NAV, navItem, TABS } from "./nav";
 import { ShortcutsDialog } from "./shortcuts";
 import { SidebarContent } from "./sidebar";
 import { useShell } from "./state";
 
 function TabBar() {
   const { page } = useRoute();
+  const { data: summary } = useSummary();
   const { setMenuOpen } = useShell();
-  const onMore = !TABS.includes(page);
+  const onMore = !TABS.includes(page) && !!navItem(page);
+  const hiddenCount = moreAttention(summary);
   return (
     <nav
       aria-label="Sections"
@@ -27,6 +31,7 @@ function TabBar() {
         const item = navItem(p);
         if (!item) return null;
         const on = page === p;
+        const badge = summary && item.badge?.(summary);
         return (
           <a
             key={p}
@@ -35,7 +40,10 @@ function TabBar() {
             aria-current={on ? "page" : undefined}
             className={cn("relative flex h-14 flex-col items-center justify-center gap-1 text-2xs font-medium", on ? "text-fg" : "text-fg-muted")}
           >
-            <item.icon className="size-5" strokeWidth={on ? 2 : 1.75} />
+            <span className="relative">
+              <item.icon className="size-5" strokeWidth={on ? 2 : 1.75} />
+              {badge && badge.value > 0 && <Count value={badge.value} tone={badge.tone} badge className="absolute -top-1.5 -right-3" />}
+            </span>
             {item.label}
           </a>
         );
@@ -49,7 +57,10 @@ function TabBar() {
         }}
         className={cn("relative flex h-14 flex-col items-center justify-center gap-1 text-2xs font-medium", onMore ? "text-fg" : "text-fg-muted")}
       >
-        <MenuIcon className="size-5" strokeWidth={onMore ? 2 : 1.75} />
+        <span className="relative">
+          <MenuIcon className="size-5" strokeWidth={onMore ? 2 : 1.75} />
+          {hiddenCount > 0 && <Count value={hiddenCount} tone="warning" badge className="absolute -top-1.5 -right-3" />}
+        </span>
         More
       </button>
     </nav>
@@ -110,17 +121,32 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { page } = useRoute();
   const theme = useTheme();
   useEffect(() => {
+    scrollPageTop();
+  }, [page]);
+  useEffect(() => {
     let pending = 0;
     const onKey = (ev: KeyboardEvent) => {
-      if (typing(ev.target) || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector("[role=dialog]")) return;
+      if (
+        ev.isComposing ||
+        typing(ev.target) ||
+        ev.metaKey ||
+        ev.ctrlKey ||
+        ev.altKey ||
+        document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")
+      )
+        return;
       const key = ev.key.toLowerCase();
       if (pending && Date.now() - pending < 1000) {
         pending = 0;
-        const page = GO.get(key);
-        if (!page) return;
+        if (key === "g") {
+          pending = Date.now();
+          return;
+        }
+        const target = GO.get(key);
+        if (!target) return;
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        navigate(page);
+        navigate(target);
       } else if (key === "g") pending = Date.now();
     };
     addEventListener("keydown", onKey, true);
@@ -134,13 +160,20 @@ export function AppShell({ children }: { children: ReactNode }) {
       inFields: true,
       inDialogs: true,
       run: () => {
-        shell.setPaletteOpen(!shell.paletteOpen);
+        const next = !shell.paletteOpen;
+        if (next) {
+          shell.setAddOpen(false);
+          shell.setShortcutsOpen(false);
+          shell.setMenuOpen(false);
+        }
+        shell.setPaletteOpen(next);
       },
     },
     {
       key: "?",
+      inDialogs: shell.shortcutsOpen,
       run: () => {
-        shell.setShortcutsOpen(true);
+        shell.setShortcutsOpen(!shell.shortcutsOpen);
       },
     },
   ]);

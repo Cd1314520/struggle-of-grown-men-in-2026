@@ -167,7 +167,7 @@ export function QuestionsPage() {
 
   if (!groups.length)
     return (
-      <Workspace aria-label="Questions" notice={<Elsewhere groups={data} />}>
+      <Workspace aria-label="Questions" bar={{ title: "Questions" }} notice={<Elsewhere groups={data} />}>
         <EmptyState className="pt-24" icon={<CheckCheck />} title="All caught up" />
       </Workspace>
     );

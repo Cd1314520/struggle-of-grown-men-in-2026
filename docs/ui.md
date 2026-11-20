@@ -1,6 +1,6 @@
 # The web UI
 
-A React app in `ui/`, bundled by Bun on request (`src/ui.ts`; no build step) with Tailwind CSS v4. The daily workflow has three destinations: **Today** (`#overview`) for the next action, **Review** for approval decisions, and **Applications** for follow-up after sending. **More** holds the other workspaces on both desktop and phone. Keep direct links and the command palette: a user following a question or a failed application shouldn't have to navigate through More first.
+A React app in `ui/`, bundled by Bun on request (`src/ui.ts`; no build step) with Tailwind CSS v4. The daily workflow leads with three destinations: **Today** (`#overview`) for the next action and KPIs, **Review** for approval decisions, and **Applications** for follow-up after sending. **More** expands inline in the desktop sidebar (and opens a sheet on phone) for the other workspaces, carrying a collapsed badge when hidden queues need attention. Keep direct links and the command palette: a user following a question or a failed application shouldn't have to navigate through More first.
 
 Bun uses the UI directory as its build root so Tailwind discovers classes there rather than scanning the server’s working directory.
 
@@ -59,7 +59,7 @@ Navigation, shortcut keys and controls have their own compact scale. Don't use c
 **Frames.** From `lg`, `main#main` is an inset, independently scrolling panel on the grey canvas. `--app-h` is its available height. Below `lg`, the page fills the screen under the top bar and the window scrolls. Use `pageScroller()` or `scrollPageTop()` in `lib/scroller.ts` to target the correct scroller. Use hairlines between sections; reserve a distinct surface for the next decision, a gate or an overlay.
 
 - **`Workspace`** sets the frame (`page` or `column` beside a record), header, optional notice/footer, list gutter and sticky grouping offset. Set `bodyRole="table"` and `bodyLabel` on a job list.
-- **`WorkspaceBar`** holds the name, count and actions for this workspace. On a queue, prioritize the search field, the active view and the rows. Put alternate groupings, sort orders and filters in a menu rather than stacking strips above the first item.
+- **`WorkspaceBar`** holds the name, count, search, sort/filter controls and actions for this workspace, with an optional full-width `tabsRow` for multi-stage queues (`Applications`, `Pipeline`, `Referrals`). Keep primary stage tabs visible; put filters in `ListViewMenu` and sort in `ListSortMenu`.
 - **`WorkspaceSection`** (a titled part of a page that is not a list, a rule under it; `flush` when it is a list), **`WorkspaceBody`** (a page with an `aside`: a `nav`, a `rail` or a `pane`, a full-height column with a rule between from lg) and **`ListBody`** (rows with no frame, for a list inside a section, bleeding to its edges).
 
 **Page widths.** None: the panel is the window, less the sidebar. Rows, rules, hovers and the bar run edge to edge. What caps is reading content: prose, forms and settings rows' text stop at `max-w-[56rem]` on the left, and a row's snippet at 72ch; the rules under them do not.

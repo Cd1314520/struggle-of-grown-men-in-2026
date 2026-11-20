@@ -50,7 +50,7 @@ const planJob = (j: Job): PlanJob => ({
   score: j.score,
   sentOn: j.submitted_at ? dayIn(timeZone(), utc(j.submitted_at)) : null,
 });
-const referralJob = (j: Job): ReferralJob => ({ id: j.id, title: j.title, company: j.company, url: j.url, status: j.status });
+const referralJob = (j: Job): ReferralJob => ({ id: j.id, title: j.title, company: j.company, url: j.url, status: j.status, score: j.score });
 
 export const loadProfile = () => parseReferralProfile(readProfile("referral.yml"));
 

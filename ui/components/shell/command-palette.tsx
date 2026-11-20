@@ -22,11 +22,10 @@ const SEARCHED = [
 ] as const;
 const JOB_PREVIEW = 5;
 
-// The API has already matched these options. Keep queue handoffs first on overflow,
-// followed by direct jobs and then the locally filtered actions/pages.
+// Keep server-matched jobs and queues visible alongside locally filtered pages and actions.
 function paletteFilter(value: string, search: string) {
-  if (value.startsWith("queue:")) return 3;
-  if (value.startsWith("job:")) return 2;
+  if (value.startsWith("queue:")) return 1.2;
+  if (value.startsWith("job:")) return 1.1;
   return defaultFilter(value, search.trim());
 }
 
@@ -101,9 +100,6 @@ export function CommandPalette() {
   const jobs = lists?.flatMap(({ view, rows }) => rows.map(row => ({ view, row }))).slice(0, JOB_PREVIEW);
   const queues = lists && lists.reduce((total, list) => total + list.total, 0) > JOB_PREVIEW ? lists.filter(list => list.total > 0) : [];
   const query = new URLSearchParams({ q: term });
-  // Replace the option set only once the current search settles, so cmdk picks
-  // the first visible result and owns both keyboard focus and its ARIA identity.
-  const showCommands = !!search && !searching;
   const focus = useReturnFocus();
   const close = () => {
     setPaletteOpen(false);
@@ -139,14 +135,7 @@ export function CommandPalette() {
         >
           <D.Title className="sr-only">Search and commands</D.Title>
           <D.Description className="sr-only">Search jobs and pages, or run a command</D.Description>
-          <Command
-            label="Search and commands"
-            filter={paletteFilter}
-            loop
-            onKeyDown={e => {
-              if (searching && e.key === "Enter") e.preventDefault();
-            }}
-          >
+          <Command label="Search and commands" filter={paletteFilter} loop>
             <div className="flex items-center gap-3 border-b border-border px-4">
               <span className="flex size-6 shrink-0 items-center justify-center">
                 <Search className="size-4 text-fg-subtle" />
@@ -157,22 +146,16 @@ export function CommandPalette() {
                 placeholder="Search jobs, companies, pages…"
                 className="h-12 flex-1 bg-transparent text-base text-fg outline-none placeholder:text-fg-subtle touch:text-lg"
               />
+              {searching && (
+                <span role="status" className="shrink-0 text-xs text-fg-subtle">
+                  Searching…
+                </span>
+              )}
             </div>
             <Command.List className="max-h-[min(60vh,420px)] overflow-y-auto p-1.5">
-              {searching && (
-                <div role="status" className="px-3 py-8 text-center text-sm text-fg-muted">
-                  Searching…
-                </div>
-              )}
               {!searching && (
                 <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">
-                  {!search
-                    ? "Search jobs and pages, or type a command."
-                    : search.length < 2
-                      ? "Keep typing to search jobs."
-                      : isError
-                        ? "Could not search jobs."
-                        : "No matches."}
+                  {search.length < 2 ? "Keep typing to search jobs." : isError ? "Could not search jobs." : "No matches."}
                 </Command.Empty>
               )}
               {!!queues.length && (
@@ -207,6 +190,7 @@ export function CommandPalette() {
                         go(`${queuePath(view)}/${row.id}`);
                       }}
                       icon={<CompanyMark name={row.company} size="sm" />}
+                      hint={row.score !== null ? <span className="tabular">Fit {row.score}</span> : undefined}
                     >
                       <span className="block py-1">
                         <span className="block font-medium text-fg">{row.title}</span>
@@ -216,87 +200,81 @@ export function CommandPalette() {
                   ))}
                 </Command.Group>
               )}
-              {showCommands && (
-                <Command.Group heading="Actions" className={groupClass}>
+              <Command.Group heading="Actions" className={groupClass}>
+                <Item
+                  value="add a posting url"
+                  icon={<Plus />}
+                  onSelect={() => {
+                    close();
+                    setAddOpen(true);
+                  }}
+                >
+                  Add a posting
+                </Item>
+                <Item
+                  value="scan job boards now"
+                  icon={<RefreshCw />}
+                  onSelect={() => {
+                    run("scan", "Scan started");
+                  }}
+                >
+                  Scan job boards now
+                </Item>
+                <Item
+                  value="check mail for replies inbox"
+                  icon={<Mail />}
+                  onSelect={() => {
+                    run("track", "Checking mail");
+                  }}
+                >
+                  Check mail for replies
+                </Item>
+                <Item
+                  value="find new companies to watch discover"
+                  icon={<Radar />}
+                  onSelect={() => {
+                    run("discover", "Looking for new companies");
+                  }}
+                >
+                  Find new companies to watch
+                </Item>
+              </Command.Group>
+              <Command.Group heading="Go to" className={groupClass}>
+                {NAV.map(n => (
                   <Item
-                    value="add a posting url"
-                    icon={<Plus />}
+                    key={n.page}
+                    value={`go ${n.label} ${n.page} ${n.aliases ?? ""}`}
+                    icon={<n.icon strokeWidth={1.75} />}
                     onSelect={() => {
+                      go(n.page);
+                    }}
+                    hint={<GoHint item={n} summary={summary} />}
+                  >
+                    {n.label}
+                  </Item>
+                ))}
+              </Command.Group>
+              <Command.Group heading="Theme" className={groupClass}>
+                {(
+                  [
+                    ["light", "Light theme", Sun],
+                    ["dark", "Dark theme", Moon],
+                    ["system", "System theme", Monitor],
+                  ] as const
+                ).map(([t, label, Icon]) => (
+                  <Item
+                    key={t}
+                    value={`theme ${label}`}
+                    icon={<Icon />}
+                    onSelect={() => {
+                      setTheme(t);
                       close();
-                      setAddOpen(true);
                     }}
                   >
-                    Add a posting
+                    {label}
                   </Item>
-                  <Item
-                    value="scan job boards now"
-                    icon={<RefreshCw />}
-                    onSelect={() => {
-                      run("scan", "Scan started");
-                    }}
-                  >
-                    Scan job boards now
-                  </Item>
-                  <Item
-                    value="check mail for replies inbox"
-                    icon={<Mail />}
-                    onSelect={() => {
-                      run("track", "Checking mail");
-                    }}
-                  >
-                    Check mail for replies
-                  </Item>
-                  <Item
-                    value="find new companies to watch discover"
-                    icon={<Radar />}
-                    onSelect={() => {
-                      run("discover", "Looking for new companies");
-                    }}
-                  >
-                    Find new companies to watch
-                  </Item>
-                </Command.Group>
-              )}
-              {showCommands && (
-                <Command.Group heading="Go to" className={groupClass}>
-                  {NAV.map(n => (
-                    <Item
-                      key={n.page}
-                      value={`go ${n.label}`}
-                      icon={<n.icon strokeWidth={1.75} />}
-                      onSelect={() => {
-                        go(n.page);
-                      }}
-                      hint={<GoHint item={n} summary={summary} />}
-                    >
-                      {n.label}
-                    </Item>
-                  ))}
-                </Command.Group>
-              )}
-              {showCommands && (
-                <Command.Group heading="Theme" className={groupClass}>
-                  {(
-                    [
-                      ["light", "Light theme", Sun],
-                      ["dark", "Dark theme", Moon],
-                      ["system", "System theme", Monitor],
-                    ] as const
-                  ).map(([t, label, Icon]) => (
-                    <Item
-                      key={t}
-                      value={`theme ${label}`}
-                      icon={<Icon />}
-                      onSelect={() => {
-                        setTheme(t);
-                        close();
-                      }}
-                    >
-                      {label}
-                    </Item>
-                  ))}
-                </Command.Group>
-              )}
+                ))}
+              </Command.Group>
             </Command.List>
           </Command>
         </D.Content>

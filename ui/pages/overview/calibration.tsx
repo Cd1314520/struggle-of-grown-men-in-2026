@@ -23,7 +23,7 @@ function lead(bands: Stats["calibration"]) {
 export function Calibration() {
   const { data: st } = useStats();
   const bands = st?.calibration;
-  const most = Math.max(1, ...(bands ?? []).map(b => (b.sent ? b.advanced / b.sent : 0)));
+  const most = Math.max(0.01, ...(bands ?? []).map(b => (b.sent ? b.advanced / b.sent : 0)));
   return (
     <WorkspaceSection title="Fit score and replies" description={bands ? lead(bands) : "Every application sent, by Fit score"}>
       {!bands ? (

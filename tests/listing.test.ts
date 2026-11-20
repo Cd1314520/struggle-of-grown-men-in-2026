@@ -225,6 +225,24 @@ describe("job lists", () => {
     `);
   });
 
+  it("groups applications into composite action and in-progress tabs and sorts by fit score", () => {
+    scenario(`
+      config.quietDays = 10;
+      const DAY = 86400000;
+      const offer = job({ company: "Alpha", status: "offer", score: 82, submitted_at: "2026-09-01T00:00:00Z" });
+      const yourMove = job({ company: "Beta", status: "interview", score: 94, submitted_at: "2026-09-02T00:00:00Z" });
+      db.query("INSERT INTO application_steps (job_id, kind, title, state, source) VALUES (?, 'assessment', 'Take-home', 'todo', 'user')").run(yourMove);
+      const waiting = job({ company: "Gamma", status: "interview", score: 78, submitted_at: "2026-09-03T00:00:00Z" });
+      const quiet = job({ company: "Delta", status: "interview", score: 88, submitted_at: "2026-09-04T00:00:00Z" });
+      db.query("INSERT INTO application_steps (job_id, kind, title, state, source, done_at) VALUES (?, 'assessment', 'OA', 'done', 'user', ?)").run(quiet, new Date(Date.now() - 15 * DAY).toISOString());
+      const bare = job({ company: "Epsilon", status: "submitted", score: 91, submitted_at: "2026-09-05T00:00:00Z" });
+
+      assert.deepEqual(listJobs({ view: "applications", group: "action" }).rows.map(j => j.id), [offer, yourMove]);
+      assert.deepEqual(listJobs({ view: "applications", group: "in_progress" }).rows.map(j => j.id), [waiting, quiet]);
+      assert.deepEqual(listJobs({ view: "applications", sort: "score" }).rows.map(j => j.id), [yourMove, bare, quiet, offer, waiting]);
+    `);
+  });
+
   it("searches every matching field before paging and returns only a short text excerpt", () => {
     scenario(`
       const secret = "opening " + "ordinary text ".repeat(12) + "distributed systems" + " closing".repeat(12);

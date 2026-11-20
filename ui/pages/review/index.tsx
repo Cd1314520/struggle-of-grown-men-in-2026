@@ -1,6 +1,6 @@
 import { ArrowRight, Inbox } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { ActiveFilters, ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
 import { Button, EmptyState, ListGroup, Pagination, SearchInput, SkeletonRows, Workspace } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { plural, unent } from "../../lib/format";
@@ -32,7 +32,7 @@ export function ReviewPage() {
   const byAge = !lp.group && (!lp.sort || lp.sort === "newest");
   const byCompany = lp.sort === "company";
   const groups = new Map(list?.groups.map(g => [g.key, g]));
-  const showAgeHeadings = new Set(rows.map(job => job.group)).size > 1 || !!lp.group;
+  const showAgeHeadings = new Set(rows.map(job => job.group)).size > 1;
   const groupChoices = listGroupChoices(
     (list?.groups ?? []).map(g => ({ ...g, label: SHORT[g.key] ?? g.label })),
     lp.group,
@@ -77,14 +77,16 @@ export function ReviewPage() {
             />
           ),
           controls: list && (
-            <ListViewMenu
-              lp={lp}
-              views={[groupChoices]}
-              sort={sortChoices}
-              filters={list.filters}
-              pending={query.isPlaceholderData || lp.search !== lp.q}
-              total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
-            />
+            <>
+              <ListSortMenu sort={sortChoices} compact />
+              <ListViewMenu
+                lp={lp}
+                views={[groupChoices]}
+                filters={list.filters}
+                pending={query.isPlaceholderData || lp.search !== lp.q}
+                total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
+              />
+            </>
           ),
         }}
         notice={
@@ -114,7 +116,16 @@ export function ReviewPage() {
         {!list || query.isPlaceholderData || lp.search !== lp.q ? (
           <SkeletonRows rows={10} />
         ) : rows.length === 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
+          <NoMatch
+            noun="jobs"
+            q={lp.q}
+            filtered={lp.filters.length > 0 || !!lp.group}
+            onClear={() => {
+              lp.setSearch("");
+              lp.clearFilters();
+              lp.setGroup(null);
+            }}
+          />
         ) : (
           rows.map((job, i) => {
             const prev = rows[i - 1],

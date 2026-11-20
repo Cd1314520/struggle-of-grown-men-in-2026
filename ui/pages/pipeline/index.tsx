@@ -2,12 +2,25 @@ import { ArrowRight, CircleCheck, MessageSquareText, Send } from "lucide-react";
 import { useRef } from "react";
 import type { ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
-import { ActiveFilters, ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
 import type { ListChoiceSet } from "../../components/list/controls";
-import { Button, CompanyMark, EmptyState, ListGroup, ListNotice, ListRow, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
+import {
+  Button,
+  CompanyMark,
+  EmptyState,
+  ListGroup,
+  ListNotice,
+  ListRow,
+  Pagination,
+  SearchInput,
+  Segments,
+  SkeletonRows,
+  Time,
+  Workspace,
+} from "../../components/ui";
 import { useSummary } from "../../lib/api";
-import { cap, unent } from "../../lib/format";
+import { cap, place, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
 import { TABLET, useMedia, WIDE } from "../../lib/media";
@@ -83,17 +96,10 @@ export function PipelinePage() {
           ? `Targets are held back: ${summary.targets.describe}`
           : null;
 
-  const stageViews: ListChoiceSet = {
-    label: "Stages",
-    value: group,
-    options: [
-      { value: "all", label: "All stages", count: data?.groups.reduce((n, g) => n + g.count, 0) },
-      ...stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null),
-    ],
-    onChange: key => {
-      setParams({ group: key === "all" ? null : key, page: null });
-    },
-  };
+  const stageTabs = [
+    { value: "all", label: "All", count: data?.groups.reduce((n, g) => n + g.count, 0) },
+    ...stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null, compact || !wide),
+  ];
   const sortChoices: ListChoiceSet = {
     label: "Sort",
     value: lp.sort ?? "default",
@@ -114,6 +120,16 @@ export function PipelinePage() {
         title: "Pipeline",
         count: attention,
         ...(tablet && { noun: "need you" }),
+        tabsRow: (
+          <Segments
+            aria-label="Pipeline stage"
+            value={group}
+            onValueChange={key => {
+              setParams({ group: key === "all" ? null : key, page: null });
+            }}
+            segments={stageTabs}
+          />
+        ),
         search: (
           <SearchInput
             ref={search}
@@ -124,15 +140,15 @@ export function PipelinePage() {
           />
         ),
         controls: data && (
-          <ListViewMenu
-            lp={lp}
-            views={[stageViews]}
-            sort={sortChoices}
-            filters={data.filters}
-            selection={lp.group ? stage?.short : undefined}
-            pending={record.query.isPlaceholderData || lp.search !== lp.q}
-            total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
-          />
+          <>
+            <ListSortMenu sort={sortChoices} compact={compact} />
+            <ListViewMenu
+              lp={lp}
+              filters={data.filters}
+              pending={record.query.isPlaceholderData || lp.search !== lp.q}
+              total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+            />
+          </>
         ),
       }}
       notice={
@@ -145,16 +161,6 @@ export function PipelinePage() {
               q={lp.q}
               onToggle={lp.toggleFilter}
               onClear={lp.clearFilters}
-              scope={
-                lp.group
-                  ? {
-                      label: stage?.short ?? lp.group,
-                      onClear: () => {
-                        setParams({ group: null, page: null });
-                      },
-                    }
-                  : undefined
-              }
             />
             {group === "questions" && tablet && !!current?.count && (
               <ListNotice icon={<MessageSquareText />}>
@@ -175,7 +181,15 @@ export function PipelinePage() {
         <SkeletonRows rows={8} />
       ) : rows.length === 0 ? (
         lp.q || lp.filters.length > 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
+          <NoMatch
+            noun="jobs"
+            q={lp.q}
+            filtered={lp.filters.length > 0}
+            onClear={() => {
+              lp.setSearch("");
+              lp.clearFilters();
+            }}
+          />
         ) : (
           <EmptyState
             icon={group === "applying" ? <Send /> : <CircleCheck />}
@@ -200,8 +214,7 @@ export function PipelinePage() {
           const rowStage = STAGES[rowGroup];
           const at = timeOf(rowGroup, r);
           const score = ASSESSING.includes(r.status) ? null : r.score;
-          const waiting = STUCK.has(rowGroup) && lp.sort !== "score";
-          const scored = rowGroup !== "assessing";
+          const where = r.location?.trim() ? place(r.location) : null;
           const ask = rowGroup === "needs_you" || rowGroup === "questions" ? askOf(r) : rowGroup === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null;
           const cause = rowGroup === "failed" && r.note?.trim() ? causeOf(r.note) : null;
           const gate = gateOf(r);
@@ -209,14 +222,14 @@ export function PipelinePage() {
           const primary = stageLabel ?? ask;
           return (
             <div key={r.id} className="contents">
-              {!lp.group && r.group !== rows[i - 1]?.group && (
+              {!lp.group && !lp.sort && r.group !== rows[i - 1]?.group && (
                 <ListGroup label={rowStage?.label ?? rowGroup} count={data.groups.find(g => g.key === rowGroup)?.count} />
               )}
               <ListRow
                 {...record.rowProps(r.id)}
                 lead={<CompanyMark name={r.company} />}
                 title={unent(r.title)}
-                secondary={unent(r.company)}
+                secondary={where ? `${unent(r.company)} · ${where}` : unent(r.company)}
                 gist={
                   primary && (
                     <span
@@ -228,11 +241,10 @@ export function PipelinePage() {
                 }
                 snippet={r.match && <MatchExcerpt match={r.match} />}
                 fact={
-                  !primary && (waiting || !scored) ? (
+                  <>
+                    {score !== null && <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />}
                     <Time at={at} short />
-                  ) : !primary ? (
-                    <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />
-                  ) : null
+                  </>
                 }
               />
             </div>

@@ -1,4 +1,4 @@
-import { Select } from "../../components/ui";
+import { Segments } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { navigate, useRoute } from "../../lib/router";
 import { RunMenu } from "./automations";
@@ -17,12 +17,17 @@ export function ActivityPage() {
   const { parts } = useRoute();
   const { data: s } = useSummary();
   const view = VIEWS.find(v => v.value === parts[0])?.value ?? "highlights";
+  const stuckCount = s ? s.attention.blocked + s.attention.failed : 0;
   const head: ActivityHead = {
     view: (
-      <Select
+      <Segments
         aria-label="Activity view"
         value={view}
-        options={VIEWS}
+        segments={VIEWS.map(v => ({
+          value: v.value,
+          label: v.label,
+          ...(v.value === "blockers" && stuckCount > 0 ? { count: stuckCount, tone: "warning" as const } : {}),
+        }))}
         onValueChange={v => {
           navigate(v === "highlights" ? "activity" : `activity/${v}`);
         }}

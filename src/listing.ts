@@ -67,6 +67,7 @@ const stamp = (s: string | null | undefined) => (s ? Date.parse(s.length === 10 
 
 interface Spec {
   groups: readonly (readonly [key: string, label: string])[];
+  aliases?: Readonly<Record<string, readonly string[]>>;
   of: (j: ListRow, now: number) => string;
   sorts: Record<string, (a: ListRow, b: ListRow) => number>;
 }
@@ -96,9 +97,9 @@ const SPECS: Record<ListView, Spec> = {
   pipeline: {
     groups: [
       ["needs_you", "Needs you"],
-      ["questions", "Waiting on answers"],
-      ["blocked", "Blocked by site"],
       ["failed", "Failed"],
+      ["blocked", "Blocked by site"],
+      ["questions", "Waiting on answers"],
       ["applying", "Applying"],
       ["assessing", "Assessing"],
     ],
@@ -134,6 +135,10 @@ const SPECS: Record<ListView, Spec> = {
       ["no_reply", "No reply yet"],
       ["closed", "Closed"],
     ],
+    aliases: {
+      action: ["offer", "your_move", "upcoming"],
+      in_progress: ["waiting", "quiet"],
+    },
     of: j =>
       j.status === "offer"
         ? "offer"
@@ -154,6 +159,7 @@ const SPECS: Record<ListView, Spec> = {
         if (a.next?.quiet && b.next?.quiet) return stamp(a.next.at) - stamp(b.next.at);
         return (b.next ? stamp(b.next.at) : sentAt(b)) - (a.next ? stamp(a.next.at) : sentAt(a));
       },
+      score: byScore,
       sent: (a, b) => sentAt(b) - sentAt(a),
       updated: byUpdated,
       company: byCompany,
@@ -209,15 +215,11 @@ function matchesFilters(row: ListRow, active: readonly Filter[], omit: (key: str
   return !hasWorkplace || matchesWorkplace;
 }
 
-function contextualFilters(rows: readonly ListRow[], group: string | null, active: readonly Filter[], filters: readonly Filter[]) {
+function contextualFilters(rows: readonly ListRow[], matchesGroup: (g: string) => boolean, active: readonly Filter[], filters: readonly Filter[]) {
   return filters.map(([key, label, test]) => {
     let count = 0;
     for (const row of rows) {
-      if (
-        (!group || row.group === group) &&
-        test(row) &&
-        matchesFilters(row, active, activeKey => activeKey === key || (isWorkplace(key) && isWorkplace(activeKey)))
-      )
+      if (matchesGroup(row.group) && test(row) && matchesFilters(row, active, activeKey => activeKey === key || (isWorkplace(key) && isWorkplace(activeKey))))
         count++;
     }
     return { key, label, count };
@@ -334,17 +336,20 @@ export function listJobs(query: ListQuery): ListResult {
   const { found, evidence } = searched(all, query.q);
   const filters = filtersOf(view, now, all, query.filters),
     active = filters.filter(f => query.filters?.includes(f[0]));
-  const group = spec.groups.find(([k]) => k === query.group)?.[0] ?? null;
+  const alias = query.group ? spec.aliases?.[query.group] : undefined;
+  const group = alias && query.group ? query.group : (spec.groups.find(([k]) => k === query.group)?.[0] ?? null);
+  const matchesGroup = (g: string) => !group || (alias ? alias.includes(g) : g === group);
   const groupCounts = new Map<string, number>();
   const inGroup: ListRow[] = [];
   for (const j of found) {
     if (!matchesFilters(j, active, () => false)) continue;
     groupCounts.set(j.group, (groupCounts.get(j.group) ?? 0) + 1);
-    if (!group || j.group === group) inGroup.push(j);
+    if (matchesGroup(j.group)) inGroup.push(j);
   }
   const sort = spec.sorts[query.sort ?? ""] ?? Object.values(spec.sorts)[0] ?? byNewest;
   const order = new Map(spec.groups.map(([k], i) => [k, i]));
-  const sorted = inGroup.sort((a, b) => (group || query.sort ? 0 : (order.get(a.group) ?? 0) - (order.get(b.group) ?? 0)) || sort(a, b) || a.id - b.id);
+  const preserveGroupOrder = (!group || !!alias) && !query.sort;
+  const sorted = inGroup.sort((a, b) => (preserveGroupOrder ? (order.get(a.group) ?? 0) - (order.get(b.group) ?? 0) : 0) || sort(a, b) || a.id - b.id);
   const focus = query.focus ? sorted.findIndex(j => j.id === query.focus) : -1;
   const start = focus >= 0 ? focus - (focus % limit) : offset;
   const rows = sorted.slice(start, start + limit);
@@ -356,7 +361,7 @@ export function listJobs(query: ListQuery): ListResult {
     offset: start,
     limit,
     groups: spec.groups.map(([key, label]) => ({ key, label, count: groupCounts.get(key) ?? 0 })),
-    filters: contextualFilters(found, group, active, filters),
+    filters: contextualFilters(found, matchesGroup, active, filters),
     all: all.length,
     focusIndex: focus >= 0 ? focus : null,
     focusGroup: query.focus ? (all.find(j => j.id === query.focus)?.group ?? null) : null,

@@ -1,7 +1,7 @@
 import { ArrowUpRight, Bot, Hand, MailWarning } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityResult, Summary } from "../../../src/api-types";
-import { Button, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { host, num, plural } from "../../lib/format";
 import { href, setParams, useRoute } from "../../lib/router";
@@ -97,9 +97,9 @@ function Row({ row }: { row: FeedRow }) {
       snippet={
         !boards &&
         row.detail && (
-          <Fold label="Show details">
-            <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">{row.detail}</p>
-          </Fold>
+          <Clamp lines={2} className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">
+            {row.detail}
+          </Clamp>
         )
       }
     />
@@ -125,7 +125,7 @@ function Waiting({ s }: { s: Summary | undefined }) {
           icon={<MailWarning />}
           action={
             <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
-              <a href={href("settings")}>Settings</a>
+              <a href={href("settings", "mail")}>Mail settings</a>
             </Button>
           }
         >

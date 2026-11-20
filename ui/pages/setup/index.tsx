@@ -18,7 +18,10 @@ function Code({ children }: { children: string }) {
         type="button"
         aria-label="Copy"
         onClick={() => {
-          void navigator.clipboard.writeText(children).then(() => toast.success("Copied"));
+          void navigator.clipboard.writeText(children).then(
+            () => toast.success("Copied"),
+            () => toast.error("Could not copy"),
+          );
         }}
         className="absolute top-1.5 right-1.5 flex size-7 items-center justify-center rounded-md bg-subtle text-fg-subtle hover:bg-muted hover:text-fg touch:size-9"
       >
@@ -283,8 +286,8 @@ function StepDetails({ step, result, current = false }: { step: SetupStep; resul
 
 function CurrentStep({ step, n, result, action }: { step: SetupStep; n: number; result: SetupResult; action: ReactNode }) {
   const copy = STEPS[step.id];
-  const checks = step.checks.filter(c => c.required && !c.ok);
-  const hasDetails = !!copy.how || checks.length < step.checks.length;
+  const unmet = step.checks.filter(c => c.required && !c.ok);
+  const otherChecks = step.checks.filter(c => c.ok || !c.required);
   return (
     <section aria-current="step" aria-labelledby="setup-current" className="border-b border-border bg-accent-soft/30 px-(--list-x) py-6 sm:py-8">
       <p className="pane-caption mb-2 font-medium text-accent-text">
@@ -294,23 +297,26 @@ function CurrentStep({ step, n, result, action }: { step: SetupStep; n: number; 
         {copy.title}
       </h1>
       <p className="pane-body mt-1 max-w-[66ch] text-fg">{copy.description}</p>
-      {checks.length > 0 && (
+      {unmet.length > 0 && (
         <ul aria-label="Unmet checks" className="pane-body mt-3 max-w-[66ch]">
-          {checks.map(c => (
+          {unmet.map(c => (
             <CheckRow key={c.key} c={c} optional={!step.required} />
           ))}
         </ul>
       )}
       {action && <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1">{action}</div>}
-      {hasDetails && (
-        <Disclosure
-          summary={step.id === "tools" ? "Show install instructions" : copy.how ? "Instructions and checks" : "Other checks"}
-          inset={false}
-          className={
-            action ? "mt-2" : "mt-4 [&>button]:rounded-md [&>button]:bg-accent [&>button]:px-3 [&>button]:py-2 [&>button]:font-medium [&>button]:text-white"
-          }
-        >
-          <StepDetails step={step} result={result} current />
+      {copy.how && (
+        <section aria-label="How to do it" className="pane-body mt-4 max-w-[66ch] space-y-2 [overflow-wrap:anywhere]">
+          {copy.how(result)}
+        </section>
+      )}
+      {otherChecks.length > 0 && (
+        <Disclosure summary="Other checks" inset={false} className="mt-3">
+          <ul aria-label="Other checks" className="max-w-[66ch]">
+            {otherChecks.map(c => (
+              <CheckRow key={c.key} c={c} optional={!step.required} />
+            ))}
+          </ul>
         </Disclosure>
       )}
     </section>
@@ -388,7 +394,22 @@ export function SetupPage() {
         <SkeletonRows rows={6} />
       ) : (
         <>
-          {current && <CurrentStep step={current} n={required.indexOf(current) + 1} result={data} action={action} />}
+          {current ? (
+            <CurrentStep step={current} n={required.indexOf(current) + 1} result={data} action={action} />
+          ) : (
+            <section className="border-b border-border bg-success-soft/40 px-(--list-x) py-6 sm:py-8">
+              <h1 className="pane-title text-fg">Setup complete</h1>
+              <p className="pane-body mt-1 max-w-[66ch] text-fg-muted">Auto Apply is ready to scan boards, assess roles, and track applications.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button asChild variant="primary">
+                  <a href={href("overview")}>Open Today</a>
+                </Button>
+                <Button asChild variant="secondary">
+                  <a href={href("review")}>Open Review</a>
+                </Button>
+              </div>
+            </section>
+          )}
           <WorkspaceSection title="Setup checklist" className="border-b-0">
             <ul aria-label="Other setup steps" className="max-w-2xl">
               {data.steps

@@ -306,7 +306,7 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
         </p>
       )}
       {step.kind === "interview" && step.brief && (
-        <Disclosure id={`interview-prep-${step.id}`} summary="Interview prep">
+        <Disclosure id={`interview-prep-${step.id}`} summary="Round brief">
           <Markdown text={step.brief} className={cn("pt-2", PREP)} />
         </Disclosure>
       )}
@@ -410,6 +410,7 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
 
 export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
   const [adding, setAdding] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const ended = ENDED.includes(job.status);
   const outcomes: { action: string; label: string; icon: ReactNode; danger?: boolean }[] = ended
     ? [{ action: "reopen_application", label: "Back in process", icon: <RotateCcw /> }]
@@ -471,7 +472,8 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
                 icon={o.icon}
                 danger={!!o.danger}
                 onSelect={() => {
-                  void a.act(o.action);
+                  if (o.action === "withdraw") setWithdrawing(true);
+                  else void a.act(o.action);
                 }}
               >
                 {o.label}
@@ -525,6 +527,17 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
           />
         </div>
       )}
+      <ConfirmDialog
+        open={withdrawing}
+        onOpenChange={setWithdrawing}
+        title={`Withdraw from ${job.company}?`}
+        description="Marks this application as withdrawn and closes it. You can reopen it later if needed."
+        confirm="Withdraw"
+        danger
+        onConfirm={() => {
+          void a.act("withdraw");
+        }}
+      />
     </section>
   );
 }

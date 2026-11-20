@@ -54,21 +54,34 @@ export function Kpis({ summary, className }: { summary: Summary | undefined; cla
   const talking = summary.counts["interview"] ?? 0,
     offers = summary.counts["offer"] ?? 0;
   const items = [
-    { label: "In process", value: num(talking), hint: offers ? `${num(offers)} ${offers === 1 ? "offer" : "offers"}` : "No offers yet" },
+    {
+      label: "In process",
+      value: num(talking),
+      hint: offers ? `${num(offers)} ${offers === 1 ? "offer" : "offers"}` : "No offers yet",
+      to: "#applications?group=in_progress",
+    },
     {
       label: "Reply rate",
       value: rate === null ? "–" : `${rate}%`,
       hint: st.response.sent ? `${num(st.response.heard)} of ${num(st.response.sent)} replied` : "Nothing sent in 30 days",
     },
-    { label: "Applied this week", value: num(sent), hint: <Delta now={sent} before={sentBefore} good /> },
-    { label: "Found this week", value: num(found), hint: <Delta now={found} before={foundBefore} good={false} /> },
+    { label: "Applied this week", value: num(sent), hint: <Delta now={sent} before={sentBefore} good />, to: "#applications?group=all&sort=sent" },
+    { label: "Found this week", value: num(found), hint: <Delta now={found} before={foundBefore} good={false} />, to: "#review" },
   ];
   return (
     <div className={cn("@container", className)}>
       <dl className={frame}>
         {items.map((s, i) => (
           <div key={s.label} className={cn(cell(i), "flex min-w-0 flex-col")}>
-            <dt className="text-sm text-fg-muted">{s.label}</dt>
+            <dt className="text-sm text-fg-muted">
+              {s.to ? (
+                <a href={s.to} className="hover:text-fg hover:underline underline-offset-2">
+                  {s.label}
+                </a>
+              ) : (
+                s.label
+              )}
+            </dt>
             <dd className="tabular mt-0.5 text-2xl font-semibold text-fg">{s.value}</dd>
             <dd className="mt-0.5 text-xs text-fg-muted">{s.hint}</dd>
           </div>

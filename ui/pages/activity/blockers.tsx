@@ -3,6 +3,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { BlockerCause, ListedBlocker } from "../../../src/blockers";
 import {
   Button,
+  Clamp,
   CompanyMark,
   EmptyState,
   JobStatus,
@@ -72,59 +73,60 @@ function Row({ run, dim }: { run: readonly ListedBlocker[]; dim: boolean }) {
         </div>
       }
       snippet={
-        !faded && (
-          <div className="flex min-w-0 flex-col gap-2">
-            <Fold label="Show details">
-              <div className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">
-                <Linkified text={b.detail} />
+        <div className="flex min-w-0 flex-col gap-2">
+          {b.detail && (
+            <Clamp lines={2} className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">
+              <Linkified text={b.detail} />
+            </Clamp>
+          )}
+          {many && (
+            <Fold label={`Jobs (${run.length})`}>
+              <div className="flex flex-col gap-1 py-0.5">
+                {run.map(x => (
+                  <JobLink key={x.id} job={{ id: x.job_id, company: x.company, title: x.title }} />
+                ))}
               </div>
             </Fold>
-            {many && (
-              <Fold label="Jobs">
-                <div className="flex flex-col gap-1 py-0.5">
-                  {run.map(x => (
-                    <JobLink key={x.id} job={{ id: x.job_id, company: x.company, title: x.title }} />
-                  ))}
-                </div>
-              </Fold>
-            )}
-            {again && (
-              <Fold label="Earlier stops">
-                <div className="pane-caption flex flex-col gap-2 py-0.5">
-                  {run.slice(1).map(x => (
-                    <p key={x.id} className="flex flex-col gap-0.5">
-                      <span className="text-fg-subtle">
-                        <Clock at={x.at} />
-                        {x.cause !== b.cause && <span className="ml-2 font-medium text-fg">{CAUSE[x.cause]}</span>}
-                      </span>
-                      <span className="whitespace-pre-line [overflow-wrap:anywhere]">
-                        <Linkified text={x.detail} />
-                      </span>
-                    </p>
-                  ))}
-                </div>
-              </Fold>
-            )}
-          </div>
-        )
+          )}
+          {again && (
+            <Fold label={`Earlier stops (${run.length - 1})`}>
+              <div className="pane-caption flex flex-col gap-2 py-0.5">
+                {run.slice(1).map(x => (
+                  <p key={x.id} className="flex flex-col gap-0.5">
+                    <span className="text-fg-subtle">
+                      <Clock at={x.at} />
+                      {x.cause !== b.cause && <span className="ml-2 font-medium text-fg">{CAUSE[x.cause]}</span>}
+                    </span>
+                    <span className="whitespace-pre-line [overflow-wrap:anywhere]">
+                      <Linkified text={x.detail} />
+                    </span>
+                  </p>
+                ))}
+              </div>
+            </Fold>
+          )}
+        </div>
       }
       fact={
         <>
-          {!many && (
-            <Tooltip content="Open the posting">
-              <Button
-                asChild
-                variant="ghost"
-                size="icon-sm"
-                className="-my-1 text-fg-subtle opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 touch:-my-2 touch:opacity-100"
-              >
-                <a href={b.url} target="_blank" rel="noopener noreferrer" aria-label={`Open the ${b.company} posting`}>
-                  <ExternalLink />
-                </a>
-              </Button>
-            </Tooltip>
-          )}
-          <Clock at={b.at} />
+          {!many && b.score !== null && <span className="tabular font-medium text-fg">Fit {b.score}</span>}
+          <span className="flex items-center gap-1">
+            {!many && (
+              <Tooltip content="Open the posting">
+                <Button
+                  asChild
+                  variant="ghost"
+                  size="icon-sm"
+                  className="-my-1 text-fg-subtle opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 touch:-my-2 touch:opacity-100"
+                >
+                  <a href={b.url} target="_blank" rel="noopener noreferrer" aria-label={`Open the ${b.company} posting`}>
+                    <ExternalLink />
+                  </a>
+                </Button>
+              </Tooltip>
+            )}
+            <Clock at={b.at} />
+          </span>
         </>
       }
     />

@@ -1,7 +1,7 @@
 import { Archive, Ellipsis, RotateCcw } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { ActiveFilters, ListDetail, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
 import type { ListChoiceSet } from "../../components/list/controls";
 import {
   Button,
@@ -25,6 +25,7 @@ import { useListParams } from "../../lib/list-params";
 import { useMedia, WIDE } from "../../lib/media";
 import { navigate, useRoute } from "../../lib/router";
 import { JobDetail } from "../job/detail";
+import { thresholdOf } from "../job/model";
 import { ArchiveRow } from "./row";
 
 type View = "held" | "rejected";
@@ -64,7 +65,6 @@ export function ArchivePage() {
   const sorts = SORTS[view];
   const [emptyTitle, emptyText] = EMPTY[view];
   const tools = list?.all !== 0;
-  const groupChoices: ListChoiceSet = listGroupChoices(list?.groups ?? [], lp.group, "Fit", lp.setGroup);
   const sortChoices: ListChoiceSet = {
     label: "Sort",
     value: lp.sort ?? sorts[0]?.value ?? "",
@@ -73,7 +73,6 @@ export function ArchivePage() {
       lp.setSort(value === sorts[0]?.value ? null : value);
     },
   };
-  const viewChoices = view === "held" && list?.groups.length && list.groups.length > 1 ? [groupChoices] : [];
 
   const panel = (
     <Tabs
@@ -124,15 +123,15 @@ export function ArchivePage() {
               />
             ),
             controls: (
-              <ListViewMenu
-                lp={lp}
-                views={viewChoices}
-                sort={sortChoices}
-                filters={filters}
-                pending={query.isPlaceholderData || lp.search !== lp.q}
-                selection={lp.group ? list?.groups.find(g => g.key === lp.group)?.label : undefined}
-                total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list?.total}
-              />
+              <>
+                <ListSortMenu sort={sortChoices} compact={compact} />
+                <ListViewMenu
+                  lp={lp}
+                  filters={filters}
+                  pending={query.isPlaceholderData || lp.search !== lp.q}
+                  total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list?.total}
+                />
+              </>
             ),
           }),
         }}
@@ -169,9 +168,26 @@ export function ArchivePage() {
         ) : list.all === 0 ? (
           <EmptyState icon={<Archive />} title={emptyTitle} description={emptyText} className="pt-24" />
         ) : rows.length === 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
+          <NoMatch
+            noun="jobs"
+            q={lp.q}
+            filtered={lp.filters.length > 0 || !!lp.group}
+            onClear={() => {
+              lp.setSearch("");
+              lp.clearFilters();
+              lp.setGroup(null);
+            }}
+          />
         ) : (
-          rows.map(job => <ArchiveRow key={job.id} job={job} link={record.rowProps(job.id)} />)
+          rows.map(job => (
+            <ArchiveRow
+              key={job.id}
+              job={job}
+              threshold={thresholdOf(job.rubric, summary)}
+              at={view === "rejected" ? job.updated_at : job.opened_at}
+              link={record.rowProps(job.id)}
+            />
+          ))
         )}
       </Workspace>
     </Tabs>

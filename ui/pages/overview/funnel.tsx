@@ -1,7 +1,6 @@
 import type { Stats } from "../../../src/api-types";
 import { Skeleton, WorkspaceSection } from "../../components/ui";
 import { useStats } from "../../lib/api";
-import { cn } from "../../lib/cn";
 import { num } from "../../lib/format";
 import { useWidth } from "../../lib/media";
 
@@ -156,7 +155,6 @@ export function Funnel() {
   const f = st?.funnel;
   return (
     <WorkspaceSection
-      className={cn("[&>div:first-child_h2]:text-sm [&>div:first-child_h2]:font-medium", "lg:max-xl:border-b-0")}
       title="Funnel"
       description={
         st && f

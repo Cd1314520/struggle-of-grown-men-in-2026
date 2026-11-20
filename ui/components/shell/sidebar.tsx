@@ -1,4 +1,5 @@
-import { ChevronDown, Keyboard, Menu as MenuIcon, Monitor, Moon, Palette, Search, SquarePen, Sun, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Keyboard, Monitor, Moon, Palette, Plus, Search, Sun, X } from "lucide-react";
+import { useState } from "react";
 import type { Summary } from "../../../src/api-types";
 import { useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
@@ -6,8 +7,17 @@ import { modKey } from "../../lib/hotkeys";
 import { href, useRoute } from "../../lib/router";
 import { setTheme, useTheme } from "../../lib/theme";
 import { Count, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger, Tooltip } from "../ui";
-import { NAV, navItem, TABS, type NavItem } from "./nav";
+import { moreAttention, NAV, navItem, TABS, type NavItem } from "./nav";
 import { useShell } from "./state";
+
+const MORE_KEY = "aa:sidebar:more";
+function readMoreOpen(): boolean {
+  try {
+    return localStorage.getItem(MORE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function Logo({ className }: { className?: string }) {
   return (
@@ -66,7 +76,15 @@ function WorkspaceMenu({ inMore = false }: { inMore?: boolean }) {
     <Menu>
       <MenuTrigger className="flex h-8 min-w-0 touch:h-10 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-accent/30">
         {inMore ? <Palette className="size-4 shrink-0 text-fg-muted" /> : <Logo />}
-        <span className="min-w-0 truncate text-sm font-semibold text-fg">{inMore ? "Appearance & shortcuts" : "Auto Apply"}</span>
+        <span className="min-w-0 truncate text-sm font-semibold text-fg">
+          {inMore ? (
+            <>
+              Appearance<span className="[@media(pointer:coarse)]:hidden"> &amp; shortcuts</span>
+            </>
+          ) : (
+            "Auto Apply"
+          )}
+        </span>
         <ChevronDown className="size-3.5 shrink-0 text-fg-subtle" />
       </MenuTrigger>
       <MenuContent align="start" className="w-56">
@@ -109,10 +127,31 @@ export function SidebarContent({ onNavigate, more }: { onNavigate?: () => void; 
   const { data: summary } = useSummary();
   const { setPaletteOpen, setAddOpen, setMenuOpen } = useShell();
   const secondary = !TABS.includes(page) && navItem(page);
-  const group = (g: NavItem["group"]) =>
-    NAV.filter(n => n.group === g && (more ? !TABS.includes(n.page) : TABS.includes(n.page))).map(item => (
+  const secondaryPage = secondary ? secondary.page : null;
+  const [moreOpen, setMoreOpen] = useState(() => readMoreOpen() || !!secondaryPage);
+  const [seenSecondary, setSeenSecondary] = useState(secondaryPage);
+  if (seenSecondary !== secondaryPage) {
+    setSeenSecondary(secondaryPage);
+    if (secondaryPage && !moreOpen) setMoreOpen(true);
+  }
+
+  const toggleMore = () => {
+    setMoreOpen(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem(MORE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const renderGroup = (g: NavItem["group"], secondaryOnly: boolean) =>
+    NAV.filter(n => n.group === g && (secondaryOnly ? !TABS.includes(n.page) : TABS.includes(n.page))).map(item => (
       <NavLink key={item.page} item={item} active={page === item.page} summary={summary} onNavigate={onNavigate} />
     ));
+
   if (more) {
     return (
       <div className="flex h-full flex-col gap-3 overflow-y-auto px-2.5 pt-2 pb-2.5">
@@ -133,11 +172,11 @@ export function SidebarContent({ onNavigate, more }: { onNavigate?: () => void; 
         </div>
         <nav aria-label="More destinations" className="flex flex-col gap-px">
           <div className="flex h-7 items-center px-2 text-xs font-medium text-fg-subtle">Workspace</div>
-          {group("workspace")}
+          {renderGroup("workspace", true)}
           <div className="mt-3 flex h-7 items-center px-2 text-xs font-medium text-fg-subtle">Library</div>
-          {group("library")}
+          {renderGroup("library", true)}
           <div className="mt-3 flex h-7 items-center px-2 text-xs font-medium text-fg-subtle">System</div>
-          {group("system")}
+          {renderGroup("system", true)}
         </nav>
         <div className="flex border-t border-border pt-2">
           <WorkspaceMenu inMore />
@@ -145,9 +184,11 @@ export function SidebarContent({ onNavigate, more }: { onNavigate?: () => void; 
       </div>
     );
   }
+
+  const hiddenCount = moreAttention(summary);
   return (
-    <div className="flex h-full flex-col gap-5 px-2.5 pt-2 pb-2.5">
-      <div className="flex h-[50px] items-center gap-0.5">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto px-2.5 pt-2 pb-4">
+      <div className="flex h-[50px] shrink-0 items-center gap-0.5">
         <WorkspaceMenu />
         <Tooltip content="Search" shortcut={`${modKey} K`}>
           <button
@@ -172,30 +213,43 @@ export function SidebarContent({ onNavigate, more }: { onNavigate?: () => void; 
             }}
             className={cn(HEAD_BUTTON, "border border-border bg-surface shadow-xs hover:border-border-strong hover:bg-subtle")}
           >
-            <SquarePen />
+            <Plus />
           </button>
         </Tooltip>
       </div>
       <nav aria-label="Sections" className="flex flex-col gap-px">
-        {group("workspace")}
+        {renderGroup("workspace", false)}
+        <div className="mt-2 pt-2 border-t border-border/70">
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            aria-controls="sidebar-more-nav"
+            onClick={toggleMore}
+            className={cn(
+              "group flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors touch:h-10",
+              !moreOpen && secondary ? "bg-muted text-fg" : "text-fg-muted hover:bg-muted/40 hover:text-fg",
+            )}
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn("size-4 shrink-0 text-fg-muted transition-transform duration-150 group-hover:text-fg", moreOpen && "rotate-90")}
+              strokeWidth={1.75}
+            />
+            <span className="flex-1 truncate text-left">More</span>
+            {!moreOpen && secondary && <span className="truncate text-xs font-normal text-fg-muted">{secondary.label}</span>}
+            {!moreOpen && hiddenCount > 0 && <Count value={hiddenCount} tone="warning" />}
+          </button>
+          {moreOpen && (
+            <div id="sidebar-more-nav" className="mt-1 ml-2.5 flex flex-col gap-px border-l border-border/80 pl-2">
+              {renderGroup("workspace", true)}
+              <div className="mt-2.5 flex h-6 items-center px-2 text-2xs font-medium tracking-wide text-fg-subtle uppercase">Library</div>
+              {renderGroup("library", true)}
+              <div className="mt-2.5 flex h-6 items-center px-2 text-2xs font-medium tracking-wide text-fg-subtle uppercase">System</div>
+              {renderGroup("system", true)}
+            </div>
+          )}
+        </div>
       </nav>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-label="More"
-        aria-current={secondary ? "true" : undefined}
-        onClick={() => {
-          setMenuOpen(true);
-        }}
-        className={cn(
-          "flex h-8 items-center gap-2 rounded-md px-2 text-sm font-medium touch:h-10",
-          secondary ? "bg-muted text-fg" : "text-fg-muted hover:bg-muted/40 hover:text-fg",
-        )}
-      >
-        <MenuIcon className="size-4" strokeWidth={1.75} />
-        <span className="flex-1 text-left">More</span>
-        {secondary && <span className="text-xs text-fg-muted">{secondary.label}</span>}
-      </button>
     </div>
   );
 }

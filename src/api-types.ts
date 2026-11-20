@@ -161,6 +161,7 @@ export interface ReferralJob {
   company: string;
   url: string;
   status: Job["status"];
+  score: number | null;
 }
 export type ReferralContact = Contact & {
   job: ReferralJob | null;

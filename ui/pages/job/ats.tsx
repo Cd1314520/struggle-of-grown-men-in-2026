@@ -144,18 +144,49 @@ function Report({ r, frozen }: { r: AtsReport; frozen: boolean }) {
         <p className={cn("pane-body", quiet ? "text-fg-muted" : verdict.text)}>{verdict.label}</p>
       </div>
       {r.match && (
-        <Terms
-          title="Missing required"
-          items={required}
-          total={keywords.filter(k => k.kind === "required").length}
-          className={frozen ? "text-fg" : "text-danger-text"}
-        />
+        <>
+          <p className="pane-caption">
+            Posting keyword coverage: {found.length} of {keywords.length}
+          </p>
+          <Terms
+            title="Missing required"
+            items={required}
+            total={keywords.filter(k => k.kind === "required").length}
+            className={frozen ? "text-fg" : "text-danger-text"}
+          />
+        </>
+      )}
+      {r.verdict === "pass" && failing.length > 0 && (
+        <ul className="flex flex-col gap-3">
+          {failing.map(d => (
+            <Failing key={d.id} d={d} frozen={frozen} />
+          ))}
+        </ul>
       )}
       {r.verdict === "pass" ? (
         <Disclosure summary="More ATS details" inset={false}>
           <div className="flex flex-col gap-3">
-            {matchDetails}
-            {parseDetails}
+            {r.match ? (
+              <>
+                {r.match.titleMatch < 1 && <p className="pane-caption">Title words shared with the posting: {pct(r.match.titleMatch)}%</p>}
+                {preferred.length > 0 && <Terms title="Missing preferred" items={preferred} className="text-fg" />}
+                {general.length > 0 && <Terms title="Other missing keywords" items={general} className="text-fg-muted" />}
+                {found.length > 0 && <Terms title="Found keywords" items={found} className="text-fg" />}
+                {missing.length === 0 && <p className="pane-body">No posting keywords are missing.</p>}
+              </>
+            ) : (
+              <p className="pane-caption">No posting description was available for keyword comparison.</p>
+            )}
+            {passed.length > 0 && (
+              <ul className="flex flex-col gap-1">
+                {passed.map(d => (
+                  <li key={d.id} className="flex justify-between gap-3">
+                    <span>{d.label}</span>
+                    <span className="tabular">{pct(d.score)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="flex flex-col gap-1">
               <p className="pane-caption">{r.platform.tier === "unknown" ? "Scoring method" : `Scored for ${r.platform.label}`}</p>
               <p className="pane-body">{method}</p>

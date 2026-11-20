@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BarChart3, CalendarDays, Plus } from "lucide-react";
-import { useState, type SyntheticEvent } from "react";
-import type { Summary } from "../../../src/api-types";
+import { ArrowRight, CalendarDays, Plus } from "lucide-react";
 import { shellActions } from "../../components/shell/state";
-import { Button, ListIcon, ListRow, Workspace } from "../../components/ui";
+import { Button, Disclosure, ListIcon, ListRow, Workspace } from "../../components/ui";
 import { api, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
@@ -13,29 +11,17 @@ import { Funnel } from "./funnel";
 import { Kpis } from "./kpis";
 import { Trend } from "./trend";
 
-function Performance({ summary }: { summary: Summary | undefined }) {
-  const [open, setOpen] = useState(false);
-  const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    setOpen(event.currentTarget.open);
-  };
+function Performance() {
   return (
-    <details className="border-t border-border" onToggle={onToggle}>
-      <summary className="flex min-h-14 cursor-pointer list-none items-center gap-2 px-4 py-3 pane-body font-medium text-fg-muted hover:bg-subtle hover:text-fg marker:hidden sm:px-6">
-        <BarChart3 className="size-4" />
-        History and trends
-        <span aria-hidden className={cn("transition-transform", open && "rotate-90")}>
-          ›
-        </span>
-      </summary>
-      {open && (
-        <div className="border-t border-border">
-          <Kpis summary={summary} />
+    <div className="border-t border-border px-4 py-2 sm:px-6">
+      <Disclosure id="overview-analytics" summary="Trends, funnel & calibration" inset={false}>
+        <div className="-mx-4 mt-2 border-t border-border sm:-mx-6">
           <Trend />
           <Funnel />
           <Calibration />
         </div>
-      )}
-    </details>
+      </Disclosure>
+    </div>
   );
 }
 
@@ -105,11 +91,7 @@ function ActionLink({ action, primary = false }: { action: TodayAction; primary?
 export function OverviewPage() {
   const { data: summary } = useSummary();
   const appQuery = { view: "applications", limit: 1 } as const;
-  const {
-    data: applications,
-    isPending: applicationsPending,
-    isError: applicationsError,
-  } = useQuery({
+  const { data: applications, isError: applicationsError } = useQuery({
     queryKey: ["jobs", appQuery],
     queryFn: () => api.list(appQuery),
   });
@@ -120,8 +102,9 @@ export function OverviewPage() {
   const more = actions.work.slice(1);
   return (
     <Workspace bar={{ title: "Today" }}>
+      <Kpis summary={summary} />
       <div className="min-w-0 flex-1">
-        {!summary || applicationsPending ? (
+        {!summary ? (
           <div role="status" aria-label="Loading your work" aria-busy="true" className="mx-4 my-6 h-40 animate-pulse rounded-xl bg-subtle sm:mx-6" />
         ) : (
           <>
@@ -214,7 +197,7 @@ export function OverviewPage() {
           </>
         )}
       </div>
-      <Performance summary={summary} />
+      <Performance />
     </Workspace>
   );
 }

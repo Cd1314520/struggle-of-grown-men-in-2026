@@ -6,7 +6,13 @@ import { useShell } from "./state";
 
 type Group = readonly [title: string, rows: readonly (readonly [keys: string[], what: string])[]];
 
-const ANYWHERE: Group = ["Anywhere", [[[combo("K")], "Search and commands"]]];
+const ANYWHERE: Group = [
+  "Anywhere",
+  [
+    [[combo("K")], "Search and commands"],
+    [["?"], "Keyboard shortcuts"],
+  ],
+];
 const GO_TO: Group = ["Go to", NAV.flatMap(n => (n.go ? [[["G", n.go.toUpperCase()], n.label] as const] : []))];
 
 const OPEN_JOB: Group = [
@@ -68,13 +74,7 @@ export function ShortcutsDialog() {
   const { shortcutsOpen, setShortcutsOpen } = useShell();
   return (
     <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-      <DialogContent
-        title="Keyboard shortcuts"
-        className="sm:max-w-2xl"
-        onOpenAutoFocus={e => {
-          e.preventDefault();
-        }}
-      >
+      <DialogContent title="Keyboard shortcuts" className="sm:max-w-2xl">
         <div className="grid gap-x-10 gap-y-5 sm:grid-cols-2">
           <div className="flex flex-col gap-5">
             <Section group={ANYWHERE} />

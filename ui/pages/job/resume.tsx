@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FileText } from "lucide-react";
+import { Download, ExternalLink, FileText, PenLine } from "lucide-react";
 import { useState } from "react";
 import type { JobDetail } from "../../../src/api-types";
 import { Button, Disclosure, Section, Skeleton, Time } from "../../components/ui";
@@ -63,7 +63,7 @@ function Page({ job }: { job: JobDetail }) {
   );
 }
 
-export function Resume({ job }: { job: JobDetail }) {
+export function Resume({ job, onRedo }: { job: JobDetail; onRedo?: (() => void) | undefined }) {
   const changes = resumeChangesOf(job.resume_changes);
   return (
     <div className={cn("grid grid-cols-1 gap-8", job.hasPdf && "@3xl:grid-cols-[minmax(0,1fr)_340px]")}>
@@ -75,17 +75,26 @@ export function Resume({ job }: { job: JobDetail }) {
           </div>
         )}
         {job.hasPdf && !job.resumeFrozen && <AtsPanel jobId={job.id} version={job.resume_sha ?? job.updated_at} frozen={false} />}
-        <Section title="What changed">
+        <Section
+          title="What changed"
+          count={changes.length || undefined}
+          actions={
+            onRedo &&
+            !job.resumeFrozen && (
+              <Button size="sm" variant="secondary" icon={<PenLine />} onClick={onRedo}>
+                Change resume
+              </Button>
+            )
+          }
+        >
           {changes.length ? (
-            <Disclosure summary={`Show tailoring rationale (${changes.length})`} inset={false}>
-              <ul className="flex list-disc flex-col gap-2 pl-5 pane-body text-fg marker:text-fg-subtle">
-                {changes.map(c => (
-                  <li key={c} className="[overflow-wrap:anywhere]">
-                    {c}
-                  </li>
-                ))}
-              </ul>
-            </Disclosure>
+            <ul className="pane-body flex list-disc flex-col gap-2 pl-5 text-fg marker:text-fg-subtle">
+              {changes.map(c => (
+                <li key={c} className="[overflow-wrap:anywhere]">
+                  {c}
+                </li>
+              ))}
+            </ul>
           ) : (
             <p className="pane-caption">Nothing recorded. This is your base resume.</p>
           )}

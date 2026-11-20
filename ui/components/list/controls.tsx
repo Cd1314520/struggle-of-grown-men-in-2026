@@ -1,4 +1,4 @@
-import { ChevronRight, ListFilter, SearchX, X } from "lucide-react";
+import { ArrowUpDown, ChevronRight, ListFilter, SearchX, X } from "lucide-react";
 import { Popover } from "radix-ui";
 import { useMemo, useState } from "react";
 import type { ListGroup } from "../../../src/api-types";
@@ -6,6 +6,48 @@ import { Button, EmptyState, Menu, MenuContent, MenuItem, MenuLabel, MenuSeparat
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import type { Segment } from "../ui";
+
+export function ListSortMenu({ sort, compact = false }: { sort: ListChoiceSet; compact?: boolean }) {
+  const current = sort.options.find(o => o.value === sort.value) ?? sort.options[0];
+  const nonDefault = sort.options[0] && sort.value !== sort.options[0].value;
+  return (
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <Button
+          variant="secondary"
+          icon={<ArrowUpDown />}
+          aria-label={`Sort: ${typeof current?.label === "string" ? current.label : sort.value}`}
+          className={cn(
+            "min-w-0 gap-1.5 px-2.5 touch:px-2.5",
+            compact && "@max-[42rem]/bar:w-8 @max-[42rem]/bar:px-0 touch:@max-[42rem]/bar:w-10",
+            nonDefault && "border-accent/25 bg-accent-soft text-accent-text hover:border-accent/40 hover:bg-accent-soft",
+          )}
+        >
+          <span className={cn("truncate", compact && "@max-[42rem]/bar:sr-only")}>{current?.label ?? "Sort"}</span>
+        </Button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-52">
+        <MenuLabel>Sort by</MenuLabel>
+        {sort.options.map(option => {
+          const checked = option.value === sort.value;
+          return (
+            <MenuItem
+              key={option.value}
+              role="menuitemradio"
+              aria-checked={checked}
+              checked={checked}
+              onSelect={() => {
+                if (!checked) sort.onChange(option.value);
+              }}
+            >
+              {option.label}
+            </MenuItem>
+          );
+        })}
+      </MenuContent>
+    </Menu>
+  );
+}
 
 export function FilterMenu({
   filters,

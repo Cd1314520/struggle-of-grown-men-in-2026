@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, MapPin, SearchX, X } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { JobDetail as Job } from "../../../src/api-types";
-import { Button, EmptyState, Select, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
+import { Button, EmptyState, Score, Segments, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
 import { ApiError, useJob, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { useHotkeys } from "../../lib/hotkeys";
@@ -26,7 +26,7 @@ export interface JobDetailProps {
 }
 
 const VIEWS = [
-  { value: "decision", label: "Decision" },
+  { value: "decision", label: "Overview" },
   { value: "fit", label: "Fit" },
   { value: "resume", label: "Resume" },
   { value: "posting", label: "Posting" },
@@ -39,39 +39,62 @@ const markActed = () => {
   actedAt = Date.now();
 };
 
-function Header({ job, kind }: { job: Job; kind: DecisionKind | null }) {
-  const status = kind === "process" || kind === null ? headerStatus(job) : null;
-  const applied = status?.label === "Applied";
+function Header({ job, threshold, onOpenFit }: { job: Job; threshold: number | null; onOpenFit: () => void }) {
+  const status = headerStatus(job);
+  const applied = status.label === "Applied";
   return (
     <header className="flex min-w-0 flex-col items-start gap-2 [overflow-wrap:anywhere]">
-      <h1 className="pane-title">{job.title}</h1>
-      <a
-        href={job.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="pane-body group inline-flex max-w-full items-start gap-1.5 rounded-sm text-accent-text underline-offset-2 hover:underline touch:-my-1.5 touch:py-1.5"
-        title="Open the original posting"
-      >
-        <span className="min-w-0">{job.company}</span>
-        <ArrowUpRight aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-      </a>
+      <div className="flex w-full min-w-0 items-start justify-between gap-3">
+        <h1 className="pane-title min-w-0 flex-1">{job.title}</h1>
+        {job.score !== null && (
+          <button
+            type="button"
+            onClick={onOpenFit}
+            title={threshold != null ? `Fit ${job.score}/100 (threshold ${threshold}) — open Fit breakdown` : `Fit ${job.score}/100 — open Fit breakdown`}
+            className="mt-0.5 inline-flex shrink-0 items-baseline gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 text-sm transition-colors hover:border-border-strong hover:bg-muted"
+          >
+            <span className="text-xs text-fg-muted">Fit</span>
+            <Score value={job.score} threshold={threshold} />
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="pane-body font-medium text-fg">{job.company}</span>
+        <a
+          href={job.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="pane-caption inline-flex items-center gap-1 rounded-sm text-accent-text underline-offset-2 hover:underline touch:-my-1.5 touch:py-1.5"
+        >
+          <span>Original posting</span>
+          <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
+        </a>
+      </div>
       {job.location && (
         <p className="pane-caption flex items-start gap-1.5">
           <MapPin aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0">{job.location}</span>
         </p>
       )}
-      {status && !(applied && job.submitted_at) && (
-        <p className="pane-caption flex items-start gap-1.5">
-          <StatusDot tone={status.tone} pulse={status.pulse} className="mt-1.5" />
-          {status.label}
-        </p>
-      )}
-      {job.submitted_at && (
-        <p className="pane-caption">
-          <Time at={job.submitted_at} prefix="Applied " />
-        </p>
-      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        {!(applied && job.submitted_at) && (
+          <p className="pane-caption flex items-center gap-1.5">
+            <StatusDot tone={status.tone} pulse={status.pulse} />
+            {status.label}
+          </p>
+        )}
+        {job.submitted_at && (
+          <p className="pane-caption flex items-center gap-1.5">
+            {applied && <StatusDot tone={status.tone} />}
+            <Time at={job.submitted_at} prefix="Applied " />
+          </p>
+        )}
+        {!job.submitted_at && job.posted_at && (
+          <p className="pane-caption">
+            <Time at={job.posted_at} prefix="Posted " />
+          </p>
+        )}
+      </div>
     </header>
   );
 }
@@ -134,8 +157,9 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
     onActed?.(action);
   });
   const [view, open] = useState<View>("decision");
-  const { decision, dialogs } = useDecision(job, kind, actions);
-  useDecisionKeys(decision, actions.busy);
+  const { decision, dialogs, openRedo } = useDecision(job, kind, actions);
+  const decisionActive = !(decision?.placement === "card" && view !== "decision");
+  useDecisionKeys(decision, actions.busy, decisionActive);
   useHotkeys(
     VIEWS.map(({ value }, i) => ({
       key: String(i + 1),
@@ -166,18 +190,35 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
       <NextSteps job={job} a={actions} />
     ) : null;
   const bar = decision?.placement === "bar" ? decision : null;
+  const tabSegments = VIEWS.map(v => ({
+    value: v.value,
+    label: v.label,
+    ...(v.value === "fit" && job.score !== null ? { count: job.score } : {}),
+  }));
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", settling && "pointer-events-none")}>
       <div className={cn("flex-1", panel && "min-h-0 overflow-y-auto overscroll-contain")}>
         <div className={cn("pt-4 sm:pt-6", pad)}>
           <div className={measure}>
-            <Header job={job} kind={kind} />
+            <Header
+              job={job}
+              threshold={threshold}
+              onOpenFit={() => {
+                open("fit");
+              }}
+            />
           </div>
         </div>
-        <div className={cn("sticky z-10 mt-4 border-b border-border bg-[var(--job-bg)] py-2", panel ? "top-0" : "top-12 lg:top-[calc(3rem+1px)]", pad)}>
+        <div
+          className={cn(
+            "sticky z-10 mt-4 border-b border-border bg-[var(--job-bg)] py-2",
+            panel ? "top-0" : "top-[calc(3rem+env(safe-area-inset-top))] lg:top-[calc(3rem+1px)]",
+            pad,
+          )}
+        >
           <div className={measure}>
-            <Select value={view} onValueChange={open} options={VIEWS} prefix="Job details:" aria-label="Job details" />
+            <Segments aria-label="Job details" value={view} onValueChange={open} segments={tabSegments} />
           </div>
         </div>
         {card && (
@@ -188,13 +229,13 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
         <div className={cn("pt-5 pb-8", pad)}>
           <div className={cn("@container", measure)}>
             {view === "decision" && (
-              <div className="flex flex-col gap-5">
+              <div className="flex flex-col gap-6">
                 <InterviewPrep job={job} />
-                {!card && <Overview job={job} />}
+                <Overview job={job} threshold={threshold} phase={phase} hasCard={!!card} />
               </div>
             )}
-            {view === "fit" && <Fit job={job} phase={phase} targets={targets} threshold={threshold} includeNotes={kind !== "review"} />}
-            {view === "resume" && <Resume job={job} />}
+            {view === "fit" && <Fit job={job} phase={phase} targets={targets} threshold={threshold} />}
+            {view === "resume" && <Resume job={job} onRedo={kind === "review" && !job.resumeFrozen ? openRedo : undefined} />}
             {view === "posting" && <Posting job={job} />}
             {view === "activity" && <Activity job={job} />}
           </div>

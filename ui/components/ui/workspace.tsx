@@ -13,6 +13,7 @@ export interface WorkspaceBarProps {
   meta?: ReactNode;
   back?: ReactNode;
   tabs?: ReactNode;
+  tabsRow?: ReactNode;
   search?: ReactNode;
   controls?: ReactNode;
   actions?: ReactNode;
@@ -31,6 +32,7 @@ export function WorkspaceBar({
   meta,
   back,
   tabs,
+  tabsRow,
   search,
   controls,
   actions,
@@ -105,6 +107,11 @@ export function WorkspaceBar({
           </Tooltip>
         </div>
       )}
+      {tabsRow && (
+        <div className="order-10 -mx-(--list-x) flex h-11 min-w-0 basis-[calc(100%+2*var(--list-x))] items-center border-t border-border/70 px-(--list-x) touch:h-12 [&_[role=tablist]]:min-w-0 [&_[role=tablist]]:flex-1">
+          {tabsRow}
+        </div>
+      )}
     </div>
   );
 }
@@ -153,7 +160,9 @@ export function Workspace({
         aria-rowcount={rowCount}
         className={cn(
           "min-w-0 [--group-top:3rem]",
-          col ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]" : "flex flex-1 flex-col lg:[--group-top:calc(3rem+1px)]",
+          col
+            ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]"
+            : cn("flex flex-1 flex-col", bar?.tabsRow ? "lg:[--group-top:calc(5.75rem+2px)]" : "lg:[--group-top:calc(3rem+1px)]"),
           pinSearch && "max-lg:[&_[role=row].sticky]:static",
           loading && "opacity-60 transition-opacity",
         )}

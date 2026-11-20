@@ -5,7 +5,6 @@ import { NoMatch } from "../../components/list";
 import {
   Button,
   ConfirmDialog,
-  Disclosure,
   EmptyState,
   ListBody,
   ListNotice,
@@ -14,7 +13,9 @@ import {
   SearchInput,
   Select,
   Skeleton,
+  StatusDot,
   Workspace,
+  WorkspaceBody,
   WorkspaceSection,
 } from "../../components/ui";
 import { cn } from "../../lib/cn";
@@ -103,8 +104,8 @@ function PhaseLine({ file }: { file: string }) {
   return (
     <p className="pane-caption max-w-[56rem] px-(--list-x) pt-3">
       {what}{" "}
-      <a href={href("settings")} className="text-accent-text underline-offset-2 hover:underline">
-        Settings
+      <a href={href("settings", "targets")} className="text-accent-text underline-offset-2 hover:underline">
+        Target settings
       </a>
     </p>
   );
@@ -282,10 +283,8 @@ function FileView({ file }: { file: string }) {
           <RubricView phases={rubric} fallback={s?.thresholds ?? null} />
         ) : (
           <div className="max-w-[72rem] space-y-3 px-(--list-x) py-4">
-            <p className="pane-caption max-w-[56rem]">{desc}</p>
-            <Disclosure summary={`View ${file} source`} inset={false}>
-              <CodeView text={text} file={file} />
-            </Disclosure>
+            {desc && <p className="pane-caption max-w-[56rem]">{desc}</p>}
+            <CodeView text={text} file={file} />
           </div>
         )}
       </div>
@@ -293,17 +292,16 @@ function FileView({ file }: { file: string }) {
   );
 }
 
-function SetupNotice({ problems, files }: { problems: readonly string[]; files: readonly string[] }) {
-  const named = problems.map(p => (p === "resume" ? (files.find(f => f.endsWith(".typ")) ?? "main.typ") : p));
+function SetupNotice({ problems }: { problems: readonly string[] }) {
   return (
     <ListNotice tone="warning" icon={<TriangleAlert />}>
       <div className="pane-body space-y-2">
         <p className="font-medium">Finish these documents to enable assessment and applications:</p>
         <ul className="list-disc space-y-1 pl-5">
-          {named.map(f => (
-            <li key={f}>
-              <a href={href("profile", f)} className="text-accent-text underline-offset-2 hover:underline">
-                {label(f)}
+          {problems.map(p => (
+            <li key={p}>
+              <a href={p === "resume" ? href("resume") : href("profile", p)} className="text-accent-text underline-offset-2 hover:underline">
+                {p === "resume" ? "Resume" : label(p)}
               </a>
             </li>
           ))}
@@ -343,24 +341,49 @@ export function ProfilePage() {
     };
   }, [file]);
 
-  const filePicker = (
-    <div className="flex items-center gap-2">
-      <span className="hidden text-xs font-medium text-fg-muted sm:inline">Document</span>
-      <Select
-        value={file ?? ""}
-        aria-label="Profile document"
-        onValueChange={requestFile}
-        options={files.map(f => ({
-          value: f,
-          label: `${label(f)}${needsFilling(problems, f) ? " · Needs attention" : ""}`,
-        }))}
-        className="w-44 max-sm:w-40"
-      />
-    </div>
+  const navRail = (
+    <>
+      <div className="px-(--list-x) py-2.5 lg:hidden">
+        <Select
+          value={file ?? ""}
+          aria-label="Profile document"
+          prefix="Document"
+          className="w-full justify-between"
+          onValueChange={requestFile}
+          options={files.map(f => ({
+            value: f,
+            label: `${label(f)}${needsFilling(problems, f) ? " · Needs attention" : ""}`,
+          }))}
+        />
+      </div>
+      <nav aria-label="Profile documents" className="hidden flex-col gap-0.5 p-2.5 lg:flex">
+        {files.map(f => {
+          const active = f === file;
+          const warn = needsFilling(problems, f);
+          return (
+            <button
+              key={f}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => {
+                requestFile(f);
+              }}
+              className={cn(
+                "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium transition-colors",
+                active ? "bg-muted text-fg" : "text-fg-muted hover:bg-subtle hover:text-fg",
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate">{label(f)}</span>
+              {warn && <StatusDot tone="warning" className="shrink-0" />}
+            </button>
+          );
+        })}
+      </nav>
+    </>
   );
 
   return (
-    <Workspace bar={{ title: "Profile", actions: filePicker }} notice={problems.length > 0 && <SetupNotice problems={problems} files={files} />}>
+    <Workspace bar={{ title: "Profile" }} notice={problems.length > 0 && <SetupNotice problems={problems} />}>
       {!s || !file ? (
         <div className="space-y-3 px-(--list-x) py-6">
           <Skeleton className="h-5 w-40" />
@@ -368,7 +391,9 @@ export function ProfilePage() {
           <Skeleton className="h-64 w-full max-w-[56rem]" />
         </div>
       ) : (
-        <FileView key={file} file={file} />
+        <WorkspaceBody aside={navRail} asideWidth="nav">
+          <FileView key={file} file={file} />
+        </WorkspaceBody>
       )}
       <ConfirmDialog
         open={leaving !== null}

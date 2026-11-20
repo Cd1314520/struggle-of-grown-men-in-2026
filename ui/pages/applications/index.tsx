@@ -1,25 +1,45 @@
 import { ArrowRight, Inbox, MessageCircleWarning } from "lucide-react";
 import { Fragment, useRef } from "react";
-import { ActiveFilters, ListDetail, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
 import type { ListChoiceSet } from "../../components/list/controls";
-import { Button, CompanyMark, EmptyState, ListGroup, ListNotice, ListRow, Pagination, SearchInput, SkeletonRows, Time, Workspace } from "../../components/ui";
+import {
+  Button,
+  CompanyMark,
+  EmptyState,
+  ListGroup,
+  ListNotice,
+  ListRow,
+  Pagination,
+  SearchInput,
+  Segments,
+  SkeletonRows,
+  Time,
+  Workspace,
+  type Segment,
+} from "../../components/ui";
 import { useSummary } from "../../lib/api";
-import { plural, unent } from "../../lib/format";
+import { place, plural, unent } from "../../lib/format";
 import { STATUS } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
 import { useMedia, WIDE } from "../../lib/media";
+import { useRoute } from "../../lib/router";
 import { JobDetail } from "../job/detail";
+import { FitFact } from "../job/fit";
+import { thresholdOf } from "../job/model";
 import { NextLabel, NextPhrase } from "./next-step";
 
 const SORTS = [
   { value: "default", label: "Next step" },
+  { value: "score", label: "Best fit" },
   { value: "sent", label: "Recently sent" },
   { value: "updated", label: "Recently updated" },
   { value: "company", label: "Company" },
 ];
 const EMPTY: Record<string, readonly [title: string, description?: string]> = {
   all: ["No applications sent yet"],
+  action: ["Nothing needs your action right now", "Offers, employer follow-ups, and booked interviews show here."],
+  in_progress: ["Not waiting on any employer right now", "Active conversations waiting on a reply or gone quiet show here."],
   offer: ["No offers yet", "Mark an application as an offer from its Next steps."],
   your_move: ["Nothing waiting on you"],
   upcoming: ["Nothing booked"],
@@ -29,37 +49,72 @@ const EMPTY: Record<string, readonly [title: string, description?: string]> = {
   closed: ["Nothing closed"],
 };
 
+const ACTION_SUBS = new Set(["offer", "your_move", "upcoming"]);
+const WAITING_SUBS = new Set(["waiting", "quiet"]);
+
 export function ApplicationsPage() {
+  const { parts } = useRoute();
+  const openId = Number(parts[0]) || null;
   const lp = useListParams();
   const { data: summary } = useSummary();
   const search = useRef<HTMLInputElement>(null);
-  const record = useOpenRecord({ base: "applications", view: "applications", lp, search, advance: false });
+
+  // Default to Needs action on a fresh visit so Applications opens as focused tabs,
+  // while keeping deep links (#applications/123) and searches broad across all applications.
+  const effectiveGroup = lp.group === "all" ? null : (lp.group ?? (openId || lp.q || lp.filters.length > 0 ? null : "action"));
+  const record = useOpenRecord({
+    base: "applications",
+    view: "applications",
+    lp: { ...lp, group: effectiveGroup },
+    search,
+    advance: false,
+  });
   const { data, rows } = record;
   const wide = useMedia(WIDE);
   const compact = record.panelOpen && wide;
 
   const groups = data?.groups ?? [];
-  const segment = lp.group ?? "all";
-  const headed = !lp.group && !lp.sort && new Set(rows.map(row => row.group)).size > 1;
+  const countOf = (key: string) => groups.find(g => g.key === key)?.count ?? 0;
+  const actionCount = countOf("offer") + countOf("your_move") + countOf("upcoming");
+  const waitingCount = countOf("waiting") + countOf("quiet");
+  const noReplyCount = countOf("no_reply");
+  const closedCount = countOf("closed");
+  const allCount = groups.reduce((sum, g) => sum + g.count, 0);
+  const quiet = countOf("quiet");
+
+  const activeTab =
+    effectiveGroup === null
+      ? "all"
+      : effectiveGroup === "action" || ACTION_SUBS.has(effectiveGroup)
+        ? "action"
+        : effectiveGroup === "in_progress" || WAITING_SUBS.has(effectiveGroup)
+          ? "in_progress"
+          : effectiveGroup;
+
+  const subScope =
+    effectiveGroup && ACTION_SUBS.has(effectiveGroup)
+      ? { key: effectiveGroup, parent: "action" as const }
+      : effectiveGroup && WAITING_SUBS.has(effectiveGroup)
+        ? { key: effectiveGroup, parent: "in_progress" as const }
+        : null;
+
+  const tabs: Segment<string>[] = [
+    { value: "action", label: "Needs action", count: data ? actionCount : undefined, tone: countOf("your_move") > 0 ? "warning" : undefined },
+    { value: "in_progress", label: "Waiting", count: data ? waitingCount : undefined, tone: quiet > 0 ? "warning" : undefined },
+    { value: "no_reply", label: "No reply", count: data ? noReplyCount : undefined },
+    { value: "closed", label: "Closed", count: data ? closedCount : undefined },
+    { value: "all", label: "All", count: data ? allCount : undefined },
+  ];
+
+  const selectTab = (tab: string) => {
+    lp.setGroup(tab === "action" ? null : tab);
+  };
+
+  const segment = effectiveGroup ?? "all";
+  const headed =
+    (!effectiveGroup || effectiveGroup === "action" || effectiveGroup === "in_progress") && !lp.sort && new Set(rows.map(row => row.group)).size > 1;
   const labelOf = new Map(groups.map(g => [g.key, g]));
   const empty = EMPTY[segment];
-  const quiet = groups.find(g => g.key === "quiet")?.count ?? 0;
-  const groupChoices: ListChoiceSet = {
-    label: "Segments",
-    value: segment,
-    options: [
-      { value: "all", label: "All" },
-      ...groups.map(g => ({
-        value: g.key,
-        label: g.label,
-        count: g.count,
-        tone: g.key === "your_move" || g.key === "quiet" ? ("warning" as const) : undefined,
-      })),
-    ],
-    onChange: value => {
-      lp.setGroup(value === "all" ? null : value);
-    },
-  };
   const sortChoices: ListChoiceSet = {
     label: "Sort",
     value: lp.sort ?? "default",
@@ -79,6 +134,8 @@ export function ApplicationsPage() {
       loading={record.query.isPlaceholderData}
       bar={{
         title: "Applications",
+        count: data?.all,
+        tabsRow: <Segments aria-label="Application status" value={activeTab} onValueChange={selectTab} segments={tabs} />,
         search: (
           <SearchInput
             ref={search}
@@ -89,24 +146,15 @@ export function ApplicationsPage() {
           />
         ),
         controls: data && (
-          <ListViewMenu
-            lp={lp}
-            views={[groupChoices]}
-            sort={sortChoices}
-            filters={data.filters}
-            pending={record.query.isPlaceholderData || lp.search !== lp.q}
-            total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
-          />
-        ),
-        actions: wide && !compact && (
-          <div className="flex items-center gap-1">
-            <Button asChild variant="link" size="sm" className="px-2 touch:px-2">
-              <a href="#pipeline">Pipeline</a>
-            </Button>
-            <Button asChild variant="link" size="sm" className="px-2 touch:px-2">
-              <a href="#archive/held">Archive</a>
-            </Button>
-          </div>
+          <>
+            <ListSortMenu sort={sortChoices} compact={compact} />
+            <ListViewMenu
+              lp={lp}
+              filters={data.filters}
+              pending={record.query.isPlaceholderData || lp.search !== lp.q}
+              total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+            />
+          </>
         ),
       }}
       notice={
@@ -120,17 +168,17 @@ export function ApplicationsPage() {
               onToggle={lp.toggleFilter}
               onClear={lp.clearFilters}
               scope={
-                lp.group
+                subScope
                   ? {
-                      label: labelOf.get(lp.group)?.label ?? lp.group,
+                      label: labelOf.get(subScope.key)?.label ?? subScope.key,
                       onClear: () => {
-                        lp.setGroup(null);
+                        selectTab(subScope.parent);
                       },
                     }
                   : undefined
               }
             />
-            {!compact && segment === "all" && quiet > 0 && !headed && (
+            {!compact && (activeTab === "in_progress" || activeTab === "all") && effectiveGroup !== "quiet" && quiet > 0 && (
               <ListNotice
                 tone="warning"
                 icon={<MessageCircleWarning />}
@@ -143,7 +191,7 @@ export function ApplicationsPage() {
                       lp.setGroup("quiet");
                     }}
                   >
-                    See them
+                    See quiet only
                     <ArrowRight />
                   </Button>
                 }
@@ -161,9 +209,58 @@ export function ApplicationsPage() {
         <SkeletonRows rows={10} />
       ) : rows.length === 0 ? (
         lp.q || lp.filters.length > 0 ? (
-          <NoMatch noun="applications" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} />
+          <NoMatch
+            noun="applications"
+            q={lp.q}
+            filtered={lp.filters.length > 0 || !!subScope}
+            onClear={() => {
+              lp.setSearch("");
+              lp.clearFilters();
+              if (subScope) selectTab(subScope.parent);
+            }}
+          />
         ) : (
-          <EmptyState icon={<Inbox />} title={empty?.[0] ?? "Nothing here"} description={empty?.[1]} className="pt-24" />
+          <EmptyState
+            icon={<Inbox />}
+            title={empty?.[0] ?? "Nothing here"}
+            description={empty?.[1]}
+            action={
+              activeTab === "action" && allCount > 0 ? (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {waitingCount > 0 && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        selectTab("in_progress");
+                      }}
+                    >
+                      Waiting ({waitingCount.toLocaleString()})
+                    </Button>
+                  )}
+                  {noReplyCount > 0 && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        selectTab("no_reply");
+                      }}
+                    >
+                      No reply ({noReplyCount.toLocaleString()})
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      selectTab("all");
+                    }}
+                  >
+                    All ({allCount.toLocaleString()})
+                  </Button>
+                </div>
+              ) : undefined
+            }
+            className="pt-20"
+          />
         )
       ) : (
         rows.map((r, i) => {
@@ -171,6 +268,13 @@ export function ApplicationsPage() {
           const sent = r.submitted_at ?? r.updated_at;
           const next = r.next;
           const active = next && next.whose !== "them";
+          const where = r.location?.trim() ? place(r.location) : null;
+          const timing =
+            active && r.group !== "closed" && r.group !== "offer" && (next.due || next.whose === "upcoming") ? (
+              <NextPhrase next={next} short />
+            ) : (
+              <Time at={sent} short />
+            );
           return (
             <Fragment key={r.id}>
               {group && <ListGroup label={group.label} count={group.count} />}
@@ -178,7 +282,7 @@ export function ApplicationsPage() {
                 {...record.rowProps(r.id)}
                 lead={<CompanyMark name={r.company} />}
                 title={unent(r.title)}
-                secondary={unent(r.company)}
+                secondary={where ? `${unent(r.company)} · ${where}` : unent(r.company)}
                 gist={
                   r.group === "closed" || r.group === "offer" ? (
                     STATUS[r.status][0]
@@ -191,7 +295,12 @@ export function ApplicationsPage() {
                   )
                 }
                 snippet={r.match && <MatchExcerpt match={r.match} />}
-                fact={active && r.group !== "closed" && r.group !== "offer" && (next.due || next.whose === "upcoming") && <NextPhrase next={next} short />}
+                fact={
+                  <>
+                    {r.score !== null && <FitFact value={r.score} threshold={thresholdOf(r.rubric, summary)} />}
+                    {timing}
+                  </>
+                }
               />
             </Fragment>
           );

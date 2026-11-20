@@ -66,7 +66,7 @@ export interface QuestionGroup {
   missing: string | null;
   // askedAt: when this application asked. queuedAfter: questions it found on the same page that are still
   // unanswered, so answering this one opens the next instead of resuming the application.
-  jobs: { id: number; company: string; title: string; gateId: string; askedAt: string; queuedAfter: number }[];
+  jobs: { id: number; company: string; title: string; score: number | null; gateId: string; askedAt: string; queuedAfter: number }[];
   createdAt: string;
   // When the most recently opened of those postings opened, in ms (see openedAt).
   openedAt: number;
@@ -423,7 +423,15 @@ export function listQuestionGroups(): QuestionGroup[] {
       };
       groups.set(row.group_key, group);
     }
-    group.jobs.push({ id: job.id, company: job.company, title: job.title, gateId: row.id, askedAt: row.created_at, queuedAfter: queuedAfter(row) });
+    group.jobs.push({
+      id: job.id,
+      company: job.company,
+      title: job.title,
+      score: job.score,
+      gateId: row.id,
+      askedAt: row.created_at,
+      queuedAfter: queuedAfter(row),
+    });
     group.openedAt = Math.max(group.openedAt, openedAt(job));
   }
   return [...groups.values()].sort((a, b) => b.openedAt - a.openedAt);

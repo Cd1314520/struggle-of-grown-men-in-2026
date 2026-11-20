@@ -45,6 +45,18 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
       tone: "accent",
     });
 
+  const offers = applications("offer");
+  if (offers)
+    work.push({
+      label: "Offers to consider",
+      description: "An employer has made an offer.",
+      count: offers,
+      href: "#applications?group=offer",
+      cta: "Open offers",
+      icon: ClipboardList,
+      tone: "accent",
+    });
+
   // Distinct gate types share a single Pipeline destination. Keep the details visible
   // without listing the same queue as several competing actions.
   const gates = [
@@ -53,11 +65,13 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
     a.manual > 0 && plural(a.manual, "browser hand-off"),
     a.coverLetter > 0 && `${plural(a.coverLetter, "cover letter")} to write`,
   ].filter((item): item is string => Boolean(item));
+  const gateTotal = a.ambiguous + a.confirmSubmit + a.manual + a.coverLetter;
   if (gates.length)
     work.push({
       label: "Applications need your input",
       description: "Choose the next step for each application.",
       details: gates,
+      count: gateTotal,
       href: "#pipeline?group=needs_you",
       cta: "Open Pipeline",
       icon: Send,
@@ -151,7 +165,7 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
     system.push({
       label: "Finish your profile",
       description: `${problems.map(file => PROFILE_LABEL[file] ?? file).join(", ")} ${problems.length === 1 ? "needs" : "need"} attention.`,
-      href: problems.length === 1 && problems[0] === "resume" ? "#resume" : "#profile",
+      href: problems.length === 1 ? (problems[0] === "resume" ? "#resume" : `#profile/${problems[0]}`) : "#profile",
       cta: problems.length === 1 && problems[0] === "resume" ? "Open Resume" : "Open Profile",
       icon: ListChecks,
       tone: "warning",
@@ -167,17 +181,6 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
       tone: "warning",
     });
 
-  const offers = applications("offer");
-  if (offers)
-    radar.push({
-      label: "Offers to consider",
-      description: "An employer has made an offer.",
-      count: offers,
-      href: "#applications?group=offer",
-      cta: "Open offers",
-      icon: ClipboardList,
-      tone: "neutral",
-    });
   const upcoming = applications("upcoming");
   if (upcoming)
     radar.push({

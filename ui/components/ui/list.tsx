@@ -50,8 +50,12 @@ export function ListRow({ href, selected, lead, indent, title, titleClassName, s
         {shown(secondary) && <div className="pane-caption">{secondary}</div>}
         {shown(gist) && <div className="pane-caption">{gist}</div>}
         {shown(snippet) && <div className="pane-caption max-w-prose">{snippet}</div>}
-        {shown(fact) && <div className="pane-caption tabular">{fact}</div>}
       </div>
+      {shown(fact) && (
+        <div role="cell" className="pane-caption tabular flex shrink-0 flex-col items-end gap-0.5 pt-0.5 text-right whitespace-nowrap">
+          {fact}
+        </div>
+      )}
       {shown(actions) && (
         <div role="cell" className="flex shrink-0 flex-wrap items-center justify-end gap-1">
           {actions}

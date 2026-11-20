@@ -8,13 +8,13 @@ interface Stage {
 export const STAGES: Record<string, Stage> = {
   needs_you: { label: "Needs you", short: "Needs you", tone: "warning" },
   failed: { label: "Failed", short: "Failed", tone: "danger" },
-  blocked: { label: "Blocked by site", short: "Blocked" },
+  blocked: { label: "Blocked by site", short: "Blocked", tone: "warning" },
   questions: { label: "Questions", short: "Questions", tone: "warning" },
   applying: { label: "Applying", short: "Applying" },
   assessing: { label: "Assessing", short: "Assessing" },
 };
 
-export const ATTENTION = ["needs_you", "failed"];
+export const ATTENTION = ["needs_you", "failed", "blocked"];
 
 export const stageSegments = (counts: ReadonlyMap<string, number> | null, compact = false): Segment<string>[] =>
   Object.entries(STAGES).map(([key, stage]) => ({

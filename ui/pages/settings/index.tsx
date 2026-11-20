@@ -1,8 +1,8 @@
-import { ExternalLink, MailWarning, RotateCw } from "lucide-react";
+import { Copy, ExternalLink, MailWarning, RotateCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Summary } from "../../../src/api-types";
-import { Button, ConfirmDialog, ListNotice, Select, Skeleton, SkeletonRows, StatusLabel, Workspace } from "../../components/ui";
+import { Button, ConfirmDialog, ListNotice, Select, Skeleton, SkeletonRows, StatusLabel, Workspace, WorkspaceBody } from "../../components/ui";
 import { api, refreshAll, useSettings, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { num, plural } from "../../lib/format";
@@ -15,16 +15,16 @@ import { SettingRow, SettingsPanel } from "./parts";
 import { BrowserRows, Schedule, Server, Sources } from "./sections";
 
 const SECTIONS = [
-  ["general", "Choose how to send"],
-  ["auto-apply", "Set auto-apply rules"],
-  ["mail", "Connect mail & set digest"],
-  ["schedule", "Set schedule & limits"],
-  ["targets", "Manage target employers"],
-  ["models", "Choose models"],
-  ["sources", "Manage job sources"],
-  ["browser", "Configure the browser"],
-  ["server", "Configure the server"],
-  ["danger", "Release held jobs"],
+  ["general", "General"],
+  ["auto-apply", "Auto-apply"],
+  ["mail", "Mail & digest"],
+  ["schedule", "Schedule"],
+  ["targets", "Target employers"],
+  ["models", "Models"],
+  ["sources", "Job sources"],
+  ["browser", "Browser"],
+  ["server", "Server"],
+  ["danger", "Danger zone"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
 
@@ -40,10 +40,29 @@ const COVER_LETTERS = [
 function RestartNotice() {
   const { data } = useSettings();
   if (!data?.pending.length) return null;
+  const cmd = "systemctl --user restart auto-apply";
   return (
-    <ListNotice tone="warning" icon={<RotateCw />}>
+    <ListNotice
+      tone="warning"
+      icon={<RotateCw />}
+      action={
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Copy />}
+          onClick={() => {
+            void navigator.clipboard.writeText(cmd).then(
+              () => toast.success("Restart command copied"),
+              () => toast.error("Could not copy"),
+            );
+          }}
+        >
+          Copy
+        </Button>
+      }
+    >
       <span className="min-w-0 [overflow-wrap:anywhere]">Restart to apply saved changes to {data.pending.join(", ")}.</span>
-      <code className="pane-body max-w-full overflow-x-auto [overflow-wrap:anywhere] font-mono text-fg">systemctl --user restart auto-apply</code>
+      <code className="pane-body block max-w-full overflow-x-auto [overflow-wrap:anywhere] font-mono text-fg">{cmd}</code>
     </ListNotice>
   );
 }
@@ -377,13 +396,13 @@ export function SettingsPage() {
     scrollPageTop();
   }, [section]);
   const panel = (id: Section, content: ReactNode) => visited.has(id) && <div hidden={section !== id}>{content}</div>;
-  return (
-    <Workspace bar={{ title: "Settings", hint: "Changes override config.yml. Reset restores its value." }}>
-      <nav aria-label="Settings sections" className="border-b border-border px-(--list-x) py-3">
+  const navRail = (
+    <>
+      <nav aria-label="Settings sections" className="px-(--list-x) py-2.5 lg:hidden">
         <Select
           aria-label={SETTINGS_CHOOSER}
-          prefix="Task"
-          className="w-full justify-between sm:w-auto sm:min-w-64"
+          prefix="Section"
+          className="w-full justify-between"
           value={section}
           options={SECTIONS.map(([value, label]) => ({ value, label }))}
           onValueChange={id => {
@@ -391,29 +410,59 @@ export function SettingsPage() {
           }}
         />
       </nav>
-      <div className="w-full min-w-0">
-        {s ? (
-          <>
-            <RestartNotice />
-            {section !== "mail" && <MailNotice s={s} />}
-            {panel("general", <General s={s} />)}
-            {panel("auto-apply", <AutoApply s={s} />)}
-            {panel("mail", <Mail s={s} />)}
-            {panel("schedule", <Schedule />)}
-            {panel("targets", <Targets s={s} />)}
-            {panel("models", <Models />)}
-            {panel("sources", <Sources />)}
-            {panel("browser", <Browser s={s} />)}
-            {panel("server", <Server />)}
-            {panel("danger", <DangerZone s={s} />)}
-          </>
-        ) : (
-          <div className="py-6">
-            <Skeleton className="mx-(--list-x) mb-4 h-5 w-28" />
-            <SkeletonRows lead={false} rows={5} />
-          </div>
-        )}
-      </div>
+      <nav aria-label="Settings sections" className="hidden flex-col gap-0.5 p-2.5 lg:flex">
+        {SECTIONS.map(([id, label]) => {
+          const active = id === section;
+          return (
+            <a
+              key={id}
+              href={href("settings", id)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex h-8 items-center rounded-md px-2.5 text-sm font-medium transition-colors",
+                id === "danger"
+                  ? active
+                    ? "bg-danger-soft text-danger-text"
+                    : "text-danger-text/80 hover:bg-danger-soft/60 hover:text-danger-text"
+                  : active
+                    ? "bg-muted text-fg"
+                    : "text-fg-muted hover:bg-subtle hover:text-fg",
+              )}
+            >
+              {label}
+            </a>
+          );
+        })}
+      </nav>
+    </>
+  );
+  return (
+    <Workspace bar={{ title: "Settings", hint: "Changes override config.yml. Reset restores its value." }}>
+      <WorkspaceBody aside={navRail} asideWidth="nav">
+        <div className="w-full min-w-0">
+          {s ? (
+            <>
+              <RestartNotice />
+              {section !== "mail" && <MailNotice s={s} />}
+              {panel("general", <General s={s} />)}
+              {panel("auto-apply", <AutoApply s={s} />)}
+              {panel("mail", <Mail s={s} />)}
+              {panel("schedule", <Schedule />)}
+              {panel("targets", <Targets s={s} />)}
+              {panel("models", <Models />)}
+              {panel("sources", <Sources />)}
+              {panel("browser", <Browser s={s} />)}
+              {panel("server", <Server />)}
+              {panel("danger", <DangerZone s={s} />)}
+            </>
+          ) : (
+            <div className="py-6">
+              <Skeleton className="mx-(--list-x) mb-4 h-5 w-28" />
+              <SkeletonRows lead={false} rows={5} />
+            </div>
+          )}
+        </div>
+      </WorkspaceBody>
     </Workspace>
   );
 }

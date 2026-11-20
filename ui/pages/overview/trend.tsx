@@ -147,7 +147,6 @@ export function Trend() {
   return (
     <WorkspaceSection
       title={METRICS[metric].title}
-      className={cn("[&>div:first-child_h2]:text-sm [&>div:first-child_h2]:font-medium", "max-sm:hidden")}
       description={st ? `${num(st[metric].reduce((a, b) => a + b, 0))} in the last 30 days` : "Last 30 days"}
       actions={
         <Segments

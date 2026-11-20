@@ -21,9 +21,7 @@ function SourceLink({ url, source, original }: { url: string; source: string; or
 
 export function Posting({ job }: { job: JobDetail }) {
   const desc = job.description ? unent(job.description).trim() : "";
-  const long = desc.length > 1800 || desc.split("\n").length > 24;
   const alternatives = job.sources.filter(s => s.url !== job.url);
-  const description = <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">{desc}</p>;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-1">
@@ -32,12 +30,8 @@ export function Posting({ job }: { job: JobDetail }) {
       </div>
       {!desc ? (
         <p className="pane-caption">The description was not captured.</p>
-      ) : long ? (
-        <Disclosure summary="Show the whole description" inset={false}>
-          {description}
-        </Disclosure>
       ) : (
-        description
+        <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">{desc}</p>
       )}
       {alternatives.length > 0 && (
         <Disclosure summary="Other listings" inset={false}>

@@ -1,13 +1,12 @@
 // Referrals: who to contact today, and every conversation with its next step and drafts to copy. The app
 // never sends a message and never opens LinkedIn: the owner copies a draft, sends it from their own
 // browser or mail, and marks where the contact stands (src/outreach.ts).
-import { Copy, ExternalLink, Mail, Plus, Trash2, Upload, UserPlus } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, Mail, Plus, Trash2, TriangleAlert, Upload, UserPlus } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ReferralContact, ReferralsState } from "../../../src/api-types";
 import {
   Button,
-  Callout,
   CompanyMark,
   ConfirmDialog,
   Dialog,
@@ -17,8 +16,10 @@ import {
   Field,
   Input,
   ListBody,
+  ListNotice,
   ListRow,
   SearchInput,
+  Segments,
   Select,
   SkeletonRows,
   Textarea,
@@ -26,6 +27,7 @@ import {
   WorkspaceSection,
 } from "../../components/ui";
 import { api, refreshAll, useReferrals } from "../../lib/api";
+import { cn } from "../../lib/cn";
 import { href } from "../../lib/router";
 
 const STAGES = [
@@ -136,7 +138,10 @@ function ContactPanel({ c, state }: { c: ReferralContact; state: ReferralsState 
         )}
         {c.job && (
           <Button size="sm" variant="ghost" asChild>
-            <a href={href("job", c.job.id)}>{c.job.title}</a>
+            <a href={href("job", c.job.id)}>
+              {c.job.title}
+              {c.job.score !== null && <span className="tabular text-fg-muted"> · Fit {c.job.score}</span>}
+            </a>
           </Button>
         )}
         <span className="flex-1" />
@@ -208,6 +213,7 @@ function ContactRow({ c, state, open, onToggle }: { c: ReferralContact; state: R
       <ListRow
         role="button"
         tabIndex={0}
+        aria-expanded={open}
         onClick={onToggle}
         onKeyDown={e => {
           if (e.key !== "Enter" && e.key !== " ") return;
@@ -220,12 +226,17 @@ function ContactRow({ c, state, open, onToggle }: { c: ReferralContact; state: R
         title={c.name}
         secondary={
           <span>
-            {c.title && <span className="block">{c.title}</span>}
-            <span className="block">{c.company}</span>
+            {c.title ? `${c.title} · ${c.company}` : c.company}
+            {c.job?.score != null && <span className="tabular text-fg-subtle"> · Fit {c.job.score}</span>}
           </span>
         }
         gist={c.next.what}
-        fact={overdue ? "Overdue" : stageLabel(c.stage)}
+        fact={
+          <span className="flex items-center gap-1.5">
+            <span className={cn(overdue && "font-medium text-warning-text")}>{overdue ? `Overdue · ${stageLabel(c.stage)}` : stageLabel(c.stage)}</span>
+            <ChevronRight aria-hidden className={cn("size-3.5 text-fg-subtle transition-transform", open && "rotate-90")} />
+          </span>
+        }
       />
       {open && (
         <div className="border-b border-border px-(--list-x) pt-3">
@@ -271,8 +282,12 @@ function AddContact({
       setSaving(false);
     }
   };
+  const close = (nextOpen: boolean) => {
+    if (!nextOpen) setForm({});
+    onOpenChange(nextOpen);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent
         title="Add a contact"
         description="Someone you found on LinkedIn or elsewhere. Their drafts are built from profile/referral.yml."
@@ -427,6 +442,7 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
                   <a className="text-accent-text hover:underline" href={href("job", co.job.id)}>
                     {co.job.title}
                   </a>
+                  {co.job.score !== null && <span className="tabular text-fg-subtle"> · Fit {co.job.score}</span>}
                 </p>
               )}
             </div>
@@ -449,8 +465,11 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
   );
 }
 
+type ReferralTab = "today" | "contacts" | "tools";
+
 export function ReferralsPage() {
   const { data: state, isLoading } = useReferrals();
+  const [tab, setTab] = useState<ReferralTab>("today");
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState<Record<string, string | number | null> | null>(null);
   const [checking, setChecking] = useState(false);
@@ -459,12 +478,11 @@ export function ReferralsPage() {
   const contacts = state?.contacts ?? [];
   const byId = new Map(contacts.map(c => [c.id, c]));
   const dueContacts = state?.due.flatMap(d => byId.get(d.contactId) ?? []) ?? [];
-  const due = new Set(dueContacts.map(c => c.id));
-  const rest = contacts.filter(c => !due.has(c.id));
-  const matches = (c: ReferralContact) => [c.name, c.company, c.title, c.email].some(value => value?.toLowerCase().includes(filter));
+  const suggestionsCount = (state?.people.length ?? 0) + (state?.companies.length ?? 0);
+  const matches = (c: ReferralContact) => !filter || [c.name, c.company, c.title, c.email].some(value => value?.toLowerCase().includes(filter));
+  const filteredContacts = contacts.filter(matches);
   const row = (c: ReferralContact) =>
-    state &&
-    matches(c) && (
+    state && (
       <ContactRow
         key={c.id}
         c={c}
@@ -475,6 +493,7 @@ export function ReferralsPage() {
         }}
       />
     );
+  const activeTab: ReferralTab = filter ? "contacts" : tab;
   return (
     <Workspace
       loading={isLoading}
@@ -482,6 +501,29 @@ export function ReferralsPage() {
         title: "Referrals",
         count: contacts.length || undefined,
         noun: "contacts",
+        tabsRow: (
+          <Segments<ReferralTab>
+            aria-label="Referrals view"
+            value={activeTab}
+            onValueChange={next => {
+              if (next !== "contacts" && query) setQuery("");
+              setTab(next);
+            }}
+            segments={[
+              {
+                value: "today",
+                label: "Today",
+                count: state ? dueContacts.length + suggestionsCount : undefined,
+                tone: state?.due.some(d => d.overdue) ? "warning" : undefined,
+              },
+              { value: "contacts", label: "Contacts", count: state ? contacts.length : undefined },
+              { value: "tools", label: "LinkedIn & mail", tone: state?.linkedin.due ? "warning" : undefined },
+            ]}
+          />
+        ),
+        ...(contacts.length > 0 && {
+          search: <SearchInput aria-label="Search contacts" placeholder="Search contacts" value={query} onValueChange={setQuery} />,
+        }),
         actions: (
           <Button
             size="sm"
@@ -495,96 +537,108 @@ export function ReferralsPage() {
           </Button>
         ),
       }}
+      notice={
+        state &&
+        state.problems.length > 0 && (
+          <ListNotice
+            tone="warning"
+            icon={<TriangleAlert />}
+            action={
+              <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
+                <a href={href("profile", "referral.yml")}>Open referral.yml</a>
+              </Button>
+            }
+          >
+            Set up referral drafts: {state.problems.join(" ")}
+          </ListNotice>
+        )
+      }
     >
       {!state ? (
         <SkeletonRows />
       ) : (
         <>
           <div className="grid gap-2 border-b border-border px-(--list-x) py-3 sm:grid-cols-2 sm:gap-4">
-            <p className="pane-caption">Messages are never sent automatically. Send them yourself.</p>
-            <div className="space-y-1 sm:text-right">
+            <p className="pane-caption">Messages are never sent automatically. Copy a draft and send it yourself.</p>
+            <div className="space-y-0.5 sm:text-right">
               <p className="pane-body">
                 {state.notes.left} of {state.notes.perMonth} invite notes left this month
               </p>
               <p className="pane-caption">{state.notes.limit} characters each</p>
             </div>
           </div>
-          {contacts.length > 0 && (
-            <div className="px-(--list-x) pt-3">
-              <SearchInput className="max-w-xs" aria-label="Search contacts" placeholder="Search contacts" shortcut="" value={query} onValueChange={setQuery} />
-            </div>
+          {activeTab === "today" && (
+            <>
+              {dueContacts.length > 0 && (
+                <WorkspaceSection title="Next steps due" count={dueContacts.length} flush>
+                  <ListBody label="Due contacts">{dueContacts.map(row)}</ListBody>
+                </WorkspaceSection>
+              )}
+              <Suggestions state={state} onAdd={setAdding} />
+              {dueContacts.length === 0 && suggestionsCount === 0 && (
+                <EmptyState
+                  icon={<UserPlus />}
+                  title="Nothing due today"
+                  description={contacts.length ? "All active contacts are up to date." : "Add someone to track outreach and follow-ups."}
+                  className="pt-20"
+                />
+              )}
+            </>
           )}
-          {dueContacts.some(matches) && (
-            <WorkspaceSection title="Next steps due" count={dueContacts.filter(matches).length} flush>
-              <ListBody label="Due contacts">{dueContacts.map(row)}</ListBody>
-            </WorkspaceSection>
-          )}
-          {!filter && <Suggestions state={state} onAdd={setAdding} />}
-          {rest.some(matches) && (
-            <WorkspaceSection title="Contacts" count={rest.filter(matches).length} flush>
-              <ListBody label="Contacts">{rest.map(row)}</ListBody>
-            </WorkspaceSection>
-          )}
-          {filter && contacts.length > 0 && !contacts.some(matches) && <EmptyState title="No matching contacts" />}
-          {contacts.length === 0 && !state.people.length && !state.companies.length && (
-            <EmptyState icon={<UserPlus />} title="No contacts yet" description="Add someone to track outreach and follow-ups." />
-          )}
-          <WorkspaceSection title="Outreach tools">
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <div className="space-y-1">
-                  <p className="pane-caption">
-                    {state.linkedin.lastExportOn
-                      ? `Last LinkedIn export: ${state.linkedin.lastExportOn}`
-                      : "Import LinkedIn connections, invitations, and replies from your data export."}
-                  </p>
-                  {state.linkedin.due && <p className="pane-caption text-warning-text">A fresh export is due.</p>}
-                  {state.linkedin.connections > 0 && <p className="pane-caption">{state.linkedin.connections.toLocaleString()} connections</p>}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <UploadExport />
-                  <Button size="sm" variant="ghost" icon={<ExternalLink />} asChild>
-                    <a href={state.linkedin.exportUrl} target="_blank" rel="noreferrer">
-                      Request export on LinkedIn
-                    </a>
-                  </Button>
-                  {state.mail.connected && (
-                    <Button
-                      size="sm"
-                      icon={<Mail />}
-                      loading={checking}
-                      onClick={() => {
-                        setChecking(true);
-                        void api
-                          .checkReferralMail()
-                          .then(r => {
-                            toast.success(`${r.checked} contact(s) checked, ${r.updates} update(s)`);
-                            void refreshAll();
-                          })
-                          .finally(() => {
-                            setChecking(false);
-                          });
-                      }}
-                    >
-                      Check mail
+          {activeTab === "contacts" &&
+            (filteredContacts.length > 0 ? (
+              <ListBody label="Contacts">{filteredContacts.map(row)}</ListBody>
+            ) : filter ? (
+              <EmptyState title="No matching contacts" className="pt-20" />
+            ) : (
+              <EmptyState icon={<UserPlus />} title="No contacts yet" description="Add someone to track outreach and follow-ups." className="pt-20" />
+            ))}
+          {activeTab === "tools" && (
+            <WorkspaceSection title="Outreach tools" className="border-b-0">
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="space-y-1">
+                    <p className="pane-caption">
+                      {state.linkedin.lastExportOn
+                        ? `Last LinkedIn export: ${state.linkedin.lastExportOn}`
+                        : "Import LinkedIn connections, invitations, and replies from your data export."}
+                    </p>
+                    {state.linkedin.due && <p className="pane-caption text-warning-text">A fresh export is due.</p>}
+                    {state.linkedin.connections > 0 && <p className="pane-caption">{state.linkedin.connections.toLocaleString()} connections</p>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <UploadExport />
+                    <Button size="sm" variant="ghost" icon={<ExternalLink />} asChild>
+                      <a href={state.linkedin.exportUrl} target="_blank" rel="noreferrer">
+                        Request export on LinkedIn
+                      </a>
                     </Button>
-                  )}
+                    {state.mail.connected && (
+                      <Button
+                        size="sm"
+                        icon={<Mail />}
+                        loading={checking}
+                        onClick={() => {
+                          setChecking(true);
+                          void api
+                            .checkReferralMail()
+                            .then(r => {
+                              toast.success(`${r.checked} contact(s) checked, ${r.updates} update(s)`);
+                              void refreshAll();
+                            })
+                            .finally(() => {
+                              setChecking(false);
+                            });
+                        }}
+                      >
+                        Check mail
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
-              {state.problems.length > 0 && (
-                <Callout tone="warning" title="Set up referral drafts">
-                  <ul className="list-disc pl-5">
-                    {state.problems.map(p => (
-                      <li key={p}>{p}</li>
-                    ))}
-                  </ul>
-                  <a className="text-accent-text hover:underline" href={href("profile", "referral.yml")}>
-                    Open it in Profile
-                  </a>
-                </Callout>
-              )}
-            </div>
-          </WorkspaceSection>
+            </WorkspaceSection>
+          )}
         </>
       )}
       <AddContact

@@ -157,23 +157,11 @@ function PracticeEvidence({ job, targets }: { job: JobDetail; targets: Summary["
   );
 }
 
-export function Fit({
-  job,
-  phase,
-  targets,
-  threshold,
-  includeNotes,
-}: {
-  job: JobDetail;
-  phase: Phase;
-  targets: Summary["targets"];
-  threshold: number | null;
-  includeNotes: boolean;
-}) {
+export function Fit({ job, phase, targets, threshold }: { job: JobDetail; phase: Phase; targets: Summary["targets"]; threshold: number | null }) {
   const items = checklistOf(job);
   const here = items.filter(i => i.phase === phase),
     other = items.filter(i => i.phase !== phase);
-  const notes = includeNotes && <AssessmentNotes rationale={job.rationale} concerns={job.concerns} />;
+  const notes = <AssessmentNotes rationale={job.rationale} concerns={job.concerns} />;
   if (job.score == null && !items.length)
     return (
       <div className="flex flex-col gap-8 [overflow-wrap:anywhere]">
@@ -195,22 +183,26 @@ export function Fit({
     <div className="flex flex-col gap-8 [overflow-wrap:anywhere]">
       <Section title="Fit">
         <div className="flex flex-col gap-3">
-          <p className="pane-heading tabular">{job.score == null ? "Not scored" : `${job.score}/100`}</p>
-          {threshold != null && (
-            <p className="pane-caption">
-              {phase === "practice" ? "Practice" : "Real"} threshold: {threshold}
-            </p>
-          )}
-          {here.length > 0 && (
-            <p className="pane-caption">
-              Checklist: <span className="tabular font-medium text-fg">{t.points}</span> of <span className="tabular">{t.of}</span> points on the {phase}{" "}
-              rubric.
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-4">
+            <Score value={job.score} threshold={threshold} size="lg" />
+            <div className="flex flex-col gap-0.5">
+              {threshold != null && (
+                <p className="pane-caption">
+                  {phase === "practice" ? "Practice" : "Real"} threshold: {threshold}
+                </p>
+              )}
+              {here.length > 0 && (
+                <p className="pane-caption">
+                  Checklist: <span className="tabular font-medium text-fg">{t.points}</span> of <span className="tabular">{t.of}</span> points on the {phase}{" "}
+                  rubric.
+                </p>
+              )}
+            </div>
+          </div>
         </div>
       </Section>
-      {here.length > 0 && <Checklist items={here} />}
       {notes}
+      {here.length > 0 && <Checklist items={here} />}
       {other.length > 0 && (
         <Disclosure id="other-rubric" summary={`${phase === "practice" ? "Real" : "Practice"} rubric: ${o.points} of ${o.of} points`}>
           <div className="pt-2">
