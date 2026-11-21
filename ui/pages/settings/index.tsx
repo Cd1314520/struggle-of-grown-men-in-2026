@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, MailWarning, RotateCw } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, MailWarning, RotateCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Summary } from "../../../src/api-types";
@@ -176,9 +176,12 @@ function General({ s }: { s: Summary }) {
         field={{ kind: "choice", options: COVER_LETTERS }}
       />
       <SettingRow label="Auto-apply rules" description="Control which jobs qualify and how many can be approved.">
-        <a className={link} href={href("settings", "auto-apply")}>
-          Edit rules
-        </a>
+        <Button asChild size="sm" variant="secondary">
+          <a href={href("settings", "auto-apply")}>
+            Edit rules
+            <ChevronRight aria-hidden />
+          </a>
+        </Button>
       </SettingRow>
     </SettingsPanel>
   );

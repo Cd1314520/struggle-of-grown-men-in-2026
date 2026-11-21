@@ -19,11 +19,13 @@ export function ListSortMenu({ sort, compact = false }: { sort: ListChoiceSet; c
           aria-label={`Sort: ${typeof current?.label === "string" ? current.label : sort.value}`}
           className={cn(
             "min-w-0 gap-1.5 px-2.5 touch:px-2.5",
-            compact && "@max-[42rem]/bar:w-8 @max-[42rem]/bar:px-0 touch:@max-[42rem]/bar:w-10",
+            compact
+              ? "@max-[42rem]/bar:w-8 @max-[42rem]/bar:px-0 touch:@max-[42rem]/bar:w-10"
+              : "@max-[30rem]/bar:w-8 @max-[30rem]/bar:px-0 touch:@max-[30rem]/bar:w-10",
             nonDefault && "border-accent/25 bg-accent-soft text-accent-text hover:border-accent/40 hover:bg-accent-soft",
           )}
         >
-          <span className={cn("truncate", compact && "@max-[42rem]/bar:sr-only")}>{current?.label ?? "Sort"}</span>
+          <span className={cn("truncate", compact ? "@max-[42rem]/bar:sr-only" : "@max-[30rem]/bar:sr-only")}>{current?.label ?? "Sort"}</span>
         </Button>
       </MenuTrigger>
       <MenuContent align="end" className="w-52">
@@ -205,6 +207,7 @@ export function ListViewMenu({
   selection,
   pending = false,
   total,
+  compact = false,
 }: {
   lp: { filters: readonly string[]; toggleFilter: (key: string) => void; clearFilters: () => void };
   views?: readonly ListChoiceSet[];
@@ -213,6 +216,7 @@ export function ListViewMenu({
   selection?: string | undefined;
   total?: number | undefined;
   pending?: boolean;
+  compact?: boolean;
 }) {
   const active = lp.filters.length;
   const closeLabel = pending || total === undefined ? "Show results" : `Show ${plural(total, "match", "matches")}`;
@@ -256,9 +260,20 @@ export function ListViewMenu({
         <Button
           variant="secondary"
           icon={<ListFilter />}
-          className={cn("gap-1.5 px-2.5 touch:px-2.5", active > 0 && "border-accent/25 bg-accent-soft text-accent-text")}
+          aria-label={active > 0 ? `Filters (${active} active)` : "Filters"}
+          className={cn(
+            "gap-1.5 px-2.5 touch:px-2.5",
+            compact
+              ? active > 0
+                ? "@max-[42rem]/bar:px-2"
+                : "@max-[42rem]/bar:w-8 @max-[42rem]/bar:px-0 touch:@max-[42rem]/bar:w-10"
+              : active > 0
+                ? "@max-[26rem]/bar:px-2"
+                : "@max-[26rem]/bar:w-8 @max-[26rem]/bar:px-0 touch:@max-[26rem]/bar:w-10",
+            active > 0 && "border-accent/25 bg-accent-soft text-accent-text",
+          )}
         >
-          Filters
+          <span className={cn(compact ? "@max-[42rem]/bar:sr-only" : "@max-[26rem]/bar:sr-only")}>Filters</span>
           {active > 0 && (
             <span className="tabular text-xs" aria-label={`${active} active filters`}>
               {active}
@@ -304,7 +319,7 @@ export function ListViewMenu({
                           setQualitySearch(event.target.value);
                         }}
                         placeholder="Find a quality"
-                        className="my-1 h-8 w-full rounded-md border border-border bg-surface px-2 text-sm outline-none focus-visible:border-accent"
+                        className="my-1 h-8 w-full rounded-md border border-border-strong bg-surface px-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-accent/30"
                       />
                     </>
                   )}
@@ -356,7 +371,7 @@ function ViewChoices({ label, value, options, onChange, pending, showCounts }: L
         onChange={event => {
           if (event.target.value !== value) onChange(event.target.value);
         }}
-        className="min-h-8 min-w-0 rounded-md border border-border-strong bg-surface px-2 text-sm font-normal text-fg outline-none focus-visible:border-accent touch:min-h-10"
+        className="min-h-8 min-w-0 rounded-md border border-border-strong bg-surface px-2 text-sm font-normal text-fg outline-none focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-accent/30 touch:min-h-10"
       >
         {options.map(option => (
           <option key={option.value} value={option.value}>

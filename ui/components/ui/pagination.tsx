@@ -12,11 +12,11 @@ function PageField({ page, pages, onGo }: { page: number; pages: number; onGo: (
     if (draft) onGo(Math.min(pages, Math.max(1, n)));
   };
   return (
-    <label className="flex items-center gap-1.5 whitespace-nowrap">
+    <div className="flex items-center gap-1.5 whitespace-nowrap">
       <span className="@max-md:sr-only">Page</span>
       <input
         inputMode="numeric"
-        aria-label={`Page, of ${pages}`}
+        aria-label={`Page number, of ${pages}`}
         value={draft ?? String(page)}
         onChange={e => {
           setDraft(e.target.value.replace(/\D/g, ""));
@@ -33,10 +33,10 @@ function PageField({ page, pages, onGo }: { page: number; pages: number; onGo: (
           }
         }}
         style={{ width: `calc(${String(pages).length}ch + 1.25rem)` }}
-        className="tabular h-7 rounded-md border border-border bg-surface text-center text-sm text-fg shadow-xs transition-[border-color,box-shadow] outline-none hover:border-border-strong focus:border-accent focus:ring-3 focus:ring-accent/15 touch:h-9"
+        className="tabular h-7 rounded-md border border-border-strong bg-surface text-center text-sm text-fg shadow-xs transition-[border-color,box-shadow] outline-none hover:border-fg-subtle/50 focus:border-accent focus:ring-3 focus:ring-accent/30 touch:h-9"
       />
       <span className="tabular">of {pages.toLocaleString()}</span>
-    </label>
+    </div>
   );
 }
 
@@ -67,7 +67,7 @@ export function Pagination({
         {(offset + 1).toLocaleString()}–{end.toLocaleString()} of {total.toLocaleString()}
         {noun && <span className="@max-md:hidden"> {noun}</span>}
       </span>
-      <div className="flex items-center gap-1.5 @max-md:gap-1">
+      <nav aria-label="Pagination" className="flex items-center gap-1.5 @max-md:gap-1">
         <Button
           size="sm"
           disabled={offset === 0}
@@ -100,9 +100,9 @@ export function Pagination({
           className="@max-md:px-2"
         >
           <span className="@max-md:hidden">Next</span>
-          <ChevronRight />
+          <ChevronRight aria-hidden />
         </Button>
-      </div>
+      </nav>
     </Frame>
   );
 }

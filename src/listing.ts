@@ -138,6 +138,7 @@ const SPECS: Record<ListView, Spec> = {
     aliases: {
       action: ["offer", "your_move", "upcoming"],
       in_progress: ["waiting", "quiet"],
+      in_process: ["offer", "your_move", "upcoming", "waiting", "quiet"],
     },
     of: j =>
       j.status === "offer"

@@ -1,5 +1,5 @@
 import type { AtsReport, Dimension, Keyword } from "../../../src/api-types";
-import { Disclosure, Section, Skeleton, Tooltip } from "../../components/ui";
+import { Disclosure, ScoreBar, Section, Skeleton, Tooltip } from "../../components/ui";
 import { ApiError, useAtsReport } from "../../lib/api";
 import { cn } from "../../lib/cn";
 
@@ -37,21 +37,39 @@ function Failing({ d, frozen }: { d: Dimension; frozen: boolean }) {
   );
 }
 
-function Terms({ title, items, total, className }: { title: string; items: Keyword[]; total?: number; className?: string }) {
+function Terms({
+  title,
+  items,
+  total,
+  tone = "neutral",
+}: {
+  title: string;
+  items: Keyword[];
+  total?: number;
+  tone?: "neutral" | "muted" | "danger" | "success";
+}) {
   if (!items.length) return null;
+  const chip =
+    tone === "danger"
+      ? "border-danger/25 bg-danger-soft text-danger-text"
+      : tone === "success"
+        ? "border-success/25 bg-success-soft text-success-text"
+        : tone === "muted"
+          ? "border-border/80 bg-subtle text-fg-muted"
+          : "border-border bg-subtle text-fg";
   return (
-    <div className="flex flex-col gap-1">
-      <p className="pane-caption">
+    <div className="flex flex-col gap-1.5">
+      <p className="text-xs font-medium text-fg-muted">
         {title}
         {total !== undefined && (
-          <span className="ml-1.5 tabular">
+          <span className="ml-1.5 font-normal text-fg-subtle tabular">
             ({items.length} of {total})
           </span>
         )}
       </p>
-      <ul className={cn("flex flex-col gap-1", className)}>
+      <ul className="flex flex-wrap gap-1.5">
         {items.map(k => (
-          <li key={k.term} className="[overflow-wrap:anywhere]">
+          <li key={k.term} className={cn("inline-flex items-center rounded-md border px-2 py-0.5 text-xs [overflow-wrap:anywhere]", chip)}>
             {k.term}
           </li>
         ))}
@@ -75,26 +93,23 @@ function Report({ r, frozen }: { r: AtsReport; frozen: boolean }) {
   const method = r.platform.tier === "unknown" ? "Platform not recognised; default weights are used." : `${TIER[r.platform.tier]}.`;
   const matchDetails = r.match ? (
     <>
-      <p className="pane-caption">
-        Posting keyword coverage: {found.length} of {keywords.length}
-      </p>
       {r.match.titleMatch < 1 && <p className="pane-caption">Title words shared with the posting: {pct(r.match.titleMatch)}%</p>}
-      {preferred.length > 0 && <Terms title="Missing preferred" items={preferred} className="text-fg" />}
-      {general.length > 0 && <Terms title="Other missing keywords" items={general} className="text-fg-muted" />}
-      {found.length > 0 &&
-        (r.verdict === "pass" ? (
-          <Terms title="Found keywords" items={found} className="text-fg" />
-        ) : (
-          <Disclosure summary={`Found keywords (${found.length})`}>
-            <ul className="flex flex-col gap-1">
-              {found.map(k => (
-                <li key={k.term} className="[overflow-wrap:anywhere]">
-                  {k.term}
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        ))}
+      {preferred.length > 0 && <Terms title="Missing preferred" items={preferred} tone="neutral" />}
+      {general.length > 0 && <Terms title="Other missing keywords" items={general} tone="muted" />}
+      {found.length > 0 && (
+        <Disclosure summary={`Found keywords (${found.length})`} inset={false}>
+          <ul className="flex flex-wrap gap-1.5">
+            {found.map(k => (
+              <li
+                key={k.term}
+                className="inline-flex items-center rounded-md border border-success/25 bg-success-soft px-2 py-0.5 text-xs text-success-text [overflow-wrap:anywhere]"
+              >
+                {k.term}
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
       {missing.length === 0 && <p className="pane-body">No posting keywords are missing.</p>}
     </>
   ) : (
@@ -109,51 +124,40 @@ function Report({ r, frozen }: { r: AtsReport; frozen: boolean }) {
           ))}
         </ul>
       )}
-      {passed.length > 0 &&
-        (r.verdict === "pass" ? (
-          <ul className="flex flex-col gap-1">
+      {passed.length > 0 && (
+        <Disclosure summary={`${passed.length} passing parse checks`} inset={false}>
+          <ul className="flex flex-col gap-1 text-sm">
             {passed.map(d => (
               <li key={d.id} className="flex justify-between gap-3">
                 <span>{d.label}</span>
-                <span className="tabular">{pct(d.score)}</span>
+                <span className="tabular text-fg-muted">{pct(d.score)}</span>
               </li>
             ))}
           </ul>
-        ) : (
-          <Disclosure summary={`${passed.length} passing parse checks`}>
-            <ul className="flex flex-col gap-1">
-              {passed.map(d => (
-                <li key={d.id} className="flex justify-between gap-3">
-                  <span>{d.label}</span>
-                  <span className="tabular">{pct(d.score)}</span>
-                </li>
-              ))}
-            </ul>
-          </Disclosure>
-        ))}
+        </Disclosure>
+      )}
     </>
   );
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-1">
-        <Tooltip content="Passes at 80, needs work from 60; fails if the text can't be extracted">
-          <span tabIndex={0} className={cn("tabular pane-heading", quiet ? "text-fg" : verdict.text)}>
-            {r.overall}/100
-          </span>
-        </Tooltip>
-        <p className={cn("pane-body", quiet ? "text-fg-muted" : verdict.text)}>{verdict.label}</p>
+    <div className="flex flex-col gap-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border/80 bg-subtle/60 px-3.5 py-2.5">
+        <div className="flex items-center gap-3">
+          <Tooltip content="Passes at 80, needs work from 60; fails if the text can't be extracted">
+            <span tabIndex={0} className="tabular inline-flex w-fit items-baseline gap-0.5 leading-none">
+              <span className={cn("text-lg font-semibold", quiet ? "text-fg" : verdict.text)}>{r.overall}</span>
+              <span className="text-xs font-normal text-fg-subtle">/100</span>
+            </span>
+          </Tooltip>
+          <ScoreBar value={r.overall} threshold={80} className="w-24" />
+        </div>
+        <span className={cn("text-xs font-medium", quiet ? "text-fg-muted" : verdict.text)}>{verdict.label}</span>
       </div>
       {r.match && (
         <>
           <p className="pane-caption">
-            Posting keyword coverage: {found.length} of {keywords.length}
+            Posting keyword coverage: <span className="tabular font-medium text-fg">{found.length}</span> of <span className="tabular">{keywords.length}</span>
           </p>
-          <Terms
-            title="Missing required"
-            items={required}
-            total={keywords.filter(k => k.kind === "required").length}
-            className={frozen ? "text-fg" : "text-danger-text"}
-          />
+          <Terms title="Missing required" items={required} total={keywords.filter(k => k.kind === "required").length} tone={frozen ? "neutral" : "danger"} />
         </>
       )}
       {r.verdict === "pass" && failing.length > 0 && (
@@ -169,9 +173,9 @@ function Report({ r, frozen }: { r: AtsReport; frozen: boolean }) {
             {r.match ? (
               <>
                 {r.match.titleMatch < 1 && <p className="pane-caption">Title words shared with the posting: {pct(r.match.titleMatch)}%</p>}
-                {preferred.length > 0 && <Terms title="Missing preferred" items={preferred} className="text-fg" />}
-                {general.length > 0 && <Terms title="Other missing keywords" items={general} className="text-fg-muted" />}
-                {found.length > 0 && <Terms title="Found keywords" items={found} className="text-fg" />}
+                {preferred.length > 0 && <Terms title="Missing preferred" items={preferred} tone="neutral" />}
+                {general.length > 0 && <Terms title="Other missing keywords" items={general} tone="muted" />}
+                {found.length > 0 && <Terms title="Found keywords" items={found} tone="success" />}
                 {missing.length === 0 && <p className="pane-body">No posting keywords are missing.</p>}
               </>
             ) : (

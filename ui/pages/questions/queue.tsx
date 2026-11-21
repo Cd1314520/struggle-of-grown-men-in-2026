@@ -29,7 +29,7 @@ function QueueRow({ group, selected, desktopOnly }: { group: QuestionGroup; sele
       className={cn(desktopOnly && "max-lg:bg-transparent max-lg:before:hidden")}
       lead={<CompanyMark name={company} />}
       title={title}
-      titleClassName="whitespace-pre-line [overflow-wrap:anywhere]"
+      titleClassName="line-clamp-2 whitespace-pre-line [overflow-wrap:anywhere]"
       secondary={<span className="whitespace-pre-line [overflow-wrap:anywhere]">{others > 0 ? `${company} +${others}` : company}</span>}
       gist={gist}
       fact={<Time at={group.createdAt} short className={cn(stale(group) && "text-warning-text")} />}

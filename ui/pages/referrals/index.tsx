@@ -18,6 +18,7 @@ import {
   ListBody,
   ListNotice,
   ListRow,
+  ScoreBadge,
   SearchInput,
   Segments,
   Select,
@@ -138,9 +139,9 @@ function ContactPanel({ c, state }: { c: ReferralContact; state: ReferralsState 
         )}
         {c.job && (
           <Button size="sm" variant="ghost" asChild>
-            <a href={href("job", c.job.id)}>
-              {c.job.title}
-              {c.job.score !== null && <span className="tabular text-fg-muted"> · Fit {c.job.score}</span>}
+            <a href={href("job", c.job.id)} className="inline-flex items-center gap-1.5">
+              <span>{c.job.title}</span>
+              {c.job.score !== null && <ScoreBadge value={c.job.score} />}
             </a>
           </Button>
         )}
@@ -225,9 +226,9 @@ function ContactRow({ c, state, open, onToggle }: { c: ReferralContact; state: R
         lead={<CompanyMark name={c.company} />}
         title={c.name}
         secondary={
-          <span>
-            {c.title ? `${c.title} · ${c.company}` : c.company}
-            {c.job?.score != null && <span className="tabular text-fg-subtle"> · Fit {c.job.score}</span>}
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <span>{c.title ? `${c.title} · ${c.company}` : c.company}</span>
+            {c.job?.score != null && <ScoreBadge value={c.job.score} />}
           </span>
         }
         gist={c.next.what}
@@ -438,11 +439,11 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
                       : "Applying"}
               </p>
               {co.job && (
-                <p className="pane-caption">
+                <p className="pane-caption flex flex-wrap items-center gap-1.5">
                   <a className="text-accent-text hover:underline" href={href("job", co.job.id)}>
                     {co.job.title}
                   </a>
-                  {co.job.score !== null && <span className="tabular text-fg-subtle"> · Fit {co.job.score}</span>}
+                  {co.job.score !== null && <ScoreBadge value={co.job.score} />}
                 </p>
               )}
             </div>
@@ -501,7 +502,7 @@ export function ReferralsPage() {
         title: "Referrals",
         count: contacts.length || undefined,
         noun: "contacts",
-        tabsRow: (
+        tabs: (
           <Segments<ReferralTab>
             aria-label="Referrals view"
             value={activeTab}
@@ -544,12 +545,12 @@ export function ReferralsPage() {
             tone="warning"
             icon={<TriangleAlert />}
             action={
-              <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
-                <a href={href("profile", "referral.yml")}>Open referral.yml</a>
+              <Button asChild size="sm" variant="link">
+                <a href={href("profile", "referral.yml")}>Finish Referrals profile</a>
               </Button>
             }
           >
-            Set up referral drafts: {state.problems.join(" ")}
+            Complete your Referrals profile to unlock message drafts.
           </ListNotice>
         )
       }

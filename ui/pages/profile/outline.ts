@@ -31,7 +31,7 @@ export function blocksOf(text: string): Block[] {
       }
     }
     if (!comment && visible.includes("TODO-FILL")) visible = "";
-    const content = `${visible}${visible && line.endsWith("\n") ? "\n" : ""}`;
+    const content = !visible ? "" : visible.endsWith("\n") ? visible : `${visible}${line.endsWith("\n") ? "\n" : ""}`;
     if (/^\s*(```|~~~)/.test(content)) fence = !fence;
     const h = fence ? null : /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(content.replace(/\n$/, ""));
     if (h) blocks.push({ level: h[1]?.length ?? 1, title: h[2] ?? "", at, head: content, body: "" });

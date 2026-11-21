@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, CalendarDays, Plus } from "lucide-react";
+import { ArrowRight, Plus } from "lucide-react";
 import { shellActions } from "../../components/shell/state";
 import { Button, Disclosure, ListIcon, ListRow, Workspace } from "../../components/ui";
 import { api, useSummary } from "../../lib/api";
@@ -31,7 +31,7 @@ function ActionLink({ action, primary = false }: { action: TodayAction; primary?
     return (
       <section aria-labelledby="next-move-heading" className="mx-4 my-5 rounded-xl border border-accent/20 bg-accent-soft p-4 sm:mx-6 sm:my-6 sm:p-6">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-accent-text">
+          <span aria-hidden className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-raised text-accent-text shadow-xs">
             <Icon className="size-5" />
           </span>
           <div className="min-w-0 flex-1">
@@ -39,21 +39,32 @@ function ActionLink({ action, primary = false }: { action: TodayAction; primary?
               {action.label}
             </h2>
             <p className="mt-1 pane-body break-words text-fg-muted [overflow-wrap:anywhere]">{action.description}</p>
-            {action.details?.map(detail => (
-              <p key={detail} className="mt-1 pane-caption break-words [overflow-wrap:anywhere]">
-                {detail}
-              </p>
-            ))}
-            <a
-              href={action.href}
-              className="mt-4 inline-flex min-h-10 items-center gap-2 rounded-md bg-accent px-3.5 py-2 text-sm font-medium text-accent-fg shadow-xs hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            >
-              {action.cta}
-              <ArrowRight className="size-4" />
-            </a>
+            {action.details && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                {action.details.map(detail => (
+                  <span
+                    key={detail}
+                    className="inline-flex items-center rounded-md border border-accent/15 bg-surface-raised px-2 py-0.5 text-xs font-medium text-fg-muted"
+                  >
+                    {detail}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="mt-4">
+              <Button asChild variant="primary" size="lg">
+                <a href={action.href}>
+                  {action.cta}
+                  <ArrowRight aria-hidden className="size-4" />
+                </a>
+              </Button>
+            </div>
           </div>
-          {action.count !== undefined && action.count > 1 && !action.details && (
-            <span aria-label={`${action.count} items`} className="tabular pane-body rounded-full bg-surface px-2.5 py-1 font-semibold text-fg">
+          {action.count !== undefined && action.count > 0 && (
+            <span
+              aria-label={`${action.count} items`}
+              className="tabular inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-accent/15 bg-surface-raised px-2.5 text-xs leading-none font-semibold text-fg"
+            >
               {action.count.toLocaleString()}
             </span>
           )}
@@ -77,10 +88,15 @@ function ActionLink({ action, primary = false }: { action: TodayAction; primary?
           </div>
         )
       }
+      className="items-center"
       fact={
-        <span className="flex items-center gap-1.5">
-          {action.count !== undefined && !action.details && <span className="tabular pane-body font-semibold text-fg">{action.count.toLocaleString()}</span>}
-          <ArrowRight className="size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
+        <span className="flex items-center gap-2 pt-0">
+          {action.count !== undefined && (
+            <span className="tabular inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-muted px-2 text-xs leading-none font-semibold text-fg">
+              {action.count.toLocaleString()}
+            </span>
+          )}
+          <ArrowRight aria-hidden className="size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5" />
         </span>
       }
       aria-label={`${action.label}${action.details ? `: ${action.details.join(", ")}` : action.count === undefined ? "" : `, ${plural(action.count, "item")}`}: ${action.cta}`}
@@ -150,8 +166,7 @@ export function OverviewPage() {
             )}
             {actions.radar.length > 0 && (
               <section aria-labelledby="applications-heading" className="border-t border-border pb-2">
-                <h2 id="applications-heading" className="flex items-center gap-2 px-4 pt-5 pb-2 pane-heading text-fg-muted sm:px-6">
-                  <CalendarDays className="size-4" />
+                <h2 id="applications-heading" className="px-4 pt-5 pb-2 pane-heading text-fg-muted sm:px-6">
                   Application updates
                 </h2>
                 <div>

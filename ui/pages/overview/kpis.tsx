@@ -17,11 +17,11 @@ function Delta({ now, before, good }: { now: number; before: number; good: boole
     <span className="inline-flex flex-wrap items-center gap-x-1">
       <span
         className={cn(
-          "inline-flex items-center font-medium whitespace-nowrap",
+          "tabular inline-flex items-center gap-0.5 font-medium whitespace-nowrap",
           !good ? "text-fg-muted" : change > 0 ? "text-success-text" : "text-danger-text",
         )}
       >
-        <Icon className="size-3.5" />
+        <Icon className="size-3.5 shrink-0" />
         {Math.abs(change)}%
       </span>
       <span>vs last week</span>
@@ -58,7 +58,7 @@ export function Kpis({ summary, className }: { summary: Summary | undefined; cla
       label: "In process",
       value: num(talking),
       hint: offers ? `${num(offers)} ${offers === 1 ? "offer" : "offers"}` : "No offers yet",
-      to: "#applications?group=in_progress",
+      to: "#applications?group=in_process",
     },
     {
       label: "Reply rate",
@@ -71,21 +71,34 @@ export function Kpis({ summary, className }: { summary: Summary | undefined; cla
   return (
     <div className={cn("@container", className)}>
       <dl className={frame}>
-        {items.map((s, i) => (
-          <div key={s.label} className={cn(cell(i), "flex min-w-0 flex-col")}>
-            <dt className="text-sm text-fg-muted">
-              {s.to ? (
-                <a href={s.to} className="hover:text-fg hover:underline underline-offset-2">
-                  {s.label}
-                </a>
-              ) : (
-                s.label
+        {items.map((s, i) => {
+          const body = (
+            <>
+              <dt className="flex items-center justify-between gap-1 text-sm text-fg-muted">
+                <span>{s.label}</span>
+                {s.to && <ArrowUpRight aria-hidden className="size-3.5 text-fg-subtle opacity-0 transition-opacity group-hover:opacity-100" />}
+              </dt>
+              <dd className="tabular mt-0.5 text-2xl font-semibold text-fg">{s.value}</dd>
+              <dd className="mt-0.5 text-xs text-fg-muted">{s.hint}</dd>
+            </>
+          );
+          return s.to ? (
+            <a
+              key={s.label}
+              href={s.to}
+              className={cn(
+                cell(i),
+                "group flex min-w-0 flex-col transition-colors hover:bg-subtle/60 focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-inset",
               )}
-            </dt>
-            <dd className="tabular mt-0.5 text-2xl font-semibold text-fg">{s.value}</dd>
-            <dd className="mt-0.5 text-xs text-fg-muted">{s.hint}</dd>
-          </div>
-        ))}
+            >
+              {body}
+            </a>
+          ) : (
+            <div key={s.label} className={cn(cell(i), "flex min-w-0 flex-col")}>
+              {body}
+            </div>
+          );
+        })}
       </dl>
     </div>
   );

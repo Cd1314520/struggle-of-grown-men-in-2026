@@ -67,12 +67,13 @@ export function ReviewPage() {
         bar={{
           title: "Review",
           count: list?.all,
+          noun: "postings",
           search: (
             <SearchInput
               ref={search}
               value={lp.search}
               onValueChange={lp.setSearch}
-              placeholder="Role or skill"
+              placeholder="Company, role, or skill"
               aria-label="Search jobs by role, skill, company, location, or source"
             />
           ),
@@ -83,6 +84,8 @@ export function ReviewPage() {
                 lp={lp}
                 views={[groupChoices]}
                 filters={list.filters}
+                selection={lp.group ? (SHORT[lp.group] ?? groups.get(lp.group)?.label ?? lp.group) : undefined}
+                compact
                 pending={query.isPlaceholderData || lp.search !== lp.q}
                 total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
               />
@@ -134,7 +137,7 @@ export function ReviewPage() {
             let heading: ReactNode = null;
             if (byAge && job.group !== prev?.group && showAgeHeadings) {
               const g = groups.get(job.group);
-              heading = <ListGroup label={g?.label ?? job.group} />;
+              heading = <ListGroup label={g?.label ?? job.group} count={g?.count} />;
             } else if (clustered && job.company !== prev?.company) heading = <ListGroup label={unent(job.company)} />;
             return (
               <div key={job.id} className="contents">
@@ -152,7 +155,7 @@ export function ReviewPage() {
 function AllClear() {
   const { data: s } = useSummary();
   const a = s?.attention;
-  const pipeline = a ? a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed : 0;
+  const pipeline = a ? a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed + a.blocked : 0;
   const next = [
     a?.questions ? (["#questions", `Answer ${plural(a.questions, "question")}`] as const) : null,
     pipeline ? (["#pipeline", `${plural(pipeline, "application")} in the pipeline need you`] as const) : null,

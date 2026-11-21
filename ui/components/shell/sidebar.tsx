@@ -92,6 +92,8 @@ function WorkspaceMenu({ inMore = false }: { inMore?: boolean }) {
         {themes.map(([value, label, Icon]) => (
           <MenuItem
             key={value}
+            role="menuitemradio"
+            aria-checked={theme === value}
             icon={<Icon />}
             checked={theme === value}
             onSelect={() => {

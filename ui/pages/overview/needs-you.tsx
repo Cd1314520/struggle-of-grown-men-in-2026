@@ -6,10 +6,10 @@ import {
   MailX,
   MessageSquareText,
   Radar,
-  Send,
   ShieldBan,
   Timer,
   TriangleAlert,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import type { ListGroup, Summary } from "../../../src/api-types";
@@ -68,13 +68,13 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
   const gateTotal = a.ambiguous + a.confirmSubmit + a.manual + a.coverLetter;
   if (gates.length)
     work.push({
-      label: "Applications need your input",
-      description: "Choose the next step for each application.",
+      label: "Pipeline items need your input",
+      description: "Choose the next step for each application in the pipeline.",
       details: gates,
       count: gateTotal,
       href: "#pipeline?group=needs_you",
-      cta: "Open Pipeline",
-      icon: Send,
+      cta: "Review pipeline inputs",
+      icon: Workflow,
       tone: "warning",
     });
   if (a.questions)
@@ -154,8 +154,8 @@ export function todayActions(summary: Summary, groups: readonly ListGroup[] = []
     system.push({
       label: "Finish setting up",
       description: problems.length
-        ? `${problems.map(file => PROFILE_LABEL[file] ?? file).join(", ")} ${problems.length === 1 ? "needs" : "need"} attention. ${plural(summary.setupRemaining, "setup step")} remain.`
-        : `${plural(summary.setupRemaining, "setup step")} remain before Auto Apply is ready.`,
+        ? `${problems.map(file => PROFILE_LABEL[file] ?? file).join(", ")} ${problems.length === 1 ? "needs" : "need"} attention. ${plural(summary.setupRemaining, "setup step")} ${summary.setupRemaining === 1 ? "remains" : "remain"}.`
+        : `${plural(summary.setupRemaining, "setup step")} ${summary.setupRemaining === 1 ? "remains" : "remain"} before Auto Apply is ready.`,
       href: "#setup",
       cta: "Open setup",
       icon: ListChecks,

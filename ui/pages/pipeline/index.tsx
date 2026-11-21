@@ -1,5 +1,5 @@
 import { ArrowRight, CircleCheck, MessageSquareText, Send } from "lucide-react";
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import type { ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
 import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
@@ -23,10 +23,10 @@ import { useSummary } from "../../lib/api";
 import { cap, place, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
-import { TABLET, useMedia, WIDE } from "../../lib/media";
+import { useMedia, WIDE } from "../../lib/media";
 import { href, setParams } from "../../lib/router";
 import { JobDetail } from "../job/detail";
-import { ATTENTION, stageSegments, STAGES } from "./stages";
+import { stageSegments, STAGES } from "./stages";
 import { FitFact } from "../job/fit";
 import { thresholdOf } from "../job/model";
 
@@ -81,11 +81,9 @@ export function PipelinePage() {
   const group = lp.group ?? "all";
   const stage = STAGES[group];
 
-  const wide = useMedia(WIDE),
-    tablet = useMedia(TABLET);
+  const wide = useMedia(WIDE);
   const compact = record.panelOpen && wide;
   const current = data?.groups.find(g => g.key === group);
-  const attention = data?.groups.filter(g => ATTENTION.includes(g.key)).reduce((n, g) => n + g.count, 0);
   const awaiting = summary?.counts["awaiting_approval"] ?? 0;
   const idle =
     group !== "applying"
@@ -118,8 +116,8 @@ export function PipelinePage() {
       loading={record.query.isPlaceholderData}
       bar={{
         title: "Pipeline",
-        count: attention,
-        ...(tablet && { noun: "need you" }),
+        count: data?.all,
+        noun: "jobs",
         tabsRow: (
           <Segments
             aria-label="Pipeline stage"
@@ -135,7 +133,7 @@ export function PipelinePage() {
             ref={search}
             value={lp.search}
             onValueChange={lp.setSearch}
-            placeholder="Role or skill"
+            placeholder="Company, role, or skill"
             aria-label={`Search ${stage?.short.toLowerCase() ?? "all stages"} by role, skill, company, location, or source`}
           />
         ),
@@ -145,6 +143,7 @@ export function PipelinePage() {
             <ListViewMenu
               lp={lp}
               filters={data.filters}
+              compact={compact}
               pending={record.query.isPlaceholderData || lp.search !== lp.q}
               total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
             />
@@ -162,12 +161,12 @@ export function PipelinePage() {
               onToggle={lp.toggleFilter}
               onClear={lp.clearFilters}
             />
-            {group === "questions" && tablet && !!current?.count && (
+            {group === "questions" && !!current?.count && (
               <ListNotice icon={<MessageSquareText />}>
-                <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
+                <Button asChild size="sm" variant="link">
                   <a href={href("questions")}>
                     Answer these in Questions
-                    <ArrowRight />
+                    <ArrowRight aria-hidden />
                   </a>
                 </Button>
               </ListNotice>
@@ -219,9 +218,9 @@ export function PipelinePage() {
           const cause = rowGroup === "failed" && r.note?.trim() ? causeOf(r.note) : null;
           const gate = gateOf(r);
           const stageLabel = gate ? GATE[gate] : (cause ?? (rowGroup === "blocked" ? rowStage?.label : null));
-          const primary = stageLabel ?? ask;
+          const primary = stageLabel && ask && ask.toLowerCase() !== stageLabel.toLowerCase() ? `${stageLabel} · ${ask}` : (stageLabel ?? ask);
           return (
-            <div key={r.id} className="contents">
+            <Fragment key={r.id}>
               {!lp.group && !lp.sort && r.group !== rows[i - 1]?.group && (
                 <ListGroup label={rowStage?.label ?? rowGroup} count={data.groups.find(g => g.key === rowGroup)?.count} />
               )}
@@ -229,11 +228,12 @@ export function PipelinePage() {
                 {...record.rowProps(r.id)}
                 lead={<CompanyMark name={r.company} />}
                 title={unent(r.title)}
+                titleClassName={compact ? "line-clamp-2" : undefined}
                 secondary={where ? `${unent(r.company)} · ${where}` : unent(r.company)}
                 gist={
                   primary && (
                     <span
-                      className={`break-words whitespace-normal ${rowGroup === "failed" ? "text-danger-text" : gate || rowGroup === "blocked" ? "text-warning-text" : ""}`}
+                      className={`line-clamp-2 break-words whitespace-normal ${rowGroup === "failed" ? "text-danger-text" : gate || rowGroup === "blocked" ? "text-warning-text" : ""}`}
                     >
                       {primary}
                     </span>
@@ -247,7 +247,7 @@ export function PipelinePage() {
                   </>
                 }
               />
-            </div>
+            </Fragment>
           );
         })
       )}

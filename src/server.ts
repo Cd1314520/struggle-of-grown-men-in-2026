@@ -166,8 +166,20 @@ function summary(scheduler: Scheduler): Summary {
   const gates = (kind: string) => questionGroups.filter(g => g.kind === kind).reduce((n, g) => n + g.jobs.length, 0);
   const blocked = [...siteBlockedJobs().values()],
     blockedFailed = blocked.filter(status => status === "failed").length;
+  const offerCount = rest.counts["offer"] ?? 0;
+  const offerIds =
+    offerCount > 0
+      ? new Set(
+          boardJobs()
+            .filter(j => j.status === "offer")
+            .map(j => j.id),
+        )
+      : null;
+  const next = nextSteps();
+  const actionSteps = [...next.entries()].filter(([id, n]) => !offerIds?.has(id) && (n.whose === "you" || n.whose === "upcoming")).length;
   const attention: Omit<Attention, "total"> = {
     review: rest.counts["awaiting_approval"] ?? 0,
+    applications: offerCount + actionSteps,
     questions: questionGroups.filter(g => g.kind === "question").length,
     confirmSubmit: gates("confirm_submit"),
     manual: gates("manual") - (blocked.length - blockedFailed),

@@ -97,7 +97,12 @@ function said(e: Pick<ActivityItem, "kind" | "message">): Said | null {
     if (m) return f(m);
   }
   const text = plain(e);
-  return text === null ? null : { text };
+  if (text === null) return null;
+  if (e.kind === "gate" && text.startsWith("Got stuck: ")) {
+    const detail = text.slice("Got stuck: ".length).trim();
+    if (detail.length > 90 || detail.includes("\n")) return { text: "Paused for your hand-off.", detail };
+  }
+  return { text };
 }
 
 const IDS = /\s*\(Claude Code session [\w-]+\)|\s*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;

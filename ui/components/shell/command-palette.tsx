@@ -1,22 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { Command, defaultFilter } from "cmdk";
 import { Dialog as D } from "radix-ui";
-import { ArrowRight, Mail, Monitor, Moon, Plus, Radar, RefreshCw, Search, Sun } from "lucide-react";
+import { ArrowRight, Check, Mail, Monitor, Moon, Plus, Radar, RefreshCw, Search, Sun, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { ListView, Summary } from "../../../src/api-types";
 import { api, refreshAll, useSummary } from "../../lib/api";
 import { navigate } from "../../lib/router";
-import { setTheme } from "../../lib/theme";
-import { CompanyMark, Count, Kbd, useReturnFocus } from "../ui";
+import { setTheme, useTheme } from "../../lib/theme";
+import { CompanyMark, Count, Kbd, ScoreBadge, useReturnFocus } from "../ui";
 import { NAV, type NavItem } from "./nav";
 import { useShell } from "./state";
 
 const queuePath = (view: ListView) => (view === "held" || view === "rejected" ? `archive/${view}` : view);
 const SEARCHED = [
-  ["review", "Review"],
-  ["pipeline", "Pipeline"],
   ["applications", "Applications"],
+  ["pipeline", "Pipeline"],
+  ["review", "Review"],
   ["held", "Archive — Held"],
   ["rejected", "Archive — Rejected"],
 ] as const;
@@ -96,8 +96,20 @@ export function CommandPalette() {
       ),
   });
   const lists = current ? data : undefined;
+  const theme = useTheme();
   const searching = search.length >= 2 && (!current || isPending);
-  const jobs = lists?.flatMap(({ view, rows }) => rows.map(row => ({ view, row }))).slice(0, JOB_PREVIEW);
+  const jobs = lists
+    ? (() => {
+        const picked: { view: ListView; label: string; row: (typeof lists)[number]["rows"][number] }[] = [];
+        for (let i = 0; i < JOB_PREVIEW && picked.length < JOB_PREVIEW; i++) {
+          for (const list of lists) {
+            const row = list.rows[i];
+            if (row && picked.length < JOB_PREVIEW) picked.push({ view: list.view, label: list.label, row });
+          }
+        }
+        return picked;
+      })()
+    : undefined;
   const queues = lists && lists.reduce((total, list) => total + list.total, 0) > JOB_PREVIEW ? lists.filter(list => list.total > 0) : [];
   const query = new URLSearchParams({ q: term });
   const focus = useReturnFocus();
@@ -116,7 +128,9 @@ export function CommandPalette() {
         toast.success(done);
         void refreshAll();
       },
-      () => undefined,
+      (err: unknown) => {
+        toast.error(err instanceof Error ? err.message : "Could not run action.");
+      },
     );
   };
   return (
@@ -131,14 +145,14 @@ export function CommandPalette() {
         <D.Overlay className="fixed inset-0 z-50 animate-in bg-overlay backdrop-blur-[2px]" />
         <D.Content
           {...focus}
-          className="fixed top-[14vh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-pop overflow-hidden rounded-xl border border-border bg-surface shadow-lg outline-none"
+          className="fixed top-[12dvh] left-1/2 z-50 w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-pop overflow-hidden rounded-xl border border-border bg-surface shadow-lg outline-none"
         >
           <D.Title className="sr-only">Search and commands</D.Title>
           <D.Description className="sr-only">Search jobs and pages, or run a command</D.Description>
           <Command label="Search and commands" filter={paletteFilter} loop>
             <div className="flex items-center gap-3 border-b border-border px-4">
               <span className="flex size-6 shrink-0 items-center justify-center">
-                <Search className="size-4 text-fg-subtle" />
+                <Search aria-hidden className="size-4 text-fg-subtle" />
               </span>
               <Command.Input
                 value={q}
@@ -151,8 +165,20 @@ export function CommandPalette() {
                   Searching…
                 </span>
               )}
+              {q && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQ("");
+                  }}
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-subtle hover:text-fg"
+                >
+                  <X aria-hidden className="size-4" />
+                </button>
+              )}
             </div>
-            <Command.List className="max-h-[min(60vh,420px)] overflow-y-auto p-1.5">
+            <Command.List className="max-h-[min(60dvh,420px)] overflow-y-auto p-1.5">
               {!searching && (
                 <Command.Empty className="px-3 py-8 text-center text-sm text-fg-muted">
                   {search.length < 2 ? "Keep typing to search jobs." : isError ? "Could not search jobs." : "No matches."}
@@ -182,7 +208,7 @@ export function CommandPalette() {
               )}
               {!!jobs?.length && (
                 <Command.Group heading="Jobs" className={groupClass}>
-                  {jobs.map(({ row, view }) => (
+                  {jobs.map(({ row, view, label }) => (
                     <Item
                       key={row.id}
                       value={`job:${row.id}`}
@@ -190,11 +216,13 @@ export function CommandPalette() {
                         go(`${queuePath(view)}/${row.id}`);
                       }}
                       icon={<CompanyMark name={row.company} size="sm" />}
-                      hint={row.score !== null ? <span className="tabular">Fit {row.score}</span> : undefined}
+                      hint={row.score !== null ? <ScoreBadge value={row.score} /> : undefined}
                     >
                       <span className="block py-1">
                         <span className="block font-medium text-fg">{row.title}</span>
-                        <span className="pane-caption block">{row.company}</span>
+                        <span className="pane-caption block">
+                          {row.company} · {label}
+                        </span>
                       </span>
                     </Item>
                   ))}
@@ -266,6 +294,7 @@ export function CommandPalette() {
                     key={t}
                     value={`theme ${label}`}
                     icon={<Icon />}
+                    hint={theme === t ? <Check aria-hidden className="size-3.5 text-accent-text" /> : undefined}
                     onSelect={() => {
                       setTheme(t);
                       close();

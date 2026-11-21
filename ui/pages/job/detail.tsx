@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, MapPin, SearchX, X } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { JobDetail as Job } from "../../../src/api-types";
-import { Button, EmptyState, Score, Segments, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
+import { Button, EmptyState, ScoreBadge, Segments, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
 import { ApiError, useJob, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { useHotkeys } from "../../lib/hotkeys";
@@ -39,58 +39,75 @@ const markActed = () => {
   actedAt = Date.now();
 };
 
-function Header({ job, threshold, onOpenFit }: { job: Job; threshold: number | null; onOpenFit: () => void }) {
+function Header({
+  job,
+  threshold,
+  layout,
+  onFit,
+  onOpenFit,
+}: {
+  job: Job;
+  threshold: number | null;
+  layout: JobDetailProps["layout"];
+  onFit: boolean;
+  onOpenFit: () => void;
+}) {
   const status = headerStatus(job);
   const applied = status.label === "Applied";
+  const Title = layout === "panel" ? "h2" : "h1";
   return (
-    <header className="flex min-w-0 flex-col items-start gap-2 [overflow-wrap:anywhere]">
+    <header className="flex min-w-0 flex-col items-start gap-1.5 [overflow-wrap:anywhere]">
       <div className="flex w-full min-w-0 items-start justify-between gap-3">
-        <h1 className="pane-title min-w-0 flex-1">{job.title}</h1>
-        {job.score !== null && (
-          <button
-            type="button"
-            onClick={onOpenFit}
-            title={threshold != null ? `Fit ${job.score}/100 (threshold ${threshold}) — open Fit breakdown` : `Fit ${job.score}/100 — open Fit breakdown`}
-            className="mt-0.5 inline-flex shrink-0 items-baseline gap-1.5 rounded-md border border-border bg-subtle px-2 py-0.5 text-sm transition-colors hover:border-border-strong hover:bg-muted"
-          >
-            <span className="text-xs text-fg-muted">Fit</span>
-            <Score value={job.score} threshold={threshold} />
-          </button>
-        )}
+        <Title className="pane-title min-w-0 flex-1">{job.title}</Title>
+        {job.score !== null &&
+          (onFit ? (
+            <span className="mt-0.5 inline-flex shrink-0">
+              <ScoreBadge value={job.score} threshold={threshold} size="md" />
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenFit}
+              title={threshold != null ? `Fit ${job.score}/100 (threshold ${threshold}) — open Fit breakdown` : `Fit ${job.score}/100 — open Fit breakdown`}
+              className="mt-0.5 inline-flex shrink-0 rounded-md transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <ScoreBadge value={job.score} threshold={threshold} size="md" />
+            </button>
+          ))}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="pane-body font-medium text-fg">{job.company}</span>
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+        <span className="font-medium text-fg">{job.company}</span>
+        {job.location && (
+          <span className="inline-flex items-center gap-1 text-fg-muted">
+            <MapPin aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0">{job.location}</span>
+          </span>
+        )}
         <a
           href={job.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="pane-caption inline-flex items-center gap-1 rounded-sm text-accent-text underline-offset-2 hover:underline touch:-my-1.5 touch:py-1.5"
+          className="inline-flex items-center gap-0.5 rounded-sm text-accent-text underline-offset-2 hover:underline touch:-my-1.5 touch:py-1.5"
         >
           <span>Original posting</span>
           <ArrowUpRight aria-hidden className="size-3.5 shrink-0" />
         </a>
       </div>
-      {job.location && (
-        <p className="pane-caption flex items-start gap-1.5">
-          <MapPin aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0">{job.location}</span>
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm text-fg-muted">
         {!(applied && job.submitted_at) && (
-          <p className="pane-caption flex items-center gap-1.5">
+          <p className="flex items-center gap-1.5">
             <StatusDot tone={status.tone} pulse={status.pulse} />
             {status.label}
           </p>
         )}
         {job.submitted_at && (
-          <p className="pane-caption flex items-center gap-1.5">
+          <p className="flex items-center gap-1.5">
             {applied && <StatusDot tone={status.tone} />}
             <Time at={job.submitted_at} prefix="Applied " />
           </p>
         )}
         {!job.submitted_at && job.posted_at && (
-          <p className="pane-caption">
+          <p>
             <Time at={job.posted_at} prefix="Posted " />
           </p>
         )}
@@ -124,25 +141,27 @@ function PanelBar({ id, position, onClose }: Pick<JobDetailProps, "id" | "positi
               <ChevronDown />
             </Button>
           </Tooltip>
-          <span className="tabular ml-1 text-sm whitespace-nowrap text-fg-muted">
+          <span className="tabular ml-1 text-xs whitespace-nowrap text-fg-muted">
             {(position.index + 1).toLocaleString()} <span className="text-fg-subtle">of</span> {position.total.toLocaleString()}
           </span>
         </>
       )}
-      <Tooltip content="Open as a page">
-        <Button asChild variant="ghost" size="icon-sm">
-          <a href={href("job", id)} aria-label="Open as a page">
-            <Maximize2 />
-          </a>
-        </Button>
-      </Tooltip>
-      {onClose && (
-        <Tooltip content="Close" shortcut="Esc">
-          <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-            <X />
+      <div className="ml-auto flex items-center gap-0.5">
+        <Tooltip content="Open as a page">
+          <Button asChild variant="ghost" size="icon-sm">
+            <a href={href("job", id)} aria-label="Open as a page">
+              <Maximize2 />
+            </a>
           </Button>
         </Tooltip>
-      )}
+        {onClose && (
+          <Tooltip content="Close" shortcut="Esc">
+            <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+              <X />
+            </Button>
+          </Tooltip>
+        )}
+      </div>
     </div>
   );
 }
@@ -193,17 +212,18 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
   const tabSegments = VIEWS.map(v => ({
     value: v.value,
     label: v.label,
-    ...(v.value === "fit" && job.score !== null ? { count: job.score } : {}),
   }));
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", settling && "pointer-events-none")}>
       <div className={cn("flex-1", panel && "min-h-0 overflow-y-auto overscroll-contain")}>
-        <div className={cn("pt-4 sm:pt-6", pad)}>
+        <div className={cn("pt-4 sm:pt-5", pad)}>
           <div className={measure}>
             <Header
               job={job}
               threshold={threshold}
+              layout={layout}
+              onFit={view === "fit"}
               onOpenFit={() => {
                 open("fit");
               }}
@@ -212,13 +232,13 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
         </div>
         <div
           className={cn(
-            "sticky z-10 mt-4 border-b border-border bg-[var(--job-bg)] py-2",
-            panel ? "top-0" : "top-[calc(3rem+env(safe-area-inset-top))] lg:top-[calc(3rem+1px)]",
+            "sticky z-10 mt-3 border-b border-border bg-[var(--job-bg)] py-2",
+            panel ? "top-0" : "top-[var(--topbar-h)] lg:top-[calc(3rem+1px)]",
             pad,
           )}
         >
           <div className={measure}>
-            <Segments aria-label="Job details" value={view} onValueChange={open} segments={tabSegments} />
+            <Segments aria-label="Job details" value={view} onValueChange={open} segments={tabSegments} className="-ml-2" />
           </div>
         </div>
         {card && (
@@ -269,7 +289,7 @@ export function JobDetail({ id, layout, onClose, onActed, position }: JobDetailP
         </div>
       </div>
     ) : (
-      <Body key={`${job.id}:${kind ?? ""}`} kind={kind} job={job} layout={layout} onActed={onActed} />
+      <Body key={job.id} kind={kind} job={job} layout={layout} onActed={onActed} />
     );
 
   return (

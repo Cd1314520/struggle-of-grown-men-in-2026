@@ -211,16 +211,17 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
         },
       ];
   return (
-    <li className="flex min-w-0 flex-col gap-3 border-b border-border py-4 last:border-b-0">
+    <li className="flex min-w-0 flex-col gap-2.5 py-3.5 first:pt-2 last:pb-0">
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
           <div className="pane-body font-medium text-fg">
             <Linkified fullUrl text={title} />
           </div>
-          <div className="pane-caption mt-2 flex flex-col gap-1">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-fg-muted">
             {kind && <span>{kind}</span>}
             <span
               className={cn(
+                "font-medium",
                 state.tone === "danger" && "text-danger-text",
                 state.tone === "warning" && "text-warning-text",
                 state.tone === "info" && "text-info-text",
@@ -236,12 +237,17 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
                 <Time at={step.done_at} prefix="Completed " />
               </span>
             )}
-            {step.link && (
-              <a href={step.link} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-accent-text underline-offset-2 hover:underline">
-                {step.link}
-              </a>
-            )}
           </div>
+          {step.link && (
+            <a
+              href={step.link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1.5 inline-flex max-w-full items-center gap-1 text-xs break-all text-accent-text underline-offset-2 hover:underline"
+            >
+              <span className="truncate">{step.link}</span>
+            </a>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {!mode && step.state === "todo" && (
@@ -443,14 +449,13 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
             : "No reply yet";
   return (
     <section data-decision="Next steps">
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
         <h2 className="mr-auto pane-heading text-fg">Next steps</h2>
         {!ended && !adding && (
           <Button
             variant="ghost"
             size="sm"
             icon={<Plus />}
-            className="-mr-2.5 touch:-mr-3"
             onClick={() => {
               setAdding(true);
             }}
@@ -462,7 +467,7 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
           <MenuTrigger asChild>
             <Button variant="ghost" size="sm" className="-mr-2.5 touch:-mr-3">
               Outcome
-              <ChevronDown />
+              <ChevronDown aria-hidden />
             </Button>
           </MenuTrigger>
           <MenuContent>
@@ -484,31 +489,15 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
       </div>
       <p
         className={cn(
-          "pane-body mt-3 font-medium",
-          !ended && next?.whose === "you" ? "text-warning-text" : job.status === "offer" ? "text-success-text" : "text-fg",
+          "mt-2 text-sm font-medium",
+          !ended && next?.whose === "you" ? "text-warning-text" : job.status === "offer" ? "text-success-text" : "text-fg-muted",
         )}
       >
         {who}
       </p>
-      {!ended && job.status !== "offer" && next?.quiet && <p className="pane-body text-warning-text">Quiet since {stepAt(next.at)}</p>}
-      {active.length > 0 && (
-        <ul className="mt-1 divide-y divide-border">
-          {active.map(step => (
-            <StepItem key={step.id} step={step} company={job.company} a={a} />
-          ))}
-        </ul>
-      )}
-      {history.length > 0 && (
-        <Disclosure id={`step-history:${job.id}`} summary={`Past steps (${history.length})`}>
-          <ul className="divide-y divide-border">
-            {history.map(step => (
-              <StepItem key={step.id} step={step} company={job.company} a={a} />
-            ))}
-          </ul>
-        </Disclosure>
-      )}
+      {!ended && job.status !== "offer" && next?.quiet && <p className="mt-0.5 text-sm text-warning-text">Quiet since {stepAt(next.at)}</p>}
       {adding && (
-        <div className="mt-4">
+        <div className="mt-3">
           <StepForm
             step={null}
             busy={a.busy === "step:add:"}
@@ -526,6 +515,22 @@ export function NextSteps({ job, a }: { job: JobDetail; a: JobActions }) {
             }}
           />
         </div>
+      )}
+      {active.length > 0 && (
+        <ul className="mt-1 divide-y divide-border">
+          {active.map(step => (
+            <StepItem key={step.id} step={step} company={job.company} a={a} />
+          ))}
+        </ul>
+      )}
+      {history.length > 0 && (
+        <Disclosure id={`step-history:${job.id}`} summary={`Past steps (${history.length})`} className="mt-3">
+          <ul className="divide-y divide-border">
+            {history.map(step => (
+              <StepItem key={step.id} step={step} company={job.company} a={a} />
+            ))}
+          </ul>
+        </Disclosure>
       )}
       <ConfirmDialog
         open={withdrawing}

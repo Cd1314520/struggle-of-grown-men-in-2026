@@ -50,7 +50,7 @@
   --color-white: #fff;
   --color-black: #000;
 
-  --color-canvas: var(--canvas);  --color-surface: var(--surface);  --color-subtle: var(--subtle);  --color-muted: var(--muted);  --color-overlay: var(--overlay);
+  --color-canvas: var(--canvas);  --color-surface: var(--surface);  --color-surface-raised: var(--surface-raised);  --color-subtle: var(--subtle);  --color-muted: var(--muted);  --color-overlay: var(--overlay);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-fg: var(--fg);  --color-fg-muted: var(--fg-muted);  --color-fg-subtle: var(--fg-subtle);  --color-accent: var(--accent);
@@ -62,6 +62,7 @@
   --color-warning-soft: var(--warning-soft);
   --color-warning-text: var(--warning-text);
   --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
   --color-danger-soft: var(--danger-soft);
   --color-danger-text: var(--danger-text);
   --color-info: var(--info);
@@ -89,6 +90,7 @@
     --text-sm: 0.9375rem;    --text-sm--line-height: 1.375rem;
     --text-base: 1rem;    --text-base--line-height: 1.5rem;
     --text-lg: 1.0625rem;    --text-lg--line-height: 1.5rem;
+    --text-xl: 1.25rem;    --text-xl--line-height: 1.75rem;
     --text-2xl: 1.375rem;    --text-2xl--line-height: 1.875rem;
     --text-3xl: 1.75rem;    --text-3xl--line-height: 2.25rem;
   }
@@ -144,16 +146,17 @@
   color-scheme: light;
   --canvas: #f4f4f6;
   --surface: #ffffff;
+  --surface-raised: #ffffff;
   --subtle: #f6f6f8;
   --muted: #ededf1;
   --overlay: rgb(16 16 22 / 0.28);
   --border: #e9e9ee;
   --border-strong: #dadae0;
   --fg: #1c1c21;
-  --fg-muted: #64646f;
-  --fg-subtle: #737380;
+  --fg-muted: #5e5e69;
+  --fg-subtle: #666673;
   --accent: #5e6ad2;
-  --accent-hover: #5461c8;
+  --accent-hover: #525ec4;
   --accent-fg: #ffffff;
   --accent-soft: #eef0fc;
   --accent-text: #4c58c2;
@@ -163,7 +166,8 @@
   --warning: #e09423;
   --warning-soft: #fdf3e2;
   --warning-text: #976109;
-  --danger: #dc4c44;
+  --danger: #c93b33;
+  --danger-hover: #b6322b;
   --danger-soft: #fdeeed;
   --danger-text: #b5352e;
   --info: #3d84e6;
@@ -173,6 +177,7 @@
   --chart-2: #8e97e2;
   --chart-3: #bcc2f0;
   --chart-4: #e1e4f9;
+  --topbar-h: calc(3rem + env(safe-area-inset-top));
   --app-h: 100dvh;
 }
 @media (min-width: 64rem) {
@@ -185,16 +190,17 @@
   color-scheme: dark;
   --canvas: #0d0d0f;
   --surface: #141416;
+  --surface-raised: #222227;
   --subtle: #1c1c20;
   --muted: #29292e;
   --overlay: rgb(0 0 0 / 0.6);
   --border: #232327;
-  --border-strong: #303036;
+  --border-strong: #34343b;
   --fg: #ececee;
-  --fg-muted: #9c9ca6;
-  --fg-subtle: #82828d;
+  --fg-muted: #a2a2ac;
+  --fg-subtle: #92929e;
   --accent: #5e6ad2;
-  --accent-hover: #6b77dc;
+  --accent-hover: #525ec4;
   --accent-fg: #ffffff;
   --accent-soft: #1b1d33;
   --accent-text: #9aa3f2;
@@ -204,7 +210,8 @@
   --warning: #e3a03a;
   --warning-soft: #281f0f;
   --warning-text: #f0bb63;
-  --danger: #eb5b53;
+  --danger: #c73a32;
+  --danger-hover: #d4453d;
   --danger-soft: #2b1414;
   --danger-text: #ff8a83;
   --info: #5b9cf5;
@@ -214,6 +221,10 @@
   --chart-2: #5660b8;
   --chart-3: #3b4282;
   --chart-4: #262a4f;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.35), inset 0 1px 0 0 rgb(255 255 255 / 0.04);
+  --shadow-sm: 0 2px 4px 0 rgb(0 0 0 / 0.4), inset 0 1px 0 0 rgb(255 255 255 / 0.04);
+  --shadow-md: 0 6px 16px -2px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.35), inset 0 1px 0 0 rgb(255 255 255 / 0.05);
+  --shadow-lg: 0 14px 36px -6px rgb(0 0 0 / 0.65), 0 4px 10px -2px rgb(0 0 0 / 0.45), inset 0 1px 0 0 rgb(255 255 255 / 0.06);
 }
 
 @layer base {
@@ -266,26 +277,29 @@
   }
 }
 
+/* Detail panes use one reading size. Headings, not metadata, change scale. */
+@utility pane-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  @apply text-xl font-semibold;
+}
+@utility pane-heading {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  @apply text-lg font-semibold;
+}
+@utility pane-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  @apply text-base;
+}
+@utility pane-caption {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  @apply text-base text-fg-muted;
+}
+
 @layer components {
-  /* Detail panes use one reading size. Headings, not metadata, change scale. */
-  .pane-title, .pane-heading, .pane-body, .pane-caption {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .pane-title {
-    @apply text-xl font-semibold;
-  }
-  .pane-heading {
-    font-size: 1rem;
-    line-height: 1.5;
-    font-weight: 600;
-  }
-  .pane-body, .pane-caption {
-    @apply text-base;
-  }
-  .pane-caption {
-    @apply text-fg-muted;
-  }
   .prose {
     @apply text-base text-fg;
     h1,

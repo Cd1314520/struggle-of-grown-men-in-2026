@@ -34,6 +34,10 @@ const parts = (pairs: readonly (readonly [number, string])[]) =>
     .map(([n, what]) => `${n.toLocaleString()} ${what}`)
     .join(", ");
 
+export function pipelineAttention(a: Summary["attention"]): number {
+  return a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed + a.blocked;
+}
+
 export const NAV: readonly NavItem[] = [
   { page: "overview", label: "Today", icon: LayoutGrid, group: "workspace", go: "o", aliases: "overview home dashboard" },
   {
@@ -53,8 +57,12 @@ export const NAV: readonly NavItem[] = [
     group: "workspace",
     go: "a",
     aliases: "sent interviews offers followups",
-    badge: s => ({ value: s.quiet, tone: "warning" }),
-    describe: s => `${s.quiet.toLocaleString()} gone quiet for ${s.quietDays}+ days`,
+    badge: s => ({ value: s.attention.applications ?? s.quiet, tone: "warning" }),
+    describe: s =>
+      parts([
+        [s.attention.applications ?? 0, "need your action"],
+        [s.quiet, `gone quiet for ${s.quietDays}+ days`],
+      ]),
   },
   {
     page: "questions",
@@ -73,10 +81,7 @@ export const NAV: readonly NavItem[] = [
     group: "workspace",
     go: "p",
     aliases: "failed blocked applying assessing",
-    badge: s => {
-      const a = s.attention;
-      return { value: a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed + a.blocked, tone: "warning" };
-    },
+    badge: s => ({ value: pipelineAttention(s.attention), tone: "warning" }),
     describe: ({ attention: a }) =>
       parts([
         [a.confirmSubmit, a.confirmSubmit === 1 ? "submit to OK" : "submits to OK"],

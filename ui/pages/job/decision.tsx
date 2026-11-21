@@ -880,7 +880,7 @@ export function DecisionBar({ d, busy, docked }: { d: Decision; busy: string | n
     <div
       className={cn(
         "border-t border-border bg-surface/95 backdrop-blur",
-        docked ? "sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 animate-slide-up px-(--list-x) py-3 lg:bottom-0" : "px-4 py-2 sm:px-6",
+        docked ? "sticky bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] z-10 animate-slide-up px-(--list-x) py-3 lg:bottom-0" : "px-4 py-2.5 sm:px-6",
       )}
       data-decision={d.title}
     >
@@ -889,7 +889,7 @@ export function DecisionBar({ d, busy, docked }: { d: Decision; busy: string | n
           <p className="pane-heading">{d.title}</p>
           {d.lead && <p className="pane-caption">{d.lead}</p>}
         </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2">
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
           <MoreMenu acts={d.menu} busy={busy} />
           {d.secondary.map(x => (
             <ActButton key={x.key + x.label} act={x} busy={busy} className="max-sm:[&_kbd]:hidden" />

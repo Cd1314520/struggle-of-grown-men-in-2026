@@ -37,7 +37,7 @@ export function ListDetail({
     to.focus();
   };
   return (
-    <div className="lg:flex lg:h-(--app-h)">
+    <div className="lg:flex lg:min-h-0 lg:flex-1">
       <div
         ref={list}
         onKeyDown={ev => {

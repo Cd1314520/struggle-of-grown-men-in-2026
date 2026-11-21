@@ -411,7 +411,7 @@ export function SetupPage() {
             </section>
           )}
           <WorkspaceSection title="Setup checklist" className="border-b-0">
-            <ul aria-label="Other setup steps" className="max-w-2xl">
+            <ul aria-label={current ? "Other setup steps" : "Setup checklist"} className="max-w-4xl">
               {data.steps
                 .filter(step => step !== current)
                 .map(step => (

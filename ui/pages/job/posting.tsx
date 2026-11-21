@@ -1,6 +1,6 @@
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import type { JobDetail } from "../../../src/api-types";
-import { Disclosure, Time } from "../../components/ui";
+import { Disclosure, Linkified, Time } from "../../components/ui";
 import { cap, unent } from "../../lib/format";
 
 const SOURCE = (s: string) => (s === "linkedin" ? "LinkedIn" : cap(s));
@@ -14,7 +14,7 @@ function SourceLink({ url, source, original }: { url: string; source: string; or
       className="pane-body w-fit [overflow-wrap:anywhere] text-accent-text underline-offset-2 hover:underline"
     >
       {original ? `Original posting on ${SOURCE(source)}` : SOURCE(source)}
-      <ExternalLink aria-hidden className="ml-1 inline size-3.5 align-[-2px]" />
+      <ArrowUpRight aria-hidden className="ml-0.5 inline size-3.5 align-[-2px]" />
     </a>
   );
 }
@@ -31,7 +31,9 @@ export function Posting({ job }: { job: JobDetail }) {
       {!desc ? (
         <p className="pane-caption">The description was not captured.</p>
       ) : (
-        <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">{desc}</p>
+        <p className="pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">
+          <Linkified text={desc} />
+        </p>
       )}
       {alternatives.length > 0 && (
         <Disclosure summary="Other listings" inset={false}>

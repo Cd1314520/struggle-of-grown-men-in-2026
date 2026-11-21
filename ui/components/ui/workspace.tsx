@@ -44,9 +44,9 @@ export function WorkspaceBar({
   return (
     <div
       className={cn(
-        "@container/bar z-20 flex shrink-0 flex-wrap items-center gap-x-3 border-b border-border bg-surface px-(--list-x)",
-        col ? "lg:relative lg:before:absolute lg:before:inset-x-0 lg:before:top-12 lg:before:h-px lg:before:bg-border" : "lg:sticky lg:top-0",
-        pinSearch && "max-lg:sticky max-lg:top-[calc(3rem+env(safe-area-inset-top))]",
+        "@container/bar z-20 flex shrink-0 flex-wrap items-center gap-x-2.5 border-b border-border bg-surface px-(--list-x)",
+        !col && "lg:sticky lg:top-0",
+        pinSearch && "max-lg:sticky max-lg:top-[var(--topbar-h)]",
       )}
     >
       <div
@@ -58,14 +58,14 @@ export function WorkspaceBar({
         )}
       >
         {back}
-        <Title className="pane-body font-medium text-fg max-lg:sr-only">{title}</Title>
+        <Title className="text-base font-semibold text-fg max-lg:sr-only">{title}</Title>
         {count !== undefined && (
-          <span className="tabular shrink-0 text-sm text-fg-subtle max-lg:text-fg-muted">
+          <span className="tabular inline-flex h-5 shrink-0 items-center justify-center rounded-full bg-muted px-2 text-xs leading-none font-medium text-fg-muted max-lg:h-auto max-lg:bg-transparent max-lg:px-0 max-lg:text-sm">
             {count.toLocaleString()}
-            {noun && <span className="lg:hidden"> {noun}</span>}
+            {noun && <span className="ml-1 lg:hidden">{noun}</span>}
           </span>
         )}
-        {meta && <span className="pane-caption basis-full max-lg:hidden">{meta}</span>}
+        {meta && <span className="pane-caption ml-1 text-sm max-lg:hidden">{meta}</span>}
       </div>
       {tabs && <div className={cn(LINE, "order-1 min-h-12 min-w-0 max-lg:flex-1 lg:order-2 lg:ml-3 [&_[role=tablist]]:min-w-0")}>{tabs}</div>}
       {tabs && tools && <div aria-hidden className={cn("order-3 basis-full", !split && "lg:hidden")} />}
@@ -75,7 +75,7 @@ export function WorkspaceBar({
             LINE,
             "order-4 h-12 flex-1 touch:h-14 [&>*]:w-full",
             col
-              ? cn("lg:h-12 lg:min-w-36 lg:[&_input]:text-ellipsis", split ? "lg:order-4" : "lg:order-2 lg:basis-24")
+              ? cn("lg:h-12 lg:min-w-28 lg:[&_input]:text-ellipsis", split ? "lg:order-4" : "lg:order-2 lg:basis-24")
               : "lg:ml-auto lg:h-12 lg:w-56 lg:flex-none lg:@[80rem]/bar:w-64",
           )}
         >
@@ -83,7 +83,7 @@ export function WorkspaceBar({
         </div>
       )}
       {controls && (
-        <div className={cn(LINE, "order-5 min-h-12 max-w-full flex-wrap gap-2 py-1 touch:min-h-14 lg:min-h-12", !search && !col && "lg:ml-auto")}>
+        <div className={cn(LINE, "order-5 min-h-12 max-w-full flex-wrap gap-1.5 py-1 touch:min-h-14 lg:min-h-12", !search && !col && "lg:ml-auto")}>
           {controls}
         </div>
       )}
@@ -147,7 +147,7 @@ export function Workspace({
     <section
       aria-label={ariaLabel}
       className={cn(
-        "@container/ws flex min-w-0 flex-col bg-surface [--list-x:1rem] max-lg:min-h-[calc(100dvh-3rem)] max-lg:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]",
+        "@container/ws flex min-w-0 flex-col bg-surface [--list-x:1rem] max-lg:min-h-[calc(100dvh-var(--topbar-h))] max-lg:pb-[calc(3.5rem+1px+env(safe-area-inset-bottom))]",
         col ? "max-lg:sm:[--list-x:1.5rem] lg:h-full" : "min-h-full sm:[--list-x:1.5rem]",
         className,
       )}
@@ -159,11 +159,11 @@ export function Workspace({
         aria-label={bodyLabel}
         aria-rowcount={rowCount}
         className={cn(
-          "min-w-0 [--group-top:3rem]",
+          "min-w-0 [--group-top:var(--topbar-h)]",
           col
             ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:[--group-top:0px]"
             : cn("flex flex-1 flex-col", bar?.tabsRow ? "lg:[--group-top:calc(5.75rem+2px)]" : "lg:[--group-top:calc(3rem+1px)]"),
-          pinSearch && "max-lg:[&_[role=row].sticky]:static",
+          pinSearch && "max-lg:[&_[role=row].sticky]:static max-lg:[&_[role=presentation].sticky]:static",
           loading && "opacity-60 transition-opacity",
         )}
       >
@@ -199,9 +199,13 @@ export function WorkspaceSection({
     <section id={id} className={cn("scroll-mt-14 border-b border-border", !flush && "pb-4", className)}>
       <div className={cn("flex flex-wrap items-start gap-x-3 gap-y-2 px-(--list-x) pt-4", flush ? "pb-2" : "pb-3")}>
         <div className="min-w-0 flex-1 basis-60">
-          <h2 className={cn("pane-heading", tone === "danger" ? "text-danger-text" : "text-fg")}>
-            {title}
-            {count !== undefined && <span className="tabular ml-2 font-normal text-fg-muted">{count.toLocaleString()}</span>}
+          <h2 className={cn("pane-heading flex items-center gap-2", tone === "danger" ? "text-danger-text" : "text-fg")}>
+            <span>{title}</span>
+            {count !== undefined && (
+              <span className="tabular inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-muted px-1.5 text-xs leading-none font-medium text-fg-muted">
+                {count.toLocaleString()}
+              </span>
+            )}
           </h2>
           {description && <p className="pane-caption mt-1 max-w-prose">{description}</p>}
         </div>

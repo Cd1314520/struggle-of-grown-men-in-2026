@@ -94,6 +94,7 @@ export interface BlockersResult {
 
 export interface Attention {
   review: number;
+  applications?: number;
   questions: number;
   confirmSubmit: number;
   manual: number;

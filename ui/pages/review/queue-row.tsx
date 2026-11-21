@@ -1,7 +1,7 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { ListRow, Time } from "../../components/ui";
+import { CompanyMark, ListRow, Time } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
 
@@ -21,11 +21,13 @@ export function QueueRow({ job, threshold, underCompany, link }: { job: Row; thr
   return (
     <ListRow
       {...link}
+      lead={!underCompany ? <CompanyMark name={job.company} /> : undefined}
       title={unent(job.title)}
-      secondary={secondary}
+      titleClassName="line-clamp-2"
+      secondary={secondary && <span className="line-clamp-1">{secondary}</span>}
       gist={
         reason ? (
-          <span className="break-words whitespace-normal text-warning-text">{reason}</span>
+          <span className="line-clamp-1 break-words whitespace-normal text-warning-text">{reason}</span>
         ) : job.appliedThere > 0 ? (
           <span className="text-fg-subtle">Applied here before</span>
         ) : null

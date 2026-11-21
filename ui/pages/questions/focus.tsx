@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { AnswerScope, QuestionGroup } from "../../../src/questions";
 import type { Job } from "./model";
-import { Button, Checkbox, Disclosure, Kbd, Linkified, Select, Spinner, Textarea, Time, Tooltip } from "../../components/ui";
+import { Button, Checkbox, Disclosure, Kbd, Linkified, ScoreBadge, Select, Spinner, Textarea, Time, Tooltip } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { combo, typing, useHotkeys } from "../../lib/hotkeys";
@@ -254,9 +254,9 @@ export function FocusPane({
                   </>
                 ) : (
                   <>
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <p className="pane-body font-medium">{job.title}</p>
-                      {job.score != null && <span className="pane-caption tabular font-medium text-fg">Fit {job.score}</span>}
+                      {job.score != null && <ScoreBadge value={job.score} />}
                     </div>
                     <a href={href("pipeline", job.id)} className="pane-caption group self-start underline-offset-2 hover:text-fg hover:underline touch:py-1">
                       {job.company}
@@ -270,7 +270,12 @@ export function FocusPane({
               Asked <Time at={group.createdAt} />
               {after > 0 && ` · ${plural(after, "more question")} after this`}
             </p>
-            {missing && <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">Missing: {missing}</p>}
+            {missing && (
+              <p className="rounded-md border border-border bg-subtle px-3 py-2 text-sm whitespace-pre-line text-fg [overflow-wrap:anywhere]">
+                <span className="font-medium text-fg-muted">Missing: </span>
+                {missing}
+              </p>
+            )}
           </div>
 
           {context && <FormContext text={context} />}

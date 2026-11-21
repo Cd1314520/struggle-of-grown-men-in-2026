@@ -1,7 +1,7 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { ListRow, Time } from "../../components/ui";
+import { CompanyMark, ListRow, Time } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
 
@@ -43,13 +43,14 @@ export function ArchiveRow({ job, threshold, at, link }: { job: Row; threshold: 
   return (
     <ListRow
       {...link}
+      lead={<CompanyMark name={job.company} />}
       title={unent(job.title)}
       secondary={where ? `${unent(job.company)} · ${where}` : unent(job.company)}
       gist={
         label && (
           <>
-            <span className="block">{label}</span>
-            {why.detail && <span className="pane-caption block">{why.detail}</span>}
+            <span className="block font-medium text-fg">{label}</span>
+            {why.detail && <span className="pane-caption line-clamp-2 block">{why.detail}</span>}
           </>
         )
       }

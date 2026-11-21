@@ -111,9 +111,11 @@ function Waiting({ s }: { s: Summary | undefined }) {
   const a = s.attention;
   const parts: [number, string, string][] = [
     [a.questions, plural(a.questions, "question"), href("questions")],
+    [a.ambiguous, `${num(a.ambiguous)} to check`, `${href("pipeline")}?group=needs_you`],
     [a.manual, plural(a.manual, "hand-off"), `${href("pipeline")}?group=needs_you`],
     [a.confirmSubmit, plural(a.confirmSubmit, "submit", "submits").concat(" to confirm"), `${href("pipeline")}?group=needs_you`],
     [a.coverLetter, plural(a.coverLetter, "cover letter"), `${href("pipeline")}?group=needs_you`],
+    [a.blocked, `${num(a.blocked)} blocked`, `${href("pipeline")}?group=blocked`],
     [a.failed, `${num(a.failed)} failed`, `${href("pipeline")}?group=failed`],
   ];
   const shown = parts.filter(([n]) => n > 0);

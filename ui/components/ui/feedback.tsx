@@ -47,9 +47,8 @@ export function SkeletonRows({ rows = 8, dense, lead = true, className }: { rows
         <div
           key={i}
           className={cn(
-            "relative flex items-center gap-3 px-[var(--list-x,1rem)] after:absolute after:right-0 after:bottom-0 after:h-px after:bg-border/70",
-            mark ? "after:left-[calc(var(--list-x,1rem)+2.75rem)]" : "after:left-[var(--list-x,1rem)]",
-            dense ? "min-h-10 py-2" : "min-h-16 py-2.5",
+            "relative flex items-center gap-3 px-[var(--list-x,1rem)] after:absolute after:right-0 after:bottom-0 after:left-[var(--list-x,1rem)] after:h-px after:bg-border/70",
+            dense ? "min-h-10 py-2" : "min-h-12 py-2.5",
           )}
         >
           {mark && <Skeleton className="size-8 shrink-0 rounded-md" />}
@@ -69,6 +68,7 @@ export function SkeletonRows({ rows = 8, dense, lead = true, className }: { rows
 
 export function Callout({
   tone = "neutral",
+  role,
   icon,
   title,
   children,
@@ -76,6 +76,7 @@ export function Callout({
   className,
 }: {
   tone?: "neutral" | "accent" | "warning" | "danger" | "success";
+  role?: "alert" | "status" | undefined;
   icon?: ReactNode;
   title?: ReactNode;
   children?: ReactNode;
@@ -91,7 +92,7 @@ export function Callout({
   };
   return (
     <div
-      role={tone === "danger" || tone === "warning" ? "alert" : "status"}
+      role={role}
       className={cn("flex items-start gap-3 rounded-lg border px-4 py-3 [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0", tones[tone], className)}
     >
       {icon}

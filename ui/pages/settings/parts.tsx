@@ -30,7 +30,7 @@ export function SettingsPanel({
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </header>
       {notice}
-      <div className="min-w-0 divide-y divide-border/70 px-(--list-x)">{children}</div>
+      <div className="min-w-0 divide-y divide-border/70 px-(--list-x) [&>h3]:border-t-0 [&>h3+*]:border-t-0">{children}</div>
       {footer && <div className="pane-caption mx-(--list-x) border-t border-border/70 pt-3">{footer}</div>}
     </section>
   );
@@ -77,7 +77,7 @@ export function SettingRow({
           className={cn(
             "pane-body flex min-w-0 flex-wrap items-center gap-2",
             block && "mt-1.5",
-            !block && "sm:col-start-2 sm:row-start-1 sm:max-w-[26rem] sm:justify-end",
+            !block && "sm:col-start-2 sm:row-start-1 sm:max-w-[26rem] sm:self-start sm:justify-end",
             !block && !!description && "sm:row-span-2",
             !block && !stack && "col-start-2 row-start-1 max-sm:justify-end",
             stack && "max-sm:mt-1.5",

@@ -12,6 +12,7 @@ import {
   ListRow,
   ListGroup,
   Pagination,
+  ScoreBadge,
   SearchInput,
   Menu,
   MenuContent,
@@ -66,10 +67,10 @@ function Row({ run, dim }: { run: readonly ListedBlocker[]; dim: boolean }) {
       }
       secondary={many ? undefined : b.company}
       gist={
-        <div className="flex min-w-0 flex-col gap-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-0.5">
           <span className={cn("font-medium", faded ? "text-fg-muted" : "text-fg")}>{CAUSE[b.cause]}</span>
-          {again && <span>{`Stopped ${num(run.length)} times`}</span>}
           {status}
+          {again && <span className="text-fg-muted">{`Stopped ${num(run.length)} times`}</span>}
         </div>
       }
       snippet={
@@ -109,7 +110,7 @@ function Row({ run, dim }: { run: readonly ListedBlocker[]; dim: boolean }) {
       }
       fact={
         <>
-          {!many && b.score !== null && <span className="tabular font-medium text-fg">Fit {b.score}</span>}
+          {!many && b.score !== null && <ScoreBadge value={b.score} />}
           <span className="flex items-center gap-1">
             {!many && (
               <Tooltip content="Open the posting">

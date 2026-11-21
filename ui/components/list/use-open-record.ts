@@ -52,7 +52,9 @@ export function useOpenRecord({ base, view, lp, search, autoOpen = false, advanc
   }
 
   const hrefOf = (id: number | null) => {
-    const q = route().params.toString();
+    const nextParams = new URLSearchParams(route().params);
+    if (id !== null && lp.group && !nextParams.has("group")) nextParams.set("group", lp.group);
+    const q = nextParams.toString();
     return `#${base}${id ? `/${id}` : ""}${q ? `?${q}` : ""}`;
   };
   const open = (id: number | null) => {

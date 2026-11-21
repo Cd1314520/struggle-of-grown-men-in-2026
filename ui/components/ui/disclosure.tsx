@@ -30,11 +30,11 @@ export function Disclosure({
       }}
       className={className}
     >
-      <Collapsible.Trigger className="pane-body group inline-flex max-w-full items-start gap-1 text-left text-fg-muted hover:text-fg touch:min-h-9">
-        <ChevronRight className="mt-[0.25em] size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
+      <Collapsible.Trigger className="pane-body group inline-flex max-w-full items-center gap-1.5 text-left text-fg-muted hover:text-fg touch:min-h-9">
+        <ChevronRight aria-hidden className="size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90" />
         {summary}
       </Collapsible.Trigger>
-      <Collapsible.Content className={cn("pane-body mt-2 animate-in", inset && "pl-[18px]")}>{children}</Collapsible.Content>
+      <Collapsible.Content className={cn("pane-body mt-2 animate-in", inset && "pl-5")}>{children}</Collapsible.Content>
     </Collapsible.Root>
   );
 }

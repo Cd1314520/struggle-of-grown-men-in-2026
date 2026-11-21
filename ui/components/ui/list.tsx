@@ -12,7 +12,7 @@ export type ListRowProps = Omit<ComponentProps<"a">, "title" | "ref"> & {
   lead?: ReactNode;
   indent?: boolean;
   title: ReactNode;
-  titleClassName?: string;
+  titleClassName?: string | undefined;
   secondary?: ReactNode;
   gist?: ReactNode;
   snippet?: ReactNode;
@@ -52,7 +52,7 @@ export function ListRow({ href, selected, lead, indent, title, titleClassName, s
         {shown(snippet) && <div className="pane-caption max-w-prose">{snippet}</div>}
       </div>
       {shown(fact) && (
-        <div role="cell" className="pane-caption tabular flex shrink-0 flex-col items-end gap-0.5 pt-0.5 text-right whitespace-nowrap">
+        <div role="cell" className="tabular flex shrink-0 flex-col items-end gap-1 pt-0.5 text-right text-xs text-fg-muted whitespace-nowrap">
           {fact}
         </div>
       )}
@@ -82,17 +82,21 @@ export function ListGroup({
 }) {
   return (
     <div
-      role="row"
+      role="presentation"
       className={cn(
         "pane-body relative flex min-h-9 flex-wrap items-center gap-x-2 bg-subtle py-1 font-medium text-fg after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border/70",
-        sticky && "sticky top-[var(--group-top,3rem)] z-10",
+        sticky && "sticky top-[var(--group-top,var(--topbar-h))] z-10",
         X,
         className,
       )}
     >
       {lead}
       <span className="min-w-0 wrap-anywhere">{label}</span>
-      {count !== undefined && <span className="tabular shrink-0 font-normal text-fg-subtle">{count.toLocaleString()}</span>}
+      {count !== undefined && (
+        <span className="tabular inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface-raised px-1.5 text-2xs leading-none font-medium text-fg-muted">
+          {count.toLocaleString()}
+        </span>
+      )}
       {hint && <span className="pane-caption basis-full font-normal">{hint}</span>}
     </div>
   );
@@ -100,20 +104,19 @@ export function ListGroup({
 
 export function ListNotice({
   tone = "neutral",
+  role,
   icon,
   children,
   action,
 }: {
   tone?: "neutral" | "warning";
+  role?: "alert" | "status" | undefined;
   icon?: ReactNode;
   children: ReactNode;
   action?: ReactNode;
 }) {
   return (
-    <div
-      role={tone === "warning" ? "alert" : "status"}
-      className={cn("flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2 text-sm text-fg", X)}
-    >
+    <div role={role} className={cn("flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border py-2 text-sm text-fg", X)}>
       <div className="flex min-w-0 flex-1 basis-56 items-start gap-x-3">
         {icon && (
           <span
