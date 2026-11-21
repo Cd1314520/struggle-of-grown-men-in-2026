@@ -9,6 +9,7 @@ describe("screening postings before triage", () => {
   it("drops applications on portals that never let this machine through", () => {
     expect(screenOut("Software Engineer", "Austin, TX", "https://www.paycomonline.net/v4/ats/web.php/portal/E1A0/jobs/3")).toMatch(/Paycom/);
     expect(screenOut("Software Engineer", "Austin, TX", "https://jobs.lever.co/acme/0b1c2d3e")).toMatch(/Lever/);
+    expect(screenOut("Software Engineer", "Austin, TX", "https://olivia.paradox.ai/co/Victra")).toMatch(/Paradox/);
     expect(screenOut("Software Engineer", "Austin, TX", "https://job-boards.greenhouse.io/acme/jobs/1")).toBeNull();
     expect(screenOut("Software Engineer", "Austin, TX", "not a url")).toBeNull();
   });

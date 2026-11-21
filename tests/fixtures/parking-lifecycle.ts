@@ -128,11 +128,15 @@ const browser: Browser = {
     const id = saved !== null && reused ? saved : ++nextTab === 1 ? "draft-tab" : `draft-tab-${nextTab}`;
     simulatedTabs.add(id);
     let revoked = false;
+    const owned = new Set([id]);
     const b: JobBrowser = {
       tabId: id,
       reused,
       port: config.chrome.proxyPort,
-      ownsTarget: target => !revoked && target === id,
+      ownsTarget: target => !revoked && owned.has(target),
+      admitTarget: target => {
+        if (!revoked) owned.add(target);
+      },
       revoke: () => {
         revoked = true;
       },

@@ -135,9 +135,12 @@ export function runOmp(opts: WorkerOptions): WorkerHandle {
           });
         break;
       }
-      case "tool_execution_start":
-        if (typeof f.intent === "string" && f.intent) log("step", f.intent);
+      case "tool_execution_start": {
+        const intent = typeof f.intent === "string" ? f.intent.trim() : "";
+        if (intent) log("step", intent);
+        else if (f.toolName && !(f.toolName in opts.tools)) log("step", f.toolName);
         break;
+      }
       case "message_end":
         if (f.message?.role === "assistant") {
           const text = (f.message.content ?? [])

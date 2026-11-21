@@ -659,6 +659,28 @@ describe("durable questions", () => {
     assert.equal(isSubmitting(2), false);
     assert.equal(isVerifying(2), false);
     assert.equal(isRecovering(2), false);
+
+    job(3);
+    recordCheckpoint(3, checkpoint);
+    authorizeSubmit(3); markAmbiguous(3); queueVerification(3); beginAttempt(3);
+
+    assert.throws(() => resolveAmbiguityWithEvidence(3, "closed", {
+      notes: "Posting filled", requisitionId: "REQ-300", source: "portal", status: "not_submitted", checkpoint
+    }));
+
+    resolveAmbiguityWithEvidence(3, "closed", {
+      notes: "Posting says job has been filled and no account or receipt exists",
+      requisitionId: "REQ-300",
+      source: "portal",
+      status: "closed",
+      checkpoint,
+    });
+
+    assert.equal(getJob(3).status, "skipped");
+    assert.match(getJob(3).note, /posting closed:/);
+    assert.match(getJob(3).note, /req=REQ-300/);
+    assert.equal(isSubmitting(3), false);
+    assert.equal(isVerifying(3), false);
   `);
   });
 

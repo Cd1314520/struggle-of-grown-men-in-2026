@@ -178,6 +178,20 @@ describe("tenants named in the path or query of shared ATS hosts", () => {
     assert.equal(look("sjobs.brassring.com/TGNewUI/?partnerid=25771").error, "no_account_found");
     create("https://www1.jobdiva.com/portal/?a=abc");
     assert.equal(look("https://www1.jobdiva.com/portal/?a=xyz").error, "no_account_found");
+
+    const jt4 = create("https://myjobs.adp.com/jt4currentopeningscx3/cx/job-details");
+    assert.equal(look("myjobs.adp.com/JT4CurrentOpeningsCX3/auth").password, jt4.password);
+    assert.equal(look("https://myjobs.adp.com/otheremployer/auth").error, "no_account_found");
+    assert.equal(look("https://myjobs.adp.com/").error, "invalid_domain");
+
+    const trident = create("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=3825f7a8&jobId=596499");
+    assert.equal(look("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=3825F7A8&jobId=999").password, trident.password);
+    assert.equal(look("https://workforcenow.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=othercid").error, "no_account_found");
+    assert.equal(look("https://workforcenow.cloud.adp.com/mascsr/default/mdf/recruitment/recruitment.html?cid=3825f7a8").error, "no_account_found");
+
+    const adpRecruit = create("https://recruiting.adp.com/srccsh/public/RTI.home?r=5001239455506&c=2168007&d=External");
+    assert.equal(look("https://recruiting.adp.com/srccsh/public/RTI.home?c=2168007").password, adpRecruit.password);
+    assert.equal(look("https://recruiting.adp.com/srccsh/public/RTI.home?c=9999999").error, "no_account_found");
   `);
   });
 });

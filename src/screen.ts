@@ -75,6 +75,7 @@ export function yearsAsked(description: string | null | undefined): number | nul
 const DEAD_ENDS: [RegExp, string][] = [
   [/(^|\.)paycomonline\.(net|com)$/, "Paycom's applicant portal refuses to create the candidate's account"],
   [/(^|\.)lever\.co$/, "Lever's hCaptcha rejects this machine's submissions"],
+  [/(^|\.)paradox\.ai$/, "Paradox/Olivia chat applications have no verifiable form submission"],
 ];
 
 // Why an application at `url` cannot get through, or null.

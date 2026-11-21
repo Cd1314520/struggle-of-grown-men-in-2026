@@ -685,19 +685,25 @@ export interface AmbiguityEvidence {
   notes: string;
   requisitionId: string;
   source: "portal" | "confirmation_email" | "submission_error";
-  status: "submitted" | "not_submitted" | "draft" | "incomplete" | "rejected";
+  status: "submitted" | "not_submitted" | "draft" | "incomplete" | "rejected" | "closed";
   messageId?: string;
   checkpoint: FillCheckpoint;
 }
 
 // Why this evidence does not settle the outcome it is offered for, or null when it does. Worded for
 // the verification worker, which reads it as the reply to verify_status.
-export function evidenceProblem(outcome: "submitted" | "not_submitted", evidence: Pick<AmbiguityEvidence, "source" | "status" | "messageId">): string | null {
+export function evidenceProblem(
+  outcome: "submitted" | "not_submitted" | "closed",
+  evidence: Pick<AmbiguityEvidence, "source" | "status" | "messageId">,
+): string | null {
   if (outcome === "submitted") {
     if (evidence.source !== "portal" && evidence.source !== "confirmation_email") return "submitted outcome requires source 'portal' or 'confirmation_email'.";
     if (evidence.source === "confirmation_email" && !evidence.messageId?.trim()) return "confirmation_email requires message_id from gmail.";
     if (evidence.status !== "submitted") return "submitted outcome requires status 'submitted'.";
     return null;
+  }
+  if (outcome === "closed") {
+    return evidence.source === "portal" && evidence.status === "closed" ? null : "closed outcome requires source 'portal' with status 'closed'.";
   }
   const valid =
     (evidence.source === "portal" && ["not_submitted", "draft", "incomplete"].includes(evidence.status)) ||
@@ -707,7 +713,7 @@ export function evidenceProblem(outcome: "submitted" | "not_submitted", evidence
     : "not_submitted requires source 'portal' with status 'not_submitted'|'draft'|'incomplete', or source 'submission_error' with status 'rejected'.";
 }
 
-export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted", evidence: AmbiguityEvidence): void {
+export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted" | "closed", evidence: AmbiguityEvidence): void {
   db.transaction(() => {
     const job = requireJob(jobId);
     if (isSettled(job)) throw new Error("Cannot resolve ambiguity on a terminal application");
@@ -737,6 +743,10 @@ export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted"
     if (outcome === "submitted") {
       resetFillPhase(jobId);
       if (!moveJob(jobId, "filling", to.submitted(durableNote), { quiet: true }))
+        throw new Error("Application must be in active filling status to resolve ambiguity");
+    } else if (outcome === "closed") {
+      resetFillPhase(jobId);
+      if (!moveJob(jobId, "filling", to.skipped(`posting closed: ${durableNote}`), { quiet: true }))
         throw new Error("Application must be in active filling status to resolve ambiguity");
     } else {
       if (!confirmNotSubmitted(jobId)) throw new Error("Application is not in verified ambiguous submission state");

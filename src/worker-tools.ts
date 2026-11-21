@@ -50,21 +50,28 @@ export const addCompanyTool = (also?: (postings: Posting[]) => string): HostTool
   },
 });
 
-export const gmailTools = (): Record<string, HostTool> => ({
+export const gmailTools = (opts?: { shouldContinue?: () => boolean }): Record<string, HostTool> => ({
   gmail_search: {
     description:
-      "Search the application mailbox with Gmail query syntax (e.g. 'from:greenhouse newer_than:1h'). Returns message summaries, and `next_page` when more match: call again with that `page` to read them.",
+      "Search the application mailbox with Gmail query syntax (e.g. 'from:greenhouse newer_than:1h'). Returns message summaries with receivedMs/receivedAt timestamps, now_ms, and `next_page` when more match. Pass `since_ms` to filter out older messages (for example, old verification codes from earlier applications).",
     parameters: schema(
-      { query: S.str("Gmail search query"), max: S.int("Max results per page (default 10, limit 25)"), page: S.str("`next_page` from the previous call") },
+      {
+        query: S.str("Gmail search query"),
+        max: S.int("Max results per page (default 10, limit 25)"),
+        page: S.str("`next_page` from the previous call"),
+        since_ms: S.int("Optional epoch milliseconds: return only messages received at or after this timestamp"),
+      },
       ["query"],
     ),
     handler: async args => {
+      const sinceMs = arg.optInt(args, "since_ms");
       const { messages, next } = await gmail.searchPage(arg.str(args, "query"), arg.optInt(args, "max") ?? 10, arg.optStr(args, "page"));
-      return JSON.stringify({ messages, ...(next ? { next_page: next } : {}) }, null, 1);
+      const filtered = sinceMs ? messages.filter(m => (m.receivedMs ?? 0) >= sinceMs) : messages;
+      return JSON.stringify({ now_ms: Date.now(), messages: filtered, ...(next ? { next_page: next } : {}) }, null, 1);
     },
   },
   gmail_read: {
-    description: "Read one message in full (headers and body text, with link targets).",
+    description: "Read one message in full (headers, receivedMs/receivedAt, and body text with link targets).",
     parameters: schema({ id: S.str("Message id from gmail_search") }),
     handler: async args => JSON.stringify(await gmail.read(arg.str(args, "id")), null, 1),
   },
@@ -72,5 +79,50 @@ export const gmailTools = (): Record<string, HostTool> => ({
     description: "Mark a message as read.",
     parameters: schema({ id: S.str("Message id") }),
     handler: async args => (await gmail.markRead(arg.str(args, "id")), "Marked read."),
+  },
+  wait_for_email_code: {
+    description:
+      "Wait for a fresh verification code or reset email matching `query` received after `since_ms` (default: 45 seconds before this call). Polls Gmail automatically so you never enter a stale code from an earlier job. Reads the newest matching message and marks it read by default.",
+    parameters: schema(
+      {
+        query: S.str("Gmail search query targeting the sender or employer, e.g. 'from:adp.com'"),
+        since_ms: S.int("Epoch ms cutoff: only accept messages received at or after this time (defaults to 45s ago)"),
+        timeout_seconds: S.int("How long to wait in seconds (default 120, max 240)"),
+        mark_read: { type: "boolean", description: "Mark the returned message read so other applications do not reuse it (default true)" },
+      },
+      ["query"],
+    ),
+    handler: async args => {
+      const query = arg.str(args, "query");
+      const sinceMs = arg.optInt(args, "since_ms") ?? Date.now() - 45_000;
+      const timeoutSec = Math.min(Math.max(arg.optInt(args, "timeout_seconds") ?? 120, 5), 240);
+      const markRead = args["mark_read"] !== false;
+      const deadline = Date.now() + timeoutSec * 1000;
+      const searchQuery = /\bnewer_than:|\bafter:/i.test(query) ? query : `(${query}) newer_than:1h`;
+      for (let done = false; !done;) {
+        if (opts?.shouldContinue && !opts.shouldContinue()) return JSON.stringify({ found: false, reason: "session_ended" });
+        const { messages } = await gmail.searchPage(searchQuery, 10);
+        const fresh = messages.filter(m => (m.receivedMs ?? 0) >= sinceMs).sort((a, b) => (b.receivedMs ?? 0) - (a.receivedMs ?? 0))[0];
+        if (fresh) {
+          const full = await gmail.read(fresh.id);
+          if (markRead) await gmail.markRead(fresh.id).catch(() => {});
+          return JSON.stringify({ found: true, now_ms: Date.now(), message: full }, null, 1);
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          done = true;
+        } else {
+          await Bun.sleep(Math.min(6000, remaining));
+        }
+      }
+      return JSON.stringify({
+        found: false,
+        now_ms: Date.now(),
+        since_ms: sinceMs,
+        waited_seconds: timeoutSec,
+        message:
+          "No matching email arrived newer than since_ms. Click Resend on the site if available and call wait_for_email_code again with since_ms set to now_ms.",
+      });
+    },
   },
 });

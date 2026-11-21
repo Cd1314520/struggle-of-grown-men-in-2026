@@ -171,9 +171,10 @@ function recoverCapacityHandoffs() {
 // waits for the user: a browser that stopped taking input gets a new worker and tab at once and once more an
 // hour later; an employer's site that was down gets another look a few hours later.
 const HOUR = 60 * 60 * 1000;
-const RETRIED: Partial<Record<BlockerCause, readonly number[]>> = {
+export const RETRIED: Partial<Record<BlockerCause, readonly number[]>> = {
   browser: [0, HOUR, 6 * HOUR],
   site_down: [3 * HOUR, 6 * HOUR, 12 * HOUR, 24 * HOUR],
+  email_code: [HOUR / 2],
   blocked: [24 * HOUR],
   unknown: [HOUR / 2, 3 * HOUR],
 };
