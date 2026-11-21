@@ -59,6 +59,8 @@ export interface Config {
     // Read without a model before each scout run (src/outreach-sources.ts): YC's hiring startups, HN's thread.
     sources?: { yc?: boolean; hn?: boolean };
     ycMaxTeam?: number;
+    // Send drafts from the connected Gmail mailbox instead of leaving them to copy (src/outreach-send.ts).
+    autoSend?: boolean;
   };
   questionDigest?: { enabled: boolean; time: string; timeZone: string };
   // A form that requires a cover letter: "skip" drops the application; "draft" has the fill worker

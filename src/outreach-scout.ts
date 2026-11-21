@@ -36,6 +36,7 @@ export const OUTREACH_DEFAULTS = {
   hunterKey: null as string | null,
   sources: { yc: true, hn: true },
   ycMaxTeam: 50,
+  autoSend: false,
 };
 export const outreachSettings = () => {
   const own = config.outreach ?? {};

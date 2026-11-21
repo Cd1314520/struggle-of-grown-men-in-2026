@@ -293,6 +293,76 @@ export async function sendSelfMessage(message: { messageId: string; subject: str
   }
 }
 
+// Early outreach (outreach.autoSend): one plain-text email from the configured mailbox to one person. A
+// follow-up passes the first email's thread and Message-ID, so it lands as a reply. Returns Gmail's ids
+// and the Message-ID Gmail stored; GmailSendError.ambiguous when the outcome is unknown.
+export async function sendOutreach(m: {
+  to: string;
+  subject: string;
+  text: string;
+  thread?: { threadId: string; messageId: string };
+}): Promise<{ id: string; threadId: string; messageId: string }> {
+  let from: string;
+  let token: string;
+  let raw: string;
+  try {
+    const to = mailboxAddress(m.to);
+    if (/[\r\n]/.test(m.subject)) throw new Error("Invalid outreach subject");
+    ({ recipient: from, token } = await verifiedSelfIdentity());
+    const reply = m.thread && /^<[^<>\s]+>$/.test(m.thread.messageId) ? m.thread.messageId : null;
+    raw = Buffer.from(
+      [
+        `From: ${from}`,
+        `To: ${to}`,
+        `Date: ${new Date().toUTCString()}`,
+        ...(reply ? [`In-Reply-To: ${reply}`, `References: ${reply}`] : []),
+        `Subject: =?UTF-8?B?${Buffer.from(m.subject, "utf8").toString("base64")}?=`,
+        "MIME-Version: 1.0",
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: base64",
+        "",
+        Buffer.from(m.text, "utf8")
+          .toString("base64")
+          .match(/.{1,76}/g)
+          ?.join("\r\n") ?? "",
+        "",
+      ].join("\r\n"),
+      "utf8",
+    ).toString("base64url");
+  } catch (error) {
+    throw new GmailSendError(error instanceof Error ? error.message : "Gmail send preflight failed", false);
+  }
+  let sent: { id: string; threadId: string };
+  try {
+    const res = await fetch(`${API}/messages/send`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ raw, ...(m.thread ? { threadId: m.thread.threadId } : {}) }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new GmailSendError(`Gmail send rejected (${res.status})`, res.status >= 500 || res.status === 408);
+    const body = (await res.json()) as { id?: string; threadId?: string };
+    if (!body.id || !body.threadId) throw new GmailSendError("Gmail send returned no message identifier", true);
+    sent = { id: body.id, threadId: body.threadId };
+  } catch (error) {
+    if (error instanceof GmailSendError) throw error;
+    throw new GmailSendError("Gmail send outcome is unknown; check Sent before any retry", true);
+  }
+  // The Message-ID Gmail gave the email, for the follow-up's In-Reply-To. Best effort: the send stands.
+  let messageId = "";
+  try {
+    const msg = (await call(
+      `/messages/${encodeURIComponent(sent.id)}?format=metadata&metadataHeaders=Message-ID`,
+      { signal: AbortSignal.timeout(30_000) },
+      token,
+    )) as Message;
+    messageId = header(msg, "Message-ID").trim();
+  } catch {
+    // threaded by threadId alone
+  }
+  return { ...sent, messageId };
+}
+
 export async function findSentSelfMessage(messageId: string, expectedMailbox: string): Promise<{ id: string; sentAt: string } | null> {
   const reference = digestDeliveryReference(messageId);
   const { recipient, token } = await verifiedSelfIdentity();

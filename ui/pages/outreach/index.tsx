@@ -1,6 +1,6 @@
 // Early outreach: today's short emails to the people who hire at companies with a fresh hiring post, a
-// new listing or a seed round. The app never sends anything: the owner copies a draft into his own mail,
-// sends it, and marks it here (src/outreach-leads-api.ts, docs/outreach.md).
+// new listing or a seed round. Unless outreach.autoSend is on, the app sends nothing: the owner copies a
+// draft into his own mail, sends it, and marks it here (src/outreach-leads-api.ts, docs/outreach.md).
 import { Check, Copy, ExternalLink, Mail, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";

@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { Database } from "bun:sqlite";
+import { config } from "../src/config";
+import { GmailSendError } from "../src/gmail";
+import { outreachStore, type Person } from "../src/leads";
+import { nextToSend, sendingHours, sendNext, type SendDeps, type SentRecord } from "../src/outreach-send";
+import { migrate } from "../src/schema";
+
+const open: Database[] = [];
+const store = () => {
+  const db = new Database(":memory:");
+  migrate(db);
+  open.push(db);
+  return outreachStore(db);
+};
+const saved = config.outreach;
+beforeEach(() => {
+  config.outreach = { ...saved, autoSend: true, perDay: 20, followUpDays: 5 };
+});
+afterEach(() => {
+  for (const db of open.splice(0)) db.close();
+  if (saved) config.outreach = saved;
+  else delete config.outreach;
+});
+
+// A Wednesday, noon in Chicago.
+const NOW = new Date("2026-11-18T18:00:00Z");
+const DAY = "2026-11-18";
+let n = 0;
+function seed(s: ReturnType<typeof store>, source: Person["email_source"] = "public") {
+  const lead = s.addLead({
+    kind: "seed",
+    company: `Acme ${++n}`,
+    domain: "acme.com",
+    source_url: `https://news.example.com/${n}`,
+    source_title: "",
+    posted_at: "2026-11-17T15:00:00Z",
+    likes: null,
+    what_they_do: "Chargers",
+    why_fit: "Power",
+    score: 80,
+  });
+  if (!lead) throw new Error("no lead");
+  const person = s.addPerson({
+    lead_id: lead.id,
+    name: "Sam Lee",
+    role: "CEO",
+    profile_url: null,
+    email: `sam${n}@acme.com`,
+    email_source: source,
+    email_confidence: source === "guess" ? "low" : "high",
+    subject: "Summer 2027 internship",
+    body: "Hi Sam,\nshort.\nChris",
+    drafted_on: DAY,
+  });
+  if (!person) throw new Error("no person");
+  return person;
+}
+
+function deps(send: SendDeps["send"]) {
+  const sent = new Map<number, SentRecord>();
+  const refused = new Set<number>();
+  const calls: Parameters<SendDeps["send"]>[0][] = [];
+  const d: SendDeps = {
+    send: m => {
+      calls.push(m);
+      return send(m);
+    },
+    sent: { get: id => sent.get(id) ?? null, set: (id, r) => sent.set(id, r) },
+    refused: { has: id => refused.has(id), add: id => refused.add(id) },
+  };
+  return { d, sent, refused, calls };
+}
+const ok: SendDeps["send"] = () => Promise.resolve({ id: "m1", threadId: "t1", messageId: "<abc@mail.gmail.com>" });
+
+describe("outreach auto-send", () => {
+  it("sends only on weekdays from 8 AM to 6 PM in the owner's time zone", () => {
+    expect(sendingHours(NOW, "America/Chicago")).toBe(true);
+    expect(sendingHours(new Date("2026-11-18T13:30:00Z"), "America/Chicago")).toBe(false); // 7:30 AM
+    expect(sendingHours(new Date("2026-11-19T00:30:00Z"), "America/Chicago")).toBe(false); // 6:30 PM
+    expect(sendingHours(new Date("2026-11-21T18:00:00Z"), "America/Chicago")).toBe(false); // Saturday
+  });
+
+  it("sends one first email a call, to a found address, and marks it sent", async () => {
+    const s = store();
+    const guess = seed(s, "guess");
+    const found = seed(s, "public");
+    const { d, calls, sent } = deps(ok);
+    expect(await sendNext(s, NOW, d)).toContain("sent the first email");
+    expect(calls).toEqual([{ to: found.email, subject: found.subject, text: found.body }]);
+    expect(s.person(found.id)?.stage).toBe("sent");
+    expect(s.person(found.id)?.sent_on).toBe(DAY);
+    expect(sent.get(found.id)).toEqual({ threadId: "t1", messageId: "<abc@mail.gmail.com>" });
+    expect(s.person(guess.id)?.stage).toBe("drafted");
+    expect(await sendNext(s, NOW, d)).toBeNull();
+  });
+
+  it("sends a guessed address the owner marked checked", async () => {
+    const s = store();
+    const guess = seed(s, "guess");
+    s.promote(guess.id);
+    const { d } = deps(ok);
+    await sendNext(s, NOW, d);
+    expect(s.person(guess.id)?.stage).toBe("sent");
+  });
+
+  it("sends nothing when autoSend is off or outside sending hours", async () => {
+    const s = store();
+    seed(s);
+    const { d, calls } = deps(ok);
+    expect(await sendNext(s, new Date("2026-11-21T18:00:00Z"), d)).toBeNull();
+    config.outreach = { ...config.outreach, autoSend: false };
+    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("follows up in the same thread only for an email the app sent itself", async () => {
+    const s = store();
+    const mine = seed(s);
+    const theirs = seed(s);
+    for (const p of [mine, theirs]) {
+      s.setStage(p.id, "sent", "2026-11-10");
+      s.setFollowUp(p.id, "Hi Sam,\nfollowing up.\nChris");
+    }
+    const { d, calls } = deps(ok);
+    d.sent.set(mine.id, { threadId: "t9", messageId: "<first@mail.gmail.com>" });
+    expect(nextToSend(s, NOW, d)).toEqual({ person: expect.objectContaining({ id: mine.id }) as Person, followUp: true });
+    await sendNext(s, NOW, d);
+    expect(calls[0]).toEqual({
+      to: mine.email,
+      subject: `Re: ${mine.subject}`,
+      text: "Hi Sam,\nfollowing up.\nChris",
+      thread: { threadId: "t9", messageId: "<first@mail.gmail.com>" },
+    });
+    expect(s.person(mine.id)?.stage).toBe("followed_up");
+    expect(s.person(theirs.id)?.stage).toBe("sent");
+    expect(await sendNext(s, NOW, d)).toBeNull();
+  });
+
+  it("counts an unknown outcome as sent, and does not retry a refused address", async () => {
+    const s = store();
+    const unsure = seed(s);
+    const { d } = deps(() => Promise.reject(new GmailSendError("timeout", true)));
+    expect(await sendNext(s, NOW, d)).toContain("may not have gone out");
+    expect(s.person(unsure.id)?.stage).toBe("sent");
+
+    const s2 = store();
+    const bad = seed(s2);
+    const refusing = deps(() => Promise.reject(new GmailSendError("Gmail send rejected (400)", false)));
+    expect(await sendNext(s2, NOW, refusing.d)).toContain("could not send");
+    expect(s2.person(bad.id)?.stage).toBe("drafted");
+    expect(await sendNext(s2, NOW, refusing.d)).toBeNull();
+    expect(refusing.calls.length).toBe(1);
+  });
+});

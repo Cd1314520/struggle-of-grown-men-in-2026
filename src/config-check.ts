@@ -123,6 +123,7 @@ const CONFIG = shape(
         hunterKey: orNull(text),
         sources: shape({}, { yc: bool, hn: bool }),
         ycMaxTeam: count(1),
+        autoSend: bool,
       },
     ),
     vncUrl: orNull(url),

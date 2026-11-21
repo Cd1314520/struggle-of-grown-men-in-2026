@@ -4,9 +4,19 @@ Design: `docs/superpowers/specs/2026-11-18-early-outreach-design.md`.
 
 A job posting draws hundreds of applicants. The Early outreach page (`#outreach`) helps the owner write to
 the person who hires before the crowd gets there, by email, with drafts the app prepares. Two rules hold
-everywhere: **the app never sends anything** (the owner copies each draft into his own mail, sends it, and
-marks it sent), and **the app never opens linkedin.com or x.com** (posts there are judged from web search
+everywhere: **the app sends nothing unless `outreach.autoSend` is on** (by default the owner copies each draft
+into his own mail, sends it, and marks it sent; see "Sending automatically" below), and **the app never opens linkedin.com or x.com** (posts there are judged from web search
 results only).
+
+## Sending automatically
+
+With `outreach.autoSend: true` and Gmail connected, the app sends the drafts itself from the connected
+mailbox (`src/outreach-send.ts`): one email every 15 minutes, on weekdays from 8 AM to 6 PM in the digest's
+time zone, within the day's `perDay`. A first email goes only to an address found on a public page or by
+Hunter.io; a guessed address waits on the page until the owner checks it. The follow-up goes out as a reply
+in the same thread, and only to someone whose first email the app sent. A send whose outcome is unknown
+counts as sent, so nobody gets an email twice; an address Gmail refuses is left on the page and not tried
+again.
 
 ## Where leads come from
 
