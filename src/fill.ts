@@ -5,15 +5,15 @@ import YAML from "yaml";
 import { checkAutoApprovedPractice } from "./auto";
 import { browserSlot, config, jobDir, ownerWrites, PROFILE, readProfile, sendsOwnLetter } from "./config";
 import { isCapacityError } from "./errors";
-import { db, jobsWithCheckpoint, lastEventId, logEvent, moveJob, notifyJobChange, stepsSince, updateJob, type Job } from "./db";
+import { db, lastEventId, logEvent, moveJob, notifyJobChange, stepsSince, updateJob, type Job } from "./db";
 import { isSubmitting, isVerifying, queueDraftRecovery, queueVerification, rememberSlot } from "./fill-state";
 import { endSession, ownsFill, stopFailedFill, type FillRuntime, type FillSession } from "./fill-session";
 import { fillTools, prefillTool } from "./fill-tools";
 import * as gmail from "./gmail";
 import { buildFacts } from "./prefill";
-import { getOpenGate, parkGate, readCheckpoint, recordCheckpoint, resumeContext } from "./questions";
+import { parkGate, recordCheckpoint, resumeContext, tabCheckpoints } from "./questions";
 import { freezeResume, frozenResume } from "./resume";
-import { applicationStarted, isSettled, to, wasSent } from "./status";
+import { applicationStarted, to } from "./status";
 import { fillTemplate } from "./template";
 import { usesPlaywright } from "./worker";
 import { choose, nextChoice } from "./providers";
@@ -25,7 +25,7 @@ const PREFILL_MODULE = join(import.meta.dir, "prefill.ts");
 
 // What the worker is told about where this application stands.
 const VERIFY_BRIEF =
-  "VERIFICATION-ONLY MODE. Final submission was authorized previously, but its outcome is ambiguous. Your ONLY task is to check whether this application was already submitted, is still an unsubmitted draft, or is closed. Sign in with existing credentials and check the candidate portal/status or confirmation email. NEVER submit, authorize, or click final submit. Valid proof for outcome 'not_submitted' includes: (1) explicit portal status ('draft', 'incomplete', 'not_submitted'), (2) a fully loaded, non-truncated portal 'Jobs Applied' / 'My Applications' list showing this requisition is NOT among submitted applications alongside zero confirmation emails (use source 'portal', status 'not_submitted', quoting the portal list), (3) a page still asking for an emailed verification code or showing a validation/rejection error, or (4) an earlier handoff record in resumeContext.handoffHistory that documented a definite HTTP 4xx/5xx server error or zero submit POST alongside a still-unsubmitted form and zero confirmation emails (use source 'submission_error', status 'rejected', quoting the recorded error). If the exact posting now says closed/filled/unavailable AND no account or confirmation email exists, call verify_status with outcome 'closed', source 'portal', status 'closed'. Call verify_status to record evidence, or need_manual only if genuinely inconclusive.";
+  "VERIFICATION-ONLY MODE. Final submission was authorized previously, but its outcome is ambiguous. Your ONLY task is to check whether this application was already submitted, is still an unsubmitted draft, or is closed. Sign in with existing credentials and check the candidate portal/status or confirmation email. The form-filling, account-registration and submission instructions below apply to normal fills only. Do not change the application. NEVER submit, authorize, or click final submit. Valid proof for outcome 'not_submitted' includes: (1) explicit portal status ('draft', 'incomplete', 'not_submitted'), (2) a fully loaded, non-truncated portal 'Jobs Applied' / 'My Applications' list showing this requisition is NOT among submitted applications alongside zero confirmation emails (use source 'portal', status 'not_submitted', quoting the portal list), (3) a page still asking for an emailed verification code or showing a validation/rejection error, or (4) an earlier handoff record in resumeContext.handoffHistory that documented a definite HTTP 4xx/5xx server error or zero submit POST alongside a still-unsubmitted form and zero confirmation emails (use source 'submission_error', status 'rejected', quoting the recorded error). If the exact posting now says closed/filled/unavailable AND no account or confirmation email exists, call verify_status with outcome 'closed', source 'portal', status 'closed'. Call verify_status to record evidence, or need_manual only if genuinely inconclusive.";
 const RESUME_BRIEF =
   "RESUMING an application. Recover the exact requisition and check if an account or draft exists. A frozen resume or checkpoint is navigation history, NOT proof that an ATS account or draft exists on the site. Previous handoff notes in resumeContext.handoffHistory are historical observations, NOT binding directives; current instructions and live site evidence supersede intermediate assumptions. Look at the earliest/oldest handoff to identify the true root failure. If the earliest failure occurred before account creation (e.g. outage or 302 before registration) and the site confirms no account exists, create credentials with get_account (register: true) and proceed with the first application. If remote signup never finished or this is the first application after pre-draft outage, permit initial registration with previously stored credentials or new account. If identity cannot be verified, call need_manual.";
 const FIRST_BRIEF = "First fill for this application. Open the exact posting and record the draft/requisition identity.";
@@ -53,7 +53,7 @@ export const coverLetterRule = (score: number | null = null) =>
 // Who writes a free-text answer that takes sentences about the candidate (`ownWritingAbove`).
 export const freeTextRule = (score: number | null = null) =>
   ownerWrites(score)
-    ? 'The candidate writes the prose of this application themselves. A question that asks for sentences about the candidate (why this company or this role, a project or a story, a short essay) is not yours to write: when an answer bank entry covers it, enter the text of that entry exactly as written; otherwise call `ask_user` with `why: free_text` and `options: []`, which is the true reason here, whether or not the field is required. Ask in the same way for an answer the employer says must be written without AI, instead of skipping the application. Leave an optional catch-all ("anything else", "additional information") empty. A text box that takes a fact (a date, a number, a name, a link, where you heard of the job) is filled as usual.'
+    ? 'The candidate writes the prose of this application themselves. This takes precedence over the low-stakes icebreakers and words the posting asks for below: do not draft prose for them or append anything to the candidate’s own answers. The only exception is a required cover letter when the cover-letter rule below calls for a draft. A question that asks for sentences about the candidate (why this company or this role, a project or a story, a short essay) is not yours to write: when an answer bank entry covers it, enter the text of that entry exactly as written; otherwise call `ask_user` with `why: free_text` and `options: []`, which is the true reason here, whether or not the field is required. Ask in the same way for an answer the employer says must be written without AI, instead of skipping the application. Leave an optional catch-all ("anything else", "additional information") empty. A text box that takes a fact (a date, a number, a name, a link, where you heard of the job) is filled as usual.'
     : 'For free-text questions ("why this company"), write a concise, specific, honest answer grounded in the resume, the resume notes and the job description, and edit it as "Editing a free-text answer" below says before typing it.';
 
 export const PARKED_TABS = 8;
@@ -66,16 +66,12 @@ export function tabPlan(slot: number, jobId: number, limit = PARKED_TABS) {
     others = new Set<string>(),
     closing = new Map<string, number | null>();
   const parked: { tabId: string; jobId: number; savedAt: string }[] = [];
-  for (const row of jobsWithCheckpoint()) {
-    const checkpoint = readCheckpoint(row.id);
-    if (checkpoint?.slot !== slot || !checkpoint.tabId) continue;
-    const { tabId } = checkpoint;
-    if (row.id !== jobId) others.add(tabId);
+  for (const row of tabCheckpoints(slot)) {
+    if (row.jobId !== jobId) others.add(row.tabId);
     // A page that may show whether the final submit went through is evidence until the outcome is known.
-    const evidence = !wasSent(row) && (isSubmitting(row.id) || getOpenGate(row.id)?.kind === "submission_ambiguous");
-    if (row.id === jobId || evidence) keep.add(tabId);
-    else if (isSettled(row)) closing.set(tabId, null);
-    else parked.push({ tabId, jobId: row.id, savedAt: checkpoint.savedAt });
+    if (row.jobId === jobId || row.evidence) keep.add(row.tabId);
+    else if (row.settled) closing.set(row.tabId, null);
+    else parked.push({ tabId: row.tabId, jobId: row.jobId, savedAt: row.savedAt });
   }
   parked.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   for (const [i, p] of parked.entries()) {
@@ -182,18 +178,24 @@ export async function fill(rt: FillRuntime, job: Job, session: FillSession) {
   const tools = fillTools(rt, ctx);
   if (onPlaywright) tools["prefill"] = prefillTool(rt, ctx, prefillFacts);
   const guide = onPlaywright ? "browser-playwright" : "browser-omp";
+  // An owner-reviewed cover-letter draft still counts as worker-written prose.
+  const canDraft = !isVerification && (!ownerWrites(job.score) || config.coverLetters === "draft");
   const vars = {
     ...job,
+    task: isVerification ? "verify one job application's submission status" : "submit one job application",
+    objective: isVerification ? "Check its status in the browser and report the evidence." : "Fill out and submit it in the browser.",
     resumePdf: frozen.pdf,
     mailbox,
     personal: readProfile("personal.yml"),
     answers: readProfile("answers.md"),
     resumeNotes: readProfile("resume-notes.md"),
     lowStakes: lowStakesRule(),
-    coverLetterRule: coverLetterRule(job.score),
-    freeTextRule: freeTextRule(job.score),
+    coverLetterRule: isVerification
+      ? "- **Cover letters and references:** do not draft, enter, or upload any in verification-only mode."
+      : coverLetterRule(job.score),
+    freeTextRule: isVerification ? "Do not draft or enter answers in verification-only mode." : freeTextRule(job.score),
     terms: termsRule(),
-    humanizer: humanizerRules(),
+    freeTextEditing: canDraft ? `${fillTemplate(readPrompt("fill-editing"), { humanizer: humanizerRules() }, "prompts/fill-editing.md").trimEnd()}\n\n` : "",
     resumeContext: JSON.stringify(context, null, 2),
     browserTabId: session.browser.tabId,
     continuationNote: job.note ?? "(none)",

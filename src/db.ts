@@ -74,6 +74,8 @@ export const notifyJobChange = (jobId: number) => {
 };
 
 export const getJob = (id: number) => db.query<Job, [number]>("SELECT * FROM jobs WHERE id = ?").get(id);
+export const getJobCheckpoint = (id: number) =>
+  db.query<Pick<Job, "fill_checkpoint" | "resume_sha">, [number]>("SELECT fill_checkpoint, resume_sha FROM jobs WHERE id = ?").get(id);
 
 // Best estimate of when a posting opened, in ms. Applying in the first hours matters, so this drives
 // both the order jobs are assessed in and how the lists are sorted.
@@ -97,9 +99,6 @@ export const jobsByStatus = (status: Status, limit = 1000) =>
 // Every job in any of the given statuses, oldest first.
 export const jobsInStatuses = (statuses: readonly Status[]) =>
   db.query<Job, [string]>("SELECT * FROM jobs WHERE status IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify(statuses));
-
-// Jobs with a saved browser checkpoint, whatever their status.
-export const jobsWithCheckpoint = () => db.query<Job, []>("SELECT * FROM jobs WHERE fill_checkpoint IS NOT NULL").all();
 
 export const jobsWithResume = () => db.query<Job, []>("SELECT * FROM jobs WHERE resume_sha IS NOT NULL ORDER BY id").all();
 

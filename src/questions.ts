@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, moveJob, notifyJobChange, openedAt, writeJob, type Job } from "./db";
+import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, writeJob, type Job } from "./db";
 import {
   clearManualLease,
   confirmNotSubmitted,
   isAmbiguous,
   isSubmitting,
+  isSubmittingPhase,
   isVerifying,
   manualLeaseGate,
   markAmbiguous,
@@ -12,8 +13,9 @@ import {
   queueVerification,
   resetFillPhase,
   setManualLease,
+  type FillPhase,
 } from "./fill-state";
-import { FILL_STAGE, isSettled, PARKED, to, type ParkedStatus, type Status } from "./status";
+import { FILL_STAGE, isSettled, PARKED, to, wasSent, type ParkedStatus, type Status } from "./status";
 
 export type GateKind = "question" | "cover_letter" | "confirm_submit" | "manual" | "submission_ambiguous";
 // "bank": the candidate also keeps the answer for the answer bank, profile/answers.md (see answer-bank.ts).
@@ -134,7 +136,7 @@ function requireJob(jobId: number): Job {
   if (!job) throw new Error(`Job ${jobId} does not exist`);
   return job;
 }
-function pending(job: Job): Record<string, unknown> | null {
+function pending(job: Pick<Job, "pending">): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(job.pending ?? "null");
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -183,7 +185,7 @@ function gate(row: GateRow): Gate {
     missing: row.missing,
   };
 }
-function isCurrent(row: GateRow, job: Job): boolean {
+function isCurrent(row: Pick<GateRow, "id" | "kind" | "state">, job: Pick<Job, "status" | "pending">): boolean {
   const p = pending(job);
   return row.state === "open" && job.status === parkedStatus[row.kind] && p?.["version"] === 1 && p["gateId"] === row.id && p["state"] === "open";
 }
@@ -217,7 +219,7 @@ function isCheckpoint(value: unknown): value is FillCheckpoint {
     Number.isFinite(Date.parse(v.savedAt))
   );
 }
-function validateCheckpoint(value: unknown, job: Job): asserts value is FillCheckpoint {
+function validateCheckpoint(value: unknown, job: Pick<Job, "resume_sha">): asserts value is FillCheckpoint {
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
@@ -233,13 +235,45 @@ export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): voi
   }).immediate();
   notifyJobChange(jobId);
 }
-export function readCheckpoint(jobId: number): FillCheckpoint | null {
-  const job = requireJob(jobId);
+function parseCheckpoint(job: Pick<Job, "fill_checkpoint" | "resume_sha">): FillCheckpoint | null {
   if (!job.fill_checkpoint) return null;
   const checkpoint: unknown = JSON.parse(job.fill_checkpoint);
   validateCheckpoint(checkpoint, job);
   return checkpoint;
 }
+export function readCheckpoint(jobId: number): FillCheckpoint | null {
+  const job = getJobCheckpoint(jobId);
+  if (!job) throw new Error(`Job ${jobId} does not exist`);
+  return parseCheckpoint(job);
+}
+
+type TabCheckpointRow = Pick<Job, "id" | "status" | "submitted_at" | "fill_checkpoint" | "resume_sha" | "pending"> & {
+  phase: FillPhase | null;
+  gate_id: string | null;
+};
+
+export function* tabCheckpoints(slot: number) {
+  // One scan, with only the fields needed to validate the checkpoint and establish who still needs its tab.
+  for (const row of db
+    .query<TabCheckpointRow, []>(
+      `SELECT j.id, j.status, j.submitted_at, j.fill_checkpoint, j.resume_sha, s.phase, g.id AS gate_id,
+              CASE WHEN g.id IS NOT NULL THEN j.pending END AS pending
+       FROM jobs j
+       LEFT JOIN fill_state s ON s.job_id = j.id
+       LEFT JOIN question_gates g ON g.job_id = j.id AND g.state = 'open' AND g.kind = 'submission_ambiguous'
+       WHERE j.fill_checkpoint IS NOT NULL
+       ORDER BY j.id`,
+    )
+    .iterate()) {
+    const checkpoint = parseCheckpoint(row);
+    if (checkpoint?.slot !== slot || !checkpoint.tabId) continue;
+    const evidence =
+      !wasSent(row) &&
+      (isSubmittingPhase(row.phase) || (row.gate_id !== null && isCurrent({ id: row.gate_id, kind: "submission_ambiguous", state: "open" }, row)));
+    yield { jobId: row.id, tabId: checkpoint.tabId, savedAt: checkpoint.savedAt, evidence, settled: isSettled(row) };
+  }
+}
+
 export function getGate(gateId: string): Gate | null {
   const row = gateRow(gateId);
   return row ? gate(row) : null;

@@ -58,6 +58,20 @@ describe("parked browser tabs", () => {
     assert.deepEqual([...plan.others].sort(), ["tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-8"]);
     `);
   });
+  it("keeps a tab protected by any duplicate checkpoint and applies shared validation to planning scans", () => {
+    scenario(`
+    const { tabPlan } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill.ts"))});
+    job(1); job(2);
+    recordCheckpoint(1, { ...checkpoint, tabId: "shared", savedAt: "2026-10-10T01:00:00.000Z" });
+    recordCheckpoint(2, { ...checkpoint, tabId: "shared", savedAt: "2026-10-10T02:00:00.000Z" });
+    setStatus(1, "needs_input"); setStatus(2, "needs_input");
+    assert.equal(tabPlan(2, 1, 0).closing.has("shared"), false);
+    job(3);
+    db.query("UPDATE jobs SET fill_checkpoint = ? WHERE id = 3").run("{");
+    assert.throws(() => readCheckpoint(3), /JSON|position|end/i);
+    assert.throws(() => tabPlan(2, 99), /JSON|position|end/i);
+    `);
+  });
 });
 
 describe("durable questions", () => {

@@ -23,6 +23,7 @@ import {
   type WorkerOptions,
   type WorkerResult,
 } from "./worker";
+import { drainWorkerStderr } from "./worker-stderr";
 
 // Overridable so a test can stand in a fake. A fake in TypeScript runs under Bun: Windows does not
 // start a script from its shebang.
@@ -325,14 +326,14 @@ export function runClaude(opts: WorkerOptions): WorkerHandle {
   };
 
   const done = (async () => {
-    const stderr = new Response(proc.stderr).text();
+    const stderr = drainWorkerStderr(proc.stderr);
     await pump();
     const code = await proc.exited;
     active.delete(proc);
     if (timer) clearTimeout(timer);
     host.close();
     if (!result) {
-      const tail = (await stderr).trim().split("\n").slice(-5).join("\n");
+      const tail = (await stderr).tail;
       result = { status: "error", error: `${limited ? `${limited}. ` : ""}claude exited with code ${code} before finishing. ${tail}`.trim() };
     }
     logUsage(opts.name, opts.model ?? "claude-code/default", claudeUsage(total, responses.values()), opts.jobId);
