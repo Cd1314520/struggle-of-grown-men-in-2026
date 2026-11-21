@@ -306,6 +306,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         if (isVerification || isSubmitting(job.id)) return "ERROR: cannot reopen tab during verification or after final submission was authorized.";
         if (!rt.browser.openTab) return "ERROR: browser tab creation is unavailable in this environment.";
         const newTabId = await rt.browser.openTab(slot);
+        if (!ownsFill(rt, session)) return STALE_WORKER;
         jobBrowser.admitTarget?.(newTabId);
         session.checkpoint = { ...session.checkpoint, tabId: newTabId, url: null, savedAt: new Date().toISOString() };
         recordCheckpoint(job.id, session.checkpoint);

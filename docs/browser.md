@@ -4,6 +4,10 @@ Real Chrome, headed on Xvfb display `:99`, persistent profile in `data/chrome-pr
 
 Open pages are what Chrome's memory goes on, so they are bounded. When a fill starts in a browser, that browser's tabs are pruned (`tabPlan` in `src/fill.ts`): pages of applications that are over (submitted, declined, rejected, skipped, held) are closed, and of the applications parked there on a question or a hand-off only the 8 most recently parked keep their page (`PARKED_TABS`). An application whose page was closed resumes like one whose browser died: from its stored answers, frozen resume and the draft the site saved. A page that may show whether a final submit went through is never closed while that outcome is unknown.
 
+A finished worker need not wait for another fill to release memory. On exit the host can close that application's settled checkpoint page, but not a shared checkpoint, a page with unresolved submission evidence, or the browser's last page. It does not sweep unknown or blank pages at worker exit.
+
+New managed Chrome processes start with a 256 MiB HTTP disk-cache budget per profile. Chrome evicts cache entries itself; the host never deletes files from a running profile. This is not a cap on cookies, site storage, code caches or total profile size. Existing Chrome processes keep their original settings until they next launch naturally.
+
 The running systemd user service uses `KillMode=process`, so restarting the Bun app leaves Chrome and its unsaved tabs alive. Killing Chrome, its display, or the machine is different: the worker must recover and verify an ATS-saved draft; a database checkpoint alone cannot restore unsaved page state.
 
 ## Browser Session Hiding & Fingerprint Audit

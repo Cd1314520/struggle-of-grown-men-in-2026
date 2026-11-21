@@ -252,6 +252,33 @@ type TabCheckpointRow = Pick<Job, "id" | "status" | "submitted_at" | "fill_check
   gate_id: string | null;
 };
 
+export function canCloseCheckpointTab(jobId: number, slot: number, tabId: string): boolean {
+  try {
+    const row = db
+      .query<TabCheckpointRow & { shared_tab: number }, [string, number]>(
+        `SELECT j.id, j.status, j.submitted_at, j.fill_checkpoint, j.resume_sha, s.phase, g.id AS gate_id,
+                CASE WHEN g.id IS NOT NULL THEN j.pending END AS pending,
+                EXISTS (
+                  SELECT 1 FROM jobs other
+                  WHERE other.id <> j.id AND other.fill_checkpoint IS NOT NULL AND (
+                    NOT json_valid(other.fill_checkpoint) OR
+                    CASE WHEN json_valid(other.fill_checkpoint) THEN json_extract(other.fill_checkpoint, '$.tabId') END = ?
+                  )
+                ) AS shared_tab
+         FROM jobs j
+         LEFT JOIN fill_state s ON s.job_id = j.id
+         LEFT JOIN question_gates g ON g.job_id = j.id AND g.state = 'open' AND g.kind = 'submission_ambiguous'
+         WHERE j.id = ?`,
+      )
+      .get(tabId, jobId);
+    if (!row || row.shared_tab || !isSettled(row) || isSubmittingPhase(row.phase) || row.gate_id !== null) return false;
+    const checkpoint = parseCheckpoint(row);
+    return checkpoint?.slot === slot && checkpoint.tabId === tabId;
+  } catch {
+    return false;
+  }
+}
+
 export function* tabCheckpoints(slot: number) {
   // One scan, with only the fields needed to validate the checkpoint and establish who still needs its tab.
   for (const row of db

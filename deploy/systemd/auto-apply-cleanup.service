@@ -1,0 +1,14 @@
+[Unit]
+Description=Compact old auto-apply migration backups without interrupting workers
+ConditionPathIsDirectory=%h/auto-apply/data
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/auto-apply
+ExecStart=/usr/bin/bun %h/auto-apply/scripts/cleanup-disk.ts --apply
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=25%
+MemoryHigh=256M
+UMask=0077
+TimeoutStartSec=2h

@@ -78,4 +78,10 @@ describe("durable parking lifecycle", () => {
   it("conclusively closed posting releases slot and same-employer lock only after process exit and rejects stale callbacks", () =>
     runScenarios(["terminal-closed"]));
   it("preserves submit marker and durable gates when terminal persistence fails", () => runScenarios(["terminal-persistence-failure"]));
+  it("closes only a settled, unshared checkpoint after worker exit and before releasing its slot", () => runScenarios(["cleanup-settled"]));
+  it("preserves shared checkpoint tabs and targets with unresolved submission evidence", async () => {
+    await runScenarios(["cleanup-shared"]);
+    await runScenarios(["cleanup-evidence"]);
+  });
+  it("bounds hung release cleanup and ignores its late response after slot takeover", () => runScenarios(["cleanup-hung"]));
 });

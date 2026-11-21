@@ -54,6 +54,7 @@ import type { Step } from "./steps";
 import { recheckDue, recheckOpenQuestions } from "./recheck";
 import {
   cancelJobGates,
+  canCloseCheckpointTab,
   clearQueuedQuestions,
   getOpenGate,
   manualLeases,
@@ -69,7 +70,7 @@ import {
 } from "./questions";
 import { interruptedImport, runImport, type ImportRun } from "./resume-import";
 import { scanSources } from "./scan";
-import { applicationStarted, FILL_STAGE, PARKED, to } from "./status";
+import { applicationStarted, FILL_STAGE, isSettled, PARKED, to } from "./status";
 import { trackMailbox } from "./track";
 import { gmailStatus } from "./gmail";
 import { syncReferralMail } from "./outreach";
@@ -576,6 +577,22 @@ export class Scheduler {
     return null;
   }
 
+  private mayCloseSettledFillTab(session: FillSession): boolean {
+    if (this.filling[session.slot] !== session || this.rt.sessions.get(session.jobId) !== session) return false;
+    try {
+      const job = getJob(session.jobId);
+      return Boolean(job && isSettled(job));
+    } catch {
+      return false;
+    }
+  }
+
+  private canCloseFillTab(session: FillSession, tabId: string): boolean {
+    return (
+      this.filling[session.slot] === session && this.rt.sessions.get(session.jobId) === session && canCloseCheckpointTab(session.jobId, session.slot, tabId)
+    );
+  }
+
   private startFill(slot: number, { job, checkpoint, isNew }: FillStart) {
     const [min, max] = config.fillPauseSeconds;
     const session: FillSession = { jobId: job.id, slot, active: true, checkpoint: checkpoint ?? defaultCheckpoint(job, slot) };
@@ -599,12 +616,24 @@ export class Scheduler {
           await session.handle.done;
         }
       })
-      .finally(() => {
+      .finally(async () => {
         try {
           try {
             session.browser?.close();
           } catch (err) {
             logEvent("error", `fill: closing the browser failed: ${errorMessage(err)}`, job.id);
+          }
+          const { tabId } = session.checkpoint;
+          if (session.handle && tabId && this.rt.browser.closeApplicationTab && this.mayCloseSettledFillTab(session)) {
+            const { promise, resolve } = Promise.withResolvers<undefined>();
+            const timer = setTimeout(resolve, 600, undefined);
+            try {
+              await Promise.race([this.rt.browser.closeApplicationTab(slot, tabId, () => this.canCloseFillTab(session, tabId)), promise]);
+            } catch (err) {
+              logEvent("error", `fill: closing the application tab failed: ${errorMessage(err)}`, job.id);
+            } finally {
+              clearTimeout(timer);
+            }
           }
           if (this.rt.sessions.get(job.id) === session) this.rt.sessions.delete(job.id);
           if (this.filling[slot] === session) {

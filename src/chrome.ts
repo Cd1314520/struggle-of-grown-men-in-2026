@@ -107,6 +107,7 @@ export async function ensureChrome(slot = 0) {
     [
       chrome,
       `--user-data-dir=${profile}`,
+      "--disk-cache-size=268435456", // 256 MiB HTTP disk cache budget, not a profile quota.
       `--remote-debugging-port=${cdpPort}`,
       "--remote-debugging-address=127.0.0.1",
       `--window-size=${window[0]},${window[1]}`,
@@ -158,6 +159,20 @@ export async function openTab(slot = 0): Promise<string> {
   if (!created || typeof created !== "object" || !("id" in created) || typeof created.id !== "string" || !created.id)
     throw new Error("CDP did not return a valid new tab id");
   return created.id;
+}
+
+// Close one exact application page only when its caller's durable ownership check still passes.
+// Never close the final page: Chromium may otherwise exit with the browser.
+export async function closeApplicationTab(slot: number, tabId: string, stillOwned: () => boolean): Promise<void> {
+  if (!tabId) return;
+  const listed = await fetch(`${cdp(slot)}/json/list`, { signal: AbortSignal.timeout(250) }).catch(() => null);
+  if (!listed?.ok) return;
+  const pages = (await listed.json().catch(() => null)) as CdpTab[] | null;
+  if (!Array.isArray(pages) || pages.filter(tab => tab.type === "page").length <= 1) return;
+  if (!pages.some(tab => tab.type === "page" && tab.id === tabId) || !stillOwned()) return;
+  await fetch(`${cdp(slot)}/json/close/${encodeURIComponent(tabId)}`, { signal: AbortSignal.timeout(250) }).catch(() => {
+    // Best effort: the page may already have closed, or CDP may be unavailable.
+  });
 }
 
 // Clears cookies and site storage ONLY for the exact origin currently loaded in `tabId`, via the

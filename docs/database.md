@@ -20,7 +20,11 @@ The current schema in full is recorded in `tests/__snapshots__/schema.test.ts.sn
 
 ## Before an upgrade
 
-A database that already holds something is copied to `<file>.v<N>.bak` (for the app, `data/app.db.v1.bak`) before a migration changes it, under the same lock as the migration; `N` is the version it was at. An upgrade that cannot be backed up does not run. To undo an upgrade, stop the service, check out the older code, and put the copy back in place of `app.db` (remove `app.db-wal` and `app.db-shm` with it). The copies are never deleted for you.
+A database that already holds something is copied to `<file>.v<N>.bak` before a migration changes it, under the same lock as the migration; `N` is the version it was at. An upgrade that cannot be backed up does not run.
+
+The [cleanup timer](setup.md#install) keeps every migration restore point. It leaves the two highest versions uncompressed. Other `app.db.v<N>.bak` files older than seven days can be replaced with verified, lossless `.bak.gz` archives. The cleanup does not open the live database or prune job files, screenshots or worker transcripts. Preview with `bun scripts/cleanup-disk.ts --dry-run`; `--apply` performs the compaction. Set `--data <directory>` for a non-default data directory.
+
+To undo an upgrade, stop the app and check out the older code. If the backup is compressed, first run `gzip -dc data/app.db.v4.bak.gz > restored.db` with the desired version and a new output file; continue only if gzip succeeds. Put the restored database (or the original `.bak`) in place of `app.db`, removing the old `app.db-wal` and `app.db-shm` while the app is still stopped. Keep the backup itself.
 
 ## Job status
 
