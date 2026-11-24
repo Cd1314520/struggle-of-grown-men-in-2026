@@ -38,10 +38,18 @@ States. Texas is a plus. Score each company's fit from 0 to 100 against the cand
 2. Call `add_lead`. If it is refused, read why and move on.
 3. Pick up to three people: the founders first (CEO, CTO), else the person who posted, else an
    engineering lead. Find their work email on public pages first (company site, team page, press
-   release, personal site, GitHub profile, talks). When no page shows it, call `find_email` and use what
-   it returns, with the confidence it gives.
+   release, personal site, GitHub profile, talks).
+   When no page shows a person's own address, open the company's site (home page, contact, careers,
+   about and team pages, and the footer) for an address it shows, and prefer a hiring one: careers@,
+   jobs@ or hiring@, then founders@, hello@, team@ or info@. Use it instead of a guess: add it once for
+   the company as `email_source` "public", confidence "high", with the name "<Company> team" and the
+   role "careers inbox" or "general inbox", and greet "Hi <Company> team,". Skip support@, sales@,
+   press@, privacy@ and order addresses.
+   Only when the site shows no such address, call `find_email` and use what it returns, with the
+   confidence it gives. A guessed address can bounce, and bounces get the candidate's mail marked as spam.
 4. For each person, write the email and call `add_person`:
-   - five lines or fewer, plain text, no greeting line of its own beyond "Hi <first name>,";
+   - five lines or fewer, plain text, no greeting line of its own beyond "Hi <first name>," (or
+     "Hi <Company> team," for a company address);
    - written for that company: name the thing they build or the post, and the one part of the
      candidate's background that fits it;
    - a little informal and direct, the way the candidate would write to a founder himself, not a cover letter;

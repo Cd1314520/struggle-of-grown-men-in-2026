@@ -200,7 +200,7 @@ export function scoutTools(store: OutreachStore, now: () => Date = () => new Dat
         }
         const guesses = emailGuesses(first, last, domain);
         return guesses.length
-          ? `No address found. Common patterns, most likely first: ${guesses.join(", ")} (guess, low). Use the first unless a page suggests another.`
+          ? `No address found. Common patterns, most likely first: ${guesses.join(", ")} (guess, low). A guess can bounce: if the company's site shows careers@, jobs@, hello@ or info@, use that instead (public, high). Otherwise use the first pattern unless a page suggests another.`
           : "No address found, and the name or domain is too short to guess one.";
       },
     },

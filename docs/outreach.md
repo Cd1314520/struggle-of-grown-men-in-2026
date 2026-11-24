@@ -21,7 +21,9 @@ email twice; an address Gmail refuses is left on the page and not tried again.
 Bounces are what get a sender's mail marked as spam, so before each send the app searches the mailbox for
 bounces (from mailer-daemon or postmaster) of the emails it sent in the last week. A bounced address is
 closed, and once 2 guessed addresses bounce within 30 days no more guesses go out; found and checked ones
-still do. The emails stay plain text with no links, attachments or tracking, one every 15 minutes at most.
+still do. To need fewer guesses, the scout uses an address the company's own site shows (careers@, jobs@
+or hiring@ first, then founders@, hello@, team@ or info@) whenever no page shows a person's own address,
+greeting "Hi <Company> team,", and guesses only when the site shows none. The emails stay plain text with no links, attachments or tracking, one every 15 minutes at most.
 
 ## Where leads come from
 
