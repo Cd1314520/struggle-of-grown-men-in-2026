@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { config } from "../src/config";
 import { GmailSendError } from "../src/gmail";
 import { outreachStore, type Person } from "../src/leads";
-import { nextToSend, sendingHours, sendNext, type SendDeps, type SentRecord } from "../src/outreach-send";
+import { checkBounces, nextToSend, sendingHours, sendNext, type SendDeps, type SentRecord } from "../src/outreach-send";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -15,7 +15,7 @@ const store = () => {
 };
 const saved = config.outreach;
 beforeEach(() => {
-  config.outreach = { ...saved, autoSend: true, perDay: 20, followUpDays: 5 };
+  config.outreach = { ...saved, autoSend: true, perDay: 20, followUpDays: 5, guessedPerDay: 0 };
 });
 afterEach(() => {
   for (const db of open.splice(0)) db.close();
@@ -57,9 +57,10 @@ function seed(s: ReturnType<typeof store>, source: Person["email_source"] = "pub
   return person;
 }
 
-function deps(send: SendDeps["send"]) {
+function deps(send: SendDeps["send"], bouncing: ReadonlySet<string> = new Set()) {
   const sent = new Map<number, SentRecord>();
   const refused = new Set<number>();
+  const bounced = new Map<number, string>();
   const calls: Parameters<SendDeps["send"]>[0][] = [];
   const d: SendDeps = {
     send: m => {
@@ -68,8 +69,10 @@ function deps(send: SendDeps["send"]) {
     },
     sent: { get: id => sent.get(id) ?? null, set: (id, r) => sent.set(id, r) },
     refused: { has: id => refused.has(id), add: id => refused.add(id) },
+    bounced: { at: id => bounced.get(id) ?? null, add: (id, at) => bounced.set(id, at) },
+    findBounce: email => Promise.resolve(bouncing.has(email)),
   };
-  return { d, sent, refused, calls };
+  return { d, sent, refused, bounced, calls };
 }
 const ok: SendDeps["send"] = () => Promise.resolve({ id: "m1", threadId: "t1", messageId: "<abc@mail.gmail.com>" });
 
@@ -151,5 +154,53 @@ describe("outreach auto-send", () => {
     expect(s2.person(bad.id)?.stage).toBe("drafted");
     expect(await sendNext(s2, NOW, refusing.d)).toBeNull();
     expect(refusing.calls.length).toBe(1);
+  });
+  it("sends guessed addresses up to guessedPerDay a day", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 1 };
+    const s = store();
+    const a = seed(s, "guess");
+    const b = seed(s, "guess");
+    const { d, calls } = deps(ok);
+    await sendNext(s, NOW, d);
+    expect(s.person(a.id)?.stage).toBe("sent");
+    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(s.person(b.id)?.stage).toBe("drafted");
+    await sendNext(s, new Date("2026-11-19T18:00:00Z"), d);
+    expect(s.person(b.id)?.stage).toBe("sent");
+    expect(calls.length).toBe(2);
+  });
+
+  it("closes an address whose email bounced, and stops guessing after two bounces", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 5 };
+    const s = store();
+    const [a, b, c] = [seed(s, "guess"), seed(s, "guess"), seed(s, "guess")];
+    const bouncing = new Set([a.email, b.email]);
+    const { d, bounced } = deps(ok, bouncing);
+    await sendNext(s, NOW, d);
+    await sendNext(s, NOW, d);
+    // The second send looked first and found the first bounce; this check finds the second.
+    const found = await checkBounces(s, NOW, d);
+    expect(found.length).toBe(1);
+    expect(found[0]).toContain(b.email);
+    expect(s.person(a.id)?.stage).toBe("closed");
+    expect(bounced.get(b.id)).toBe(NOW.toISOString());
+    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(s.person(c.id)?.stage).toBe("drafted");
+    // A found address still goes out, and a bounce already seen is not looked for again.
+    const listed = seed(s, "public");
+    await sendNext(s, NOW, d);
+    expect(s.person(listed.id)?.stage).toBe("sent");
+    expect(await checkBounces(s, NOW, d)).toEqual([]);
+  });
+
+  it("keeps sending when the bounce search fails", async () => {
+    const s = store();
+    const first = seed(s);
+    const second = seed(s);
+    const { d } = deps(ok);
+    d.findBounce = () => Promise.reject(new Error("Gmail 503"));
+    await sendNext(s, NOW, d);
+    await sendNext(s, NOW, d);
+    expect([s.person(first.id)?.stage, s.person(second.id)?.stage]).toEqual(["sent", "sent"]);
   });
 });

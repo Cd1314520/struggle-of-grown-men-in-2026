@@ -37,6 +37,7 @@ export const OUTREACH_DEFAULTS = {
   sources: { yc: true, hn: true },
   ycMaxTeam: 50,
   autoSend: false,
+  guessedPerDay: 0,
 };
 export const outreachSettings = () => {
   const own = config.outreach ?? {};

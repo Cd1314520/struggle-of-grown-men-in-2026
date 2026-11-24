@@ -12,11 +12,16 @@ results only).
 
 With `outreach.autoSend: true` and Gmail connected, the app sends the drafts itself from the connected
 mailbox (`src/outreach-send.ts`): one email every 15 minutes, on weekdays from 8 AM to 6 PM in the digest's
-time zone, within the day's `perDay`. A first email goes only to an address found on a public page or by
-Hunter.io; a guessed address waits on the page until the owner checks it. The follow-up goes out as a reply
-in the same thread, and only to someone whose first email the app sent. A send whose outcome is unknown
-counts as sent, so nobody gets an email twice; an address Gmail refuses is left on the page and not tried
-again.
+time zone, within the day's `perDay`. A first email goes to an address found on a public page or by
+Hunter.io, or one the owner checked on the page, and to at most `outreach.guessedPerDay` guessed addresses a
+day (default 0: a guess waits for the owner). The follow-up goes out as a reply in the same thread, and only
+to someone whose first email the app sent. A send whose outcome is unknown counts as sent, so nobody gets an
+email twice; an address Gmail refuses is left on the page and not tried again.
+
+Bounces are what get a sender's mail marked as spam, so before each send the app searches the mailbox for
+bounces (from mailer-daemon or postmaster) of the emails it sent in the last week. A bounced address is
+closed, and once 2 guessed addresses bounce within 30 days no more guesses go out; found and checked ones
+still do. The emails stay plain text with no links, attachments or tracking, one every 15 minutes at most.
 
 ## Where leads come from
 

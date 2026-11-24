@@ -99,9 +99,10 @@ function companiesSent(people: readonly Person[], byId: ReadonlyMap<number, Lead
   return keys;
 }
 
-const sendable = (p: Person, lead: Lead | undefined, now: Date, sentKeys: ReadonlySet<string>) =>
+// A low-confidence (guessed) address waits for the owner's check, unless guesses may go out today.
+const sendable = (p: Person, lead: Lead | undefined, now: Date, sentKeys: ReadonlySet<string>, guessesOk = false) =>
   p.stage === "drafted" &&
-  (p.email_confidence !== "low" || p.promoted === 1) &&
+  (p.email_confidence !== "low" || p.promoted === 1 || guessesOk) &&
   !!lead &&
   lead.status !== "dropped" &&
   !sentKeys.has(lead.company_key) &&
@@ -110,11 +111,11 @@ const sendable = (p: Person, lead: Lead | undefined, now: Date, sentKeys: Readon
 const sentOn = (people: readonly Person[], day: string) => people.filter(p => p.sent_on === day).length;
 
 // The drafts that could go out now, best lead first, then the newest.
-function sendableDrafts(people: readonly Person[], leads: readonly Lead[], now: Date, timeZone: string, resuggestDays: number): Person[] {
+function sendableDrafts(people: readonly Person[], leads: readonly Lead[], now: Date, timeZone: string, resuggestDays: number, guessesOk = false): Person[] {
   const byId = new Map(leads.map(l => [l.id, l]));
   const sentKeys = companiesSent(people, byId, dayIn(timeZone, now), resuggestDays);
   return people
-    .filter(p => sendable(p, byId.get(p.lead_id), now, sentKeys))
+    .filter(p => sendable(p, byId.get(p.lead_id), now, sentKeys, guessesOk))
     .sort((a, b) => {
       const la = byId.get(a.lead_id),
         lb = byId.get(b.lead_id);
@@ -123,9 +124,17 @@ function sendableDrafts(people: readonly Person[], leads: readonly Lead[], now: 
 }
 
 // Today's emails: sendable drafts, up to what is left of perDay.
-export function todayList(people: readonly Person[], leads: readonly Lead[], perDay: number, now: Date, timeZone: string, resuggestDays = 30): Person[] {
+export function todayList(
+  people: readonly Person[],
+  leads: readonly Lead[],
+  perDay: number,
+  now: Date,
+  timeZone: string,
+  resuggestDays = 30,
+  guessesOk = false,
+): Person[] {
   const left = Math.max(0, perDay - sentOn(people, dayIn(timeZone, now)));
-  return sendableDrafts(people, leads, now, timeZone, resuggestDays).slice(0, left);
+  return sendableDrafts(people, leads, now, timeZone, resuggestDays, guessesOk).slice(0, left);
 }
 
 // Unsent drafts whose lead is no longer fresh.

@@ -61,6 +61,8 @@ export interface Config {
     ycMaxTeam?: number;
     // Send drafts from the connected Gmail mailbox instead of leaving them to copy (src/outreach-send.ts).
     autoSend?: boolean;
+    // With autoSend, first emails a day to guessed addresses; 0: found or checked addresses only.
+    guessedPerDay?: number;
   };
   questionDigest?: { enabled: boolean; time: string; timeZone: string };
   // A form that requires a cover letter: "skip" drops the application; "draft" has the fill worker

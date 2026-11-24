@@ -124,6 +124,7 @@ const CONFIG = shape(
         sources: shape({}, { yc: bool, hn: bool }),
         ycMaxTeam: count(1),
         autoSend: bool,
+        guessedPerDay: count(),
       },
     ),
     vncUrl: orNull(url),

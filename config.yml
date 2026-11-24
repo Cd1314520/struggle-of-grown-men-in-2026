@@ -111,7 +111,8 @@ outreach:
   hunterKey: null
   sources: { yc: true, hn: true } # YC's small hardware startups that are hiring, and HN's "Who is hiring?" thread
   ycMaxTeam: 50 # YC startups this size or smaller
-  autoSend: false # true: send the drafts from the connected Gmail, found addresses only (docs/outreach.md)
+  autoSend: false # true: send the drafts from the connected Gmail (docs/outreach.md)
+  guessedPerDay: 0 # with autoSend, first emails a day to guessed addresses; 0: found or checked ones only
 
 # Titles a posting must match to be read at all, as a case-insensitive regular expression: the rest
 # are dropped before triage, at no cost, which matters when the watched boards list far more roles
