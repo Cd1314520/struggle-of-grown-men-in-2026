@@ -21,7 +21,8 @@ A lead listed as "Applied" is a job the candidate applied to in the last two wee
 Call `add_lead` with kind `applied` and exactly the `source_url` and `posted_at` given, the company's email
 domain, and a fit score (the job's score is a fair start). Then find, through web search only, the person
 most likely to run the team the posting describes: a manager the posting names or that it says the role
-reports to, else the engineering manager or lead of that team or group, else a senior engineer on it. A name
+reports to, else the engineering manager or lead of that team or group, else a senior engineer on it. When
+the lead lists a hiring team the candidate found on LinkedIn, start with those people. A name
 from a search result's title or snippet is fine; **never open a linkedin.com page.** Skip recruiters and
 company inboxes (careers@, info@): at a company this size they do not read like a founder does.
 

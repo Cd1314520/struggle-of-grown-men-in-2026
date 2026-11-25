@@ -316,6 +316,47 @@ function UploadExport() {
   );
 }
 
+function HiringTeam({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<string, string | number | null>) => void }) {
+  if (!state.hiringTeam.length) return null;
+  return (
+    <WorkspaceSection
+      title="Check the hiring team"
+      count={state.hiringTeam.length}
+      description="Your best recent applications, Texas first. Open each on LinkedIn while signed in, look for Meet the hiring team, and add who you find: the app then writes to them by email."
+    >
+      <ListBody label="Applications">
+        {state.hiringTeam.map(j => (
+          <ListRow
+            key={j.jobId}
+            lead={<CompanyMark name={j.company} />}
+            title={j.title}
+            secondary={<span>{[j.company, j.location, `score ${j.score}`].filter(Boolean).join(" · ")}</span>}
+            actions={
+              <>
+                <Button size="icon-sm" variant="ghost" aria-label="Open on LinkedIn in your browser" asChild>
+                  <a href={j.linkedin} target="_blank" rel="noreferrer">
+                    <ExternalLink />
+                  </a>
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Add the hiring manager"
+                  onClick={() => {
+                    onAdd({ company: j.company, jobId: j.jobId, relation: "manager" });
+                  }}
+                >
+                  <UserPlus />
+                </Button>
+              </>
+            }
+          />
+        ))}
+      </ListBody>
+    </WorkspaceSection>
+  );
+}
+
 function Today({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Record<string, string | number | null>) => void }) {
   if (!state.people.length && !state.companies.length) return null;
   return (
@@ -523,6 +564,12 @@ export function ReferralsPage() {
               <ListBody label="Contacts">{dueContacts.map(row)}</ListBody>
             </WorkspaceSection>
           )}
+          <HiringTeam
+            state={state}
+            onAdd={seed => {
+              setAdding(seed);
+            }}
+          />
           <Today
             state={state}
             onAdd={seed => {

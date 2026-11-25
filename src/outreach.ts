@@ -10,7 +10,8 @@ import YAML from "yaml";
 import type { ReferralContact, ReferralImportResult, ReferralJob, ReferralsState } from "./api-types";
 import { companyKey } from "./company-key";
 import { config, readProfile } from "./config";
-import { db, getJob, jobsInStatuses, kvGet, kvSet, logEvent, type Job } from "./db";
+import { db, getJob, jobSources, jobsInStatuses, kvGet, kvSet, logEvent, recentApplications, type Job } from "./db";
+import { pickApplied } from "./outreach-sources";
 import * as gmail from "./gmail";
 import { exportBumps, readExport } from "./linkedin-export";
 import { buildDrafts, type Signature } from "./referral-drafts";
@@ -121,6 +122,7 @@ export function referralsState(): ReferralsState {
       };
     }),
     peopleTotal: list.peopleTotal,
+    hiringTeam: hiringTeamChecks(contacts),
     contacts: contacts.map(view),
     notes: { left: notesLeft(store.notesUsed(day.slice(0, 7)), profile), perMonth: profile.linkedin.notesPerMonth, limit: profile.linkedin.noteLimit },
     linkedin: {
@@ -133,6 +135,31 @@ export function referralsState(): ReferralsState {
     mail: { connected: gmail.gmailStatus().connected, checkedAt: kvGet("referrals.mailAt") },
     areas: profile.areas.map(a => a.name),
   };
+}
+
+// Up to five applications to look up the hiring team for: sent in the last two weeks, scoring 80 or more,
+// at employers with no manager or recruiter among the contacts yet, Texas first. The link is the posting
+// on LinkedIn when the job was found there, else a LinkedIn job search for it.
+const HIRING_TEAM_CHECKS = 5;
+export function hiringTeamChecks(contacts: readonly Contact[], now = new Date()): ReferralsState["hiringTeam"] {
+  const known = new Set(contacts.filter(c => c.relation === "manager" || c.relation === "recruiter").map(c => c.company_key));
+  const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  const jobs = recentApplications(80, since);
+  const picked = pickApplied(
+    jobs.map(j => ({ ...j, company_key: j.company_key ?? "", score: j.score ?? 0, submitted_at: j.submitted_at ?? "" })),
+    { skip: known, limit: HIRING_TEAM_CHECKS, now },
+  );
+  return picked.map(j => {
+    const posting = [j.url, ...jobSources(j.id).map(s => s.url)].find(u => u.includes("linkedin.com/jobs/view/"));
+    return {
+      jobId: j.id,
+      company: j.company,
+      title: j.title,
+      location: j.location,
+      score: j.score,
+      linkedin: posting ?? `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(`${j.company} ${j.title}`)}`,
+    };
+  });
 }
 
 // The applications a contact can be about: sent or on their way, at the same employer.

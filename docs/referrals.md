@@ -24,6 +24,15 @@ The Referrals page (`#referrals`) keeps track of the people the owner asks about
 
 "Next steps due" first (contacts whose next step falls today or earlier), then "Who to contact today": connections from the last export who work at an employer the owner is applying to (one per employer a day), then employers worth a cold message (those the owner is interviewing with first, then by place, then by how recent and good the application is), each with search links and an Add contact button. An employer is not named again within `resuggestDays`, nor while a conversation there is open.
 
+## Check the hiring team
+
+Above the daily list, up to five applications sent in the last two weeks that scored 80 or more, Texas
+first, at employers with no manager or recruiter among the contacts yet. Each links to its posting on
+LinkedIn (or a LinkedIn job search for it) for the owner to open signed in and read "Meet the hiring team",
+which LinkedIn shows only to signed-in members. Adding the person there as a manager or recruiter contact
+tied to the job takes the application off the list, and the early-outreach scout, which writes to the
+hiring managers of these applications (docs/outreach.md), starts with them.
+
 ## API
 
 | Route | Does |

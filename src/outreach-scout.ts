@@ -22,6 +22,7 @@ import { backedOff, due } from "./limits";
 import { dayIn } from "./referral-plan";
 import { arg, S, schema, type HostTool, type RunWorker, type ToolArgs } from "./worker";
 import { foundLeads, pickApplied, type AppliedJob } from "./outreach-sources";
+import { referralStore } from "./referrals";
 import { humanizerRules, render, workDir } from "./worker-tools";
 
 export const OUTREACH_DEFAULTS = {
@@ -343,12 +344,25 @@ export async function runFollowUps(run: RunWorker, store: OutreachStore = leadsS
   await done;
 }
 
+// The hiring managers and recruiters the owner added on the Referrals page, by the job they are tied to.
+function hiringTeamByJob(): Map<number, string[]> {
+  const team = new Map<number, string[]>();
+  for (const c of referralStore(db).contacts()) {
+    if (!c.job_id || (c.relation !== "manager" && c.relation !== "recruiter")) continue;
+    team.set(c.job_id, [...(team.get(c.job_id) ?? []), [c.name, c.title, c.email].filter(Boolean).join(", ")]);
+  }
+  return team;
+}
+
 // Applications at or above minScore that went in recently, at companies that are not leads yet: at most
 // two a run, so the day's list still holds startups.
 const APPLIED_PER_RUN = 2;
 function appliedJobs(store: OutreachStore, now: Date, minScore: number): AppliedJob[] {
   const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  const team = hiringTeamByJob();
   const jobs = recentApplications(minScore, since).map(j => ({
+    id: j.id,
+    team: team.get(j.id) ?? [],
     company: j.company,
     company_key: j.company_key ?? "",
     title: j.title,

@@ -185,6 +185,9 @@ export interface ReferralsState {
     links: { label: string; url: string }[];
   }[];
   peopleTotal: number;
+  // Recent high-scoring applications, Texas first, whose posting's "Meet the hiring team" the owner checks
+  // on LinkedIn while signed in; the app never opens LinkedIn itself.
+  hiringTeam: { jobId: number; company: string; title: string; location: string | null; score: number; linkedin: string }[];
   contacts: ReferralContact[];
   notes: { left: number; perMonth: number; limit: number };
   linkedin: { lastExportOn: string | null; file: string | null; connections: number; due: boolean; exportUrl: string };
