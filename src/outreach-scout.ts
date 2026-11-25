@@ -4,7 +4,7 @@
 // models.outreach, else the discover model, with the discover stage's fallbacks.
 import { companyKey } from "./company-key";
 import { config, readProfile } from "./config";
-import { db, kvGet, kvSet, logEvent } from "./db";
+import { db, kvGet, kvSet, logEvent, recentApplications } from "./db";
 import { LEAD_KINDS, outreachStore, type Confidence, type OutreachStore } from "./leads";
 import {
   BODY_LINES,
@@ -21,7 +21,7 @@ import {
 import { backedOff, due } from "./limits";
 import { dayIn } from "./referral-plan";
 import { arg, S, schema, type HostTool, type RunWorker, type ToolArgs } from "./worker";
-import { foundLeads } from "./outreach-sources";
+import { foundLeads, pickApplied, type AppliedJob } from "./outreach-sources";
 import { humanizerRules, render, workDir } from "./worker-tools";
 
 export const OUTREACH_DEFAULTS = {
@@ -34,7 +34,8 @@ export const OUTREACH_DEFAULTS = {
   hunterPerDay: 3,
   sendFrom: null as string | null,
   hunterKey: null as string | null,
-  sources: { yc: true, hn: true },
+  sources: { yc: true, hn: true, applied: true },
+  appliedMinScore: 80,
   ycMaxTeam: 50,
   autoSend: false,
   guessedPerDay: 0,
@@ -85,7 +86,7 @@ export function scoutTools(store: OutreachStore, now: () => Date = () => new Dat
       description: "Save one lead: a fresh hiring post, a new startup listing, or a seed round. Returns its id, or why it was refused.",
       parameters: schema(
         {
-          kind: { type: "string", enum: [...LEAD_KINDS], description: "post, listing or seed" },
+          kind: { type: "string", enum: [...LEAD_KINDS], description: "post, listing, seed, startup, or applied (only as listed)" },
           company: S.str("Company name"),
           domain: S.str("The company's email domain, e.g. acme.com"),
           source_url: S.str("Where you found it"),
@@ -160,6 +161,9 @@ export function scoutTools(store: OutreachStore, now: () => Date = () => new Dat
         if (problem) return `Refused: ${problem}.`;
         const email = arg.str(args, "email").trim();
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return `Refused: "${email}" is not an email address.`;
+        // A hiring manager at an established company is written to only at an address that is known to work.
+        if (lead.kind === "applied" && (args["email_source"] === "guess" || args["email_confidence"] === "low"))
+          return "Refused: for an application lead only an address shown on a public page or found by Hunter.io goes out; skip this person.";
         if (store.people(leadId).length >= 3) return "Refused: this lead has three people already.";
         if (store.people().some(p => p.email === email.toLowerCase())) return "Refused: this address has a draft already; nobody gets two.";
         const person = store.addPerson({
@@ -198,6 +202,7 @@ export function scoutTools(store: OutreachStore, now: () => Date = () => new Dat
           const found = await hunter(s.hunterKey, first, last, domain, fetchFn);
           if (found) return `${found.email} (hunter, ${found.confidence})`;
         }
+        if (lead?.kind === "applied") return "No address found. This is an application lead, so do not guess: skip this person.";
         const guesses = emailGuesses(first, last, domain);
         return guesses.length
           ? `No address found. Common patterns, most likely first: ${guesses.join(", ")} (guess, low). A guess can bounce: if the company's site shows careers@, jobs@, hello@ or info@, use that instead (public, high). Otherwise use the first pattern unless a page suggests another.`
@@ -338,6 +343,24 @@ export async function runFollowUps(run: RunWorker, store: OutreachStore = leadsS
   await done;
 }
 
+// Applications at or above minScore that went in recently, at companies that are not leads yet: at most
+// two a run, so the day's list still holds startups.
+const APPLIED_PER_RUN = 2;
+function appliedJobs(store: OutreachStore, now: Date, minScore: number): AppliedJob[] {
+  const since = new Date(now.getTime() - 14 * 86_400_000).toISOString();
+  const jobs = recentApplications(minScore, since).map(j => ({
+    company: j.company,
+    company_key: j.company_key ?? "",
+    title: j.title,
+    location: j.location,
+    url: j.url,
+    score: j.score ?? 0,
+    submitted_at: j.submitted_at ?? "",
+    description: j.description,
+  }));
+  return pickApplied(jobs, { skip: new Set(store.leads().map(l => l.company_key)), limit: APPLIED_PER_RUN, now });
+}
+
 // One scout run: drops drafts that went stale, then asks the agent for new leads.
 export async function runScout(run: RunWorker, store: OutreachStore = leadsStore): Promise<void> {
   const now = new Date();
@@ -358,6 +381,7 @@ export async function runScout(run: RunWorker, store: OutreachStore = leadsStore
       await foundLeads({
         fetchFn: fetch,
         now,
+        applied: s.sources.applied ? appliedJobs(store, now, s.appliedMinScore) : [],
         // Every company that is a lead already, whatever became of it, is not handed over again.
         skip: new Set(store.leads().map(l => l.company_key)),
         limit: s.leadsPerRun,

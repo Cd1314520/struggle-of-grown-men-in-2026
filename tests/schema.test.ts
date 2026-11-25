@@ -134,7 +134,7 @@ describe("schema migrations", () => {
     MIGRATIONS[11]?.up(fork);
     fork.run("INSERT INTO referral_imports (kind, file, fingerprint) VALUES ('internscouter', 'outreach.json', 'kept')");
     fork.run("PRAGMA user_version = 11");
-    expect(migrate(fork).map(m => m.name)).toEqual(["site blocks", "referrals", "early outreach", "outreach startups"]);
+    expect(migrate(fork).map(m => m.name)).toEqual(["site blocks", "referrals", "early outreach", "outreach startups", "outreach applied"]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
     migrate(fresh);
@@ -307,6 +307,24 @@ describe("schema migrations", () => {
       expect(() => db.run("INSERT INTO outreach_leads (kind, company, company_key, source_url, posted_at) VALUES ('rumor', 'C', 'c', 'u2', 'x')")).toThrow(
         /CHECK/,
       );
+    });
+  });
+
+  describe("outreach applied (version 15)", () => {
+    it("keeps every lead and its people, and takes the applied kind", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 14));
+      db.run(`
+        INSERT INTO outreach_leads (id, kind, company, company_key, source_url, posted_at, score) VALUES (7, 'startup', 'Acme', 'acme', 'https://yc.example/acme', '2026-11-17T00:00:00Z', 80);
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on) VALUES (3, 7, 'Sam Lee', 'sam@acme.com', 'public', 'high', 'Hi', '2026-11-18');
+      `);
+      expect(() => db.run("INSERT INTO outreach_leads (kind, company, company_key, source_url, posted_at) VALUES ('applied', 'B', 'b', 'u1', 'x')")).toThrow(
+        /CHECK/,
+      );
+      migrate(db);
+      expect(db.query("SELECT id, kind, company, score FROM outreach_leads").all()).toEqual([{ id: 7, kind: "startup", company: "Acme", score: 80 }]);
+      expect(db.query("SELECT id, lead_id FROM outreach_people").all()).toEqual([{ id: 3, lead_id: 7 }]);
+      db.run("INSERT INTO outreach_leads (kind, company, company_key, source_url, posted_at) VALUES ('applied', 'B', 'b', 'u1', 'x')");
     });
   });
 

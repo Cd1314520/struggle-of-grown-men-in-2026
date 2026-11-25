@@ -98,6 +98,12 @@ export const jobsInStatuses = (statuses: readonly Status[]) =>
   db.query<Job, [string]>("SELECT * FROM jobs WHERE status IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify(statuses));
 
 // Jobs with a saved browser checkpoint, whatever their status.
+// Applications sent since an ISO time that scored minScore or more, for hiring-manager outreach.
+export const recentApplications = (minScore: number, since: string) =>
+  db
+    .query<Job, [number, string]>("SELECT * FROM jobs WHERE status = 'submitted' AND score >= ? AND submitted_at >= ? AND company_key IS NOT NULL")
+    .all(minScore, since);
+
 export const jobsWithCheckpoint = () => db.query<Job, []>("SELECT * FROM jobs WHERE fill_checkpoint IS NOT NULL").all();
 
 export const jobsWithResume = () => db.query<Job, []>("SELECT * FROM jobs WHERE resume_sha IS NOT NULL ORDER BY id").all();

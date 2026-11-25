@@ -56,6 +56,19 @@ const call = async (t: ReturnType<typeof scoutTools>, name: string, args: Record
   }
 };
 
+describe("application leads", () => {
+  it("add_person takes only a known-good address, and find_email does not guess", async () => {
+    const { t } = tools();
+    const saved = await call(t, "add_lead", leadArgs({ kind: "applied", source_url: "https://jobs.example/7", posted_at: "2026-11-17T15:00:00Z" }));
+    const id = Number(/Lead (\d+)/.exec(saved)?.[1]);
+    expect(id).toBeGreaterThan(0);
+    expect(await call(t, "add_person", personArgs(id, { email_source: "guess", email_confidence: "low" }))).toContain("skip this person");
+    expect(await call(t, "add_person", personArgs(id, { email_source: "hunter", email_confidence: "low" }))).toContain("skip this person");
+    expect(await call(t, "add_person", personArgs(id, { email_source: "hunter", email_confidence: "high" }))).toMatch(/^Draft \d+ saved/);
+    expect(await call(t, "find_email", { first: "Sam", last: "Lee", domain: "acme.com", lead_id: id })).toContain("do not guess");
+  });
+});
+
 describe("scout tools", () => {
   it("add_lead saves a fresh fitting lead", async () => {
     const { s, t } = tools();

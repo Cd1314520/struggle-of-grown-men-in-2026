@@ -25,6 +25,16 @@ still do. To need fewer guesses, the scout uses an address the company's own sit
 or hiring@ first, then founders@, hello@, team@ or info@) whenever no page shows a person's own address,
 greeting "Hi <Company> team,", and guesses only when the site shows none. The emails stay plain text with no links, attachments or tracking, one every 15 minutes at most.
 
+## Hiring managers of applications
+
+With `outreach.sources.applied` (on by default), each scout run is also handed up to two applications sent
+in the last two weeks that scored `outreach.appliedMinScore` (default 80) or more, at companies that are not
+leads yet, Texas first, then by score. The scout looks for the manager of the team the posting describes,
+through web search only, and writes a short, casual email: he applied for the role, one line of fitting
+background, and a question about what the team is working on and how he could help. Only an address shown
+on a public page or found by Hunter.io is used: `add_person` refuses a guess for these leads, so without
+`outreach.hunterKey` most established companies get no email. Such a lead stays fresh for 14 days.
+
 ## Where leads come from
 
 A scout agent runs every `outreach.minutes` (default 1440: once a day) while fewer drafts wait than today

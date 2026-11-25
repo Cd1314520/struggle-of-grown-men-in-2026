@@ -6,7 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { companyKey } from "./company-key";
 
-export const LEAD_KINDS = ["post", "listing", "seed", "startup"] as const;
+export const LEAD_KINDS = ["post", "listing", "seed", "startup", "applied"] as const;
 export type LeadKind = (typeof LEAD_KINDS)[number];
 export const LEAD_STATUSES = ["new", "active", "done", "dropped"] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];

@@ -109,7 +109,10 @@ outreach:
   hunterPerDay: 3 # Hunter.io lookups a day, when hunterKey is set
   sendFrom: null
   hunterKey: null
-  sources: { yc: true, hn: true } # YC's small hardware startups that are hiring, and HN's "Who is hiring?" thread
+  # YC's small hardware startups that are hiring, HN's "Who is hiring?" thread, and the hiring managers of
+  # applications sent in the last two weeks scoring appliedMinScore or more (Texas first)
+  sources: { yc: true, hn: true, applied: true }
+  appliedMinScore: 80
   ycMaxTeam: 50 # YC startups this size or smaller
   autoSend: false # true: send the drafts from the connected Gmail (docs/outreach.md)
   guessedPerDay: 0 # with autoSend, first emails a day to guessed addresses; 0: found or checked ones only

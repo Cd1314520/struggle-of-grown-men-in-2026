@@ -5,8 +5,9 @@ import type { Lead, LeadKind, Person } from "./leads";
 import { dayIn } from "./referral-plan";
 
 // How many days after it appeared a lead is still worth writing about.
-// A startup from a list has no post date: its posted_at is when it was found.
-export const FRESH_DAYS: Record<LeadKind, number> = { post: 1, listing: 3, seed: 7, startup: 7 };
+// A startup from a list has no post date: its posted_at is when it was found. An application's is when
+// it went in: its hiring manager is worth writing to for two weeks.
+export const FRESH_DAYS: Record<LeadKind, number> = { post: 1, listing: 3, seed: 7, startup: 7, applied: 14 };
 export const MAX_LIKES = 100;
 export const BODY_LINES = 5;
 export const FOLLOW_UP_LINES = 3;

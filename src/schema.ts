@@ -616,6 +616,33 @@ function outreachStartups(db: Database) {
   ]);
 }
 
+// Hiring-manager outreach: a lead may be an application the candidate just sent, whose hiring manager he
+// writes to. The leads table is rebuilt with its rows, as for the startup kind.
+function outreachApplied(db: Database) {
+  runEach(db, [
+    `CREATE TABLE outreach_leads_new (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('post', 'listing', 'seed', 'startup', 'applied')),
+      company TEXT NOT NULL,
+      company_key TEXT NOT NULL,
+      domain TEXT NOT NULL DEFAULT '',
+      source_url TEXT NOT NULL UNIQUE,
+      source_title TEXT NOT NULL DEFAULT '',
+      posted_at TEXT NOT NULL,          -- ISO time the post, listing or round appeared, or the application went in
+      likes INTEGER,                    -- NULL: not shown where it was found
+      what_they_do TEXT NOT NULL DEFAULT '',
+      why_fit TEXT NOT NULL DEFAULT '',
+      score INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'active', 'done', 'dropped')),
+      found_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )`,
+    "INSERT INTO outreach_leads_new SELECT * FROM outreach_leads",
+    "DROP TABLE outreach_leads",
+    "ALTER TABLE outreach_leads_new RENAME TO outreach_leads",
+    "CREATE INDEX outreach_leads_company ON outreach_leads(company_key)",
+  ]);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
   { version: 2, name: "status history", up: statusHistory },
@@ -631,6 +658,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 12, name: "referrals", up: referrals },
   { version: 13, name: "early outreach", up: earlyOutreach },
   { version: 14, name: "outreach startups", up: outreachStartups },
+  { version: 15, name: "outreach applied", up: outreachApplied },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
