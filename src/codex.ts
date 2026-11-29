@@ -21,7 +21,8 @@ export const codexHome = () => process.env["AUTO_APPLY_CODEX_HOME"] ?? join(DATA
 // start a program there by its full path, so PowerShell finds the path once.
 let appCli: string | null | undefined;
 function desktopCli(): string | null {
-  if (appCli !== undefined) return appCli;
+  // An update moves the app, so a path found earlier is looked up again once it is gone.
+  if (appCli !== undefined && (appCli === null || existsSync(appCli))) return appCli;
   appCli = null;
   if (process.platform !== "win32") return appCli;
   try {
@@ -38,9 +39,13 @@ function desktopCli(): string | null {
   return appCli;
 }
 
-// Overridable so a test can stand in a fake, which runs under Bun.
+// Overridable so a test can stand in a fake, which runs under Bun. A `codex.cmd` or `.bat` on the PATH (a
+// shim that runs the desktop app's CLI, say) cannot be given Codex's arguments: Bun will not pass their
+// quotes through cmd.exe, so every run failed. On Windows the app's codex.exe is started in its place.
+export const isBatchFile = (path: string) => /\.(cmd|bat)$/i.test(path);
 export function codexBinary(): string[] | null {
-  const bin = process.env["AUTO_APPLY_CODEX"] ?? Bun.which("codex") ?? desktopCli();
+  const found = Bun.which("codex");
+  const bin = process.env["AUTO_APPLY_CODEX"] ?? (process.platform === "win32" && found && isBatchFile(found) ? desktopCli() : (found ?? desktopCli()));
   if (!bin) return null;
   return bin.endsWith(".ts") ? [process.execPath, bin] : [bin];
 }

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexCatalog, runCodex, unwrapShell } from "../src/codex";
+import { codexBinary, codexCatalog, isBatchFile, runCodex, unwrapShell } from "../src/codex";
 import { lastEventId, workerEvents } from "../src/db";
 import { isCapacityError } from "../src/errors";
 import { harnessOf, S, schema, usesPlaywright, type HostTool, type WorkerOptions } from "../src/worker";
@@ -210,6 +210,27 @@ describe("Codex's models", () => {
       expect(error).toContain("not signed in");
     } finally {
       delete process.env["FAKE_CODEX_SIGNED_OUT"];
+    }
+  });
+});
+
+describe("codexBinary", () => {
+  it("tells a cmd.exe shim from a program", () => {
+    expect(isBatchFile("C:/Users/me/.local/bin/codex.cmd")).toBe(true);
+    expect(isBatchFile("C:/tools/codex.BAT")).toBe(true);
+    expect(isBatchFile("C:/Program Files/Codex/codex.exe")).toBe(false);
+    expect(isBatchFile("/usr/local/bin/codex")).toBe(false);
+  });
+
+  // The PATH shim Chris added on 2026-11-26 made every scan and triage fail with "cmd.exe special character".
+  it.if(process.platform === "win32")("never starts a .cmd or .bat, whatever the PATH holds", () => {
+    const saved = process.env["AUTO_APPLY_CODEX"];
+    delete process.env["AUTO_APPLY_CODEX"];
+    try {
+      const bin = codexBinary();
+      if (bin) expect(isBatchFile(bin[0] ?? "")).toBe(false);
+    } finally {
+      if (saved !== undefined) process.env["AUTO_APPLY_CODEX"] = saved;
     }
   });
 });
