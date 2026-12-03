@@ -156,6 +156,9 @@ await mock.module("../../src/gmail", () => ({
   markRead: () => {
     throw new Error("mail forbidden in fixture");
   },
+  archive: () => {
+    throw new Error("mail forbidden in fixture");
+  },
 }));
 await mock.module("../../src/digest", () => ({
   tickQuestionDigest: async () => {},

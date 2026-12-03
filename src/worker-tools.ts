@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { addCompany, ATS, fetchCompany, isAts, type Posting } from "./ats";
 import { config, DATA, PROMPTS } from "./config";
+import { logEvent } from "./db";
 import { errorMessage } from "./errors";
 import * as gmail from "./gmail";
 import { arg, S, schema, type HostTool } from "./worker";
@@ -50,7 +51,8 @@ export const addCompanyTool = (also?: (postings: Posting[]) => string): HostTool
   },
 });
 
-export const gmailTools = (): Record<string, HostTool> => ({
+// `onRead` sees every message id a worker opens, so a fill can archive its codes once the application is in.
+export const gmailTools = (onRead?: (id: string) => void): Record<string, HostTool> => ({
   gmail_search: {
     description:
       "Search the application mailbox with Gmail query syntax (e.g. 'from:greenhouse newer_than:1h'). Returns message summaries, and `next_page` when more match: call again with that `page` to read them.",
@@ -66,11 +68,35 @@ export const gmailTools = (): Record<string, HostTool> => ({
   gmail_read: {
     description: "Read one message in full (headers and body text, with link targets).",
     parameters: schema({ id: S.str("Message id from gmail_search") }),
-    handler: async args => JSON.stringify(await gmail.read(arg.str(args, "id")), null, 1),
+    handler: async args => {
+      const id = arg.str(args, "id");
+      const message = await gmail.read(id);
+      onRead?.(id);
+      return JSON.stringify(message, null, 1);
+    },
   },
   gmail_mark_read: {
     description: "Mark a message as read.",
     parameters: schema({ id: S.str("Message id") }),
     handler: async args => (await gmail.markRead(arg.str(args, "id")), "Marked read."),
   },
+  gmail_archive: {
+    description: "Mark a message as read and move it out of the inbox (it stays under All Mail).",
+    parameters: schema({ id: S.str("Message id") }),
+    handler: async args => (await gmail.archive(arg.str(args, "id")), "Archived."),
+  },
 });
+
+// Best effort: a message that cannot be archived stays in the inbox, which is all that is lost.
+export async function archiveMail(ids: Iterable<string>, jobId: number, worker: string) {
+  let archived = 0;
+  for (const id of ids) {
+    try {
+      await gmail.archive(id);
+      archived++;
+    } catch (err) {
+      logEvent("error", `Could not archive mail ${id}: ${errorMessage(err)}`, jobId, worker);
+    }
+  }
+  if (archived) logEvent("mail", `Archived ${archived} application email${archived === 1 ? "" : "s"}`, jobId, worker);
+}

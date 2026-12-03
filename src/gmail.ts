@@ -204,6 +204,11 @@ export async function markRead(id: string) {
   await call(`/messages/${encodeURIComponent(id)}/modify`, { method: "POST", body: JSON.stringify({ removeLabelIds: ["UNREAD"] }) });
 }
 
+// Archived mail leaves the inbox read; it stays searchable under All Mail.
+export async function archive(id: string) {
+  await call(`/messages/${encodeURIComponent(id)}/modify`, { method: "POST", body: JSON.stringify({ removeLabelIds: ["INBOX", "UNREAD"] }) });
+}
+
 // Digest-only sending: recipient is resolved from the OAuth identity, never from worker input.
 export class GmailSendError extends Error {
   constructor(

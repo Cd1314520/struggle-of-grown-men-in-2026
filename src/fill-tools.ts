@@ -37,7 +37,7 @@ import {
   type GateInput,
 } from "./questions";
 import { to } from "./status";
-import { gmailTools } from "./worker-tools";
+import { archiveMail, gmailTools } from "./worker-tools";
 
 const tenantOf = (domain: string): string | { error: string } => {
   try {
@@ -175,8 +175,10 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
   const { job, session, mailbox, isVerification, jobBrowser } = ctx;
   const { slot } = session;
   const resets = new Map<string, string>();
+  // Mail opened while applying (codes, verification links), archived once the application is in.
+  const opened = new Set<string>();
   const tools: Record<string, HostTool> = {
-    ...gmailTools(),
+    ...gmailTools(id => opened.add(id)),
     application_tabs: {
       description: "Get actual CDP tab IDs and sanitized navigation URLs owned by this application. Other parked/manual drafts are inaccessible.",
       parameters: schema({}),
@@ -417,6 +419,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         })();
         if (!recorded) return STALE_WORKER;
         notifyJobChange(job.id);
+        if (outcome === "submitted" || outcome === "already_applied") void archiveMail(opened, job.id, "fill");
         endSession(session, `result reported: ${outcome}`);
         return "Recorded.";
       },
