@@ -1,5 +1,7 @@
+import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
+import { connectDatabase } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
   "boards.greenhouse.io": true,
@@ -115,19 +117,18 @@ export function newPassword(rule: PasswordRule = {}): string {
 const breaksRule = (password: string, rule: PasswordRule) =>
   (rule.min !== undefined && password.length < rule.min) || (rule.max !== undefined && password.length > rule.max);
 
-export function saveResetPassword(domain: string, mailbox: string, password: string): string {
-  const existing = db.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(domain);
+// `store` is the job accounts table by default; scripts/account-mcp.ts passes its own database.
+export function saveResetPassword(domain: string, mailbox: string, password: string, store: Database = db): string {
+  const existing = store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(domain);
   const email = existing?.email ?? mailbox.trim();
   if (!email) return JSON.stringify({ saved: false, error: "no_mailbox", message: "No application mailbox configured; cannot save the login." });
-  db.query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password").run(
-    domain,
-    email,
-    password,
-  );
+  store
+    .query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password")
+    .run(domain, email, password);
   return JSON.stringify({ saved: true, domain, email });
 }
 
-export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule = {}): string {
+export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule = {}, store: Database = db): string {
   let key: string;
   try {
     key = normalizeTenantDomain(domain);
@@ -140,11 +141,11 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
     });
   }
 
-  const existingRow = db.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
+  const existingRow = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
 
   if (existingRow && allowCreate && breaksRule(existingRow.password, rule)) {
     const password = newPassword(rule);
-    db.query("UPDATE accounts SET password = ? WHERE domain = ?").run(password, key);
+    store.query("UPDATE accounts SET password = ? WHERE domain = ?").run(password, key);
     return JSON.stringify({
       email: existingRow.email,
       password,
@@ -179,6 +180,16 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   }
 
   const password = newPassword(rule);
-  db.query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?)").run(key, cleanMailbox, password);
+  store.query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?)").run(key, cleanMailbox, password);
   return JSON.stringify({ email: cleanMailbox, password, existing: false });
+}
+
+// Chris's research logins (Instagram, Reddit, X; scripts/account-mcp.ts) live in a database of their own,
+// never in the job accounts table. Same shape, so resolveAccount and saveResetPassword work on either.
+export function researchAccountStore(path: string): Database {
+  const store = connectDatabase(path, "create");
+  store.run(
+    "CREATE TABLE IF NOT EXISTS accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+  );
+  return store;
 }

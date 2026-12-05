@@ -1,0 +1,129 @@
+// Read-only Gmail access for the RESEARCH mailbox (not the application mailbox): its own OAuth
+// token in data/research-gmail-token.json, the same Google OAuth client (profile/gmail-client.json),
+// scope gmail.readonly. Nothing here touches src/gmail.ts's token or the app database.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bodyText, header } from "../src/gmail";
+import { DATA, PROFILE } from "../src/config";
+
+export const RESEARCH_MAILBOX = process.env["RESEARCH_ACCOUNT_EMAIL"]?.trim() || "research-account@example.com";
+export const REDIRECT = "http://localhost:8787/oauth/callback"; // the only redirect the client allows
+export const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const TOKEN_FILE = join(DATA, "research-gmail-token.json");
+const API = "https://gmail.googleapis.com/gmail/v1/users/me";
+
+interface Token {
+  refresh: string;
+  access?: string;
+  exp?: number;
+  address?: string;
+}
+interface Tokens {
+  access_token: string;
+  expires_in: number;
+  refresh_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+function client() {
+  const raw = JSON.parse(readFileSync(join(PROFILE, "gmail-client.json"), "utf8")) as Record<string, Record<string, string>>;
+  const c = raw["installed"] ?? raw["web"] ?? (raw as unknown as Record<string, string>);
+  return { id: c["client_id"] ?? "", secret: c["client_secret"] ?? "" };
+}
+const readToken = (): Token | null => (existsSync(TOKEN_FILE) ? (JSON.parse(readFileSync(TOKEN_FILE, "utf8")) as Token) : null);
+const writeToken = (t: Token) => {
+  writeFileSync(TOKEN_FILE, JSON.stringify(t), { mode: 0o600 });
+};
+
+async function tokenRequest(params: Record<string, string>) {
+  const c = client();
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, ...params }),
+  });
+  const body = (await res.json()) as Tokens;
+  if (!res.ok) throw new Error(`Google token error: ${body.error_description ?? body.error}`);
+  return body;
+}
+
+export const authUrl = (state: string) =>
+  `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    state,
+    client_id: client().id,
+    redirect_uri: REDIRECT,
+    response_type: "code",
+    scope: SCOPE,
+    access_type: "offline",
+    prompt: "consent",
+    login_hint: RESEARCH_MAILBOX,
+  }).toString()}`;
+
+// Exchange the code, check it belongs to the research mailbox, and store the token.
+export async function storeCode(code: string) {
+  const t = await tokenRequest({ code, grant_type: "authorization_code", redirect_uri: REDIRECT });
+  if (!t.refresh_token) throw new Error("Google gave no refresh token; run the script again.");
+  const profile = (await (await fetch(`${API}/profile`, { headers: { authorization: `Bearer ${t.access_token}` } })).json()) as {
+    emailAddress?: string;
+  };
+  if (profile.emailAddress?.toLowerCase() !== RESEARCH_MAILBOX.toLowerCase())
+    throw new Error(`Signed in as ${profile.emailAddress ?? "?"}, not ${RESEARCH_MAILBOX}. Nothing was stored.`);
+  writeToken({ refresh: t.refresh_token, access: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000, address: profile.emailAddress });
+  return profile.emailAddress;
+}
+
+async function accessToken() {
+  const t = readToken();
+  if (!t) throw new Error("The research mailbox is not connected: Chris must run `bun scripts/research-gmail-auth.ts` once.");
+  if (t.access && t.exp && t.exp > Date.now()) return t.access;
+  const n = await tokenRequest({ refresh_token: t.refresh, grant_type: "refresh_token" });
+  writeToken({ ...t, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 });
+  return n.access_token;
+}
+
+async function call(path: string) {
+  const res = await fetch(API + path, { headers: { authorization: `Bearer ${await accessToken()}` } });
+  const body = (await res.json()) as { error?: { message?: string } };
+  if (!res.ok) throw new Error(`Gmail API ${res.status}: ${body.error?.message ?? "unknown error"}`);
+  return body;
+}
+
+interface Msg {
+  id: string;
+  threadId: string;
+  labelIds?: string[];
+  snippet?: string;
+  payload?: NonNullable<Parameters<typeof bodyText>[0]>;
+}
+
+export async function searchPage(query: string, max = 10, page?: string) {
+  const params = new URLSearchParams({ q: query, maxResults: String(Math.min(max, 25)), ...(page ? { pageToken: page } : {}) });
+  const list = (await call(`/messages?${params.toString()}`)) as { messages?: { id: string }[]; nextPageToken?: string };
+  const messages = [];
+  for (const m of list.messages ?? []) {
+    const msg = (await call(`/messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)) as Msg;
+    messages.push({
+      id: m.id,
+      thread: msg.threadId,
+      from: header(msg, "from"),
+      subject: header(msg, "subject"),
+      date: header(msg, "date"),
+      unread: (msg.labelIds ?? []).includes("UNREAD"),
+      snippet: msg.snippet,
+    });
+  }
+  return { messages, next: list.nextPageToken ?? null };
+}
+
+export async function read(id: string) {
+  const msg = (await call(`/messages/${encodeURIComponent(id)}?format=full`)) as Msg;
+  return {
+    id: msg.id,
+    thread: msg.threadId,
+    from: header(msg, "from"),
+    to: header(msg, "to"),
+    subject: header(msg, "subject"),
+    date: header(msg, "date"),
+    body: bodyText(msg.payload).slice(0, 20_000),
+  };
+}

@@ -130,7 +130,7 @@ async function call(path: string, init?: RequestInit, token?: string): Promise<u
   return body;
 }
 
-const header = (msg: { payload?: { headers?: { name: string; value: string }[] } }, name: string) => {
+export const header = (msg: { payload?: { headers?: { name: string; value: string }[] } }, name: string) => {
   // RFC header names are case-insensitive; normalize both sides of the lookup.
   const normalizedName = name.toLowerCase();
   return msg.payload?.headers?.find(h => h.name.toLowerCase() === normalizedName)?.value ?? "";
@@ -138,7 +138,7 @@ const header = (msg: { payload?: { headers?: { name: string; value: string }[] }
 
 const decode = (data: string) => Buffer.from(data, "base64url").toString("utf8");
 
-function bodyText(payload: Part | undefined): string {
+export function bodyText(payload: Part | undefined): string {
   const plain: string[] = [];
   const html: string[] = [];
   const walk = (p: Part | undefined) => {
