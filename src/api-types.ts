@@ -204,6 +204,7 @@ export type { AtsReport, Dimension, Keyword } from "./ats-score";
 export interface OutreachItem {
   person: Person;
   lead: Lead;
+  unsure?: string; // when the app may have sent this email before it stopped: the owner checks Gmail's Sent
 }
 export interface OutreachState {
   day: string;

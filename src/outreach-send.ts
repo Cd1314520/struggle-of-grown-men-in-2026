@@ -6,8 +6,15 @@
 // counts as sent, so nobody gets the same email twice; a refused one is not tried again. Before each send the
 // mailbox is searched for bounces of the last week's emails: a bounced address is closed, and after
 // GUESS_BOUNCE_LIMIT guessed addresses bounce within 30 days no more guesses go out, since bounces are what
-// get a sender's mail marked as spam.
-import { kvGet, kvSet, logEvent } from "./db";
+// get a sender's mail marked as spam. Each send is first claimed in the database, with a delivery token
+// the email carries in its headers, and no claim is taken while another is open or within SEND_GAP_MS of
+// the last one's claim or end, so at most one email is on its way at a time and they go out 15 minutes
+// apart. A claim another run left behind is an email whose outcome never reached the database: it is
+// looked for in the Sent folder by its token and, when not found there, marked unsure, for the owner to
+// check in Gmail and confirm on the page (src/outreach-leads-api.ts), which shows it from the moment the
+// app restarts. A person with an open claim or an unsure email is not deleted (leads.ts), and a claim
+// names its person by id, lead and address, so it is never settled on someone else.
+import { db, kvOn, logEvent } from "./db";
 import * as gmail from "./gmail";
 import type { OutreachStore, Person } from "./leads";
 import { followUpsDue, todayList } from "./outreach-plan";
@@ -18,29 +25,131 @@ export interface SentRecord {
   threadId: string;
   messageId: string;
 }
+// A send handed to Gmail whose outcome is not in the database yet, and the run of the app that made it.
+export interface SendClaim {
+  run: string;
+  at: string; // when it was claimed
+  person: number;
+  lead: number;
+  to: string;
+  subject: string;
+  followUp: boolean;
+  delivery: string; // in the email's headers, so the Sent folder can be searched for this very email
+}
 export interface SendDeps {
   send: typeof gmail.sendOutreach;
+  run: string;
+  // Taking a claim fails while any claim is open, within SEND_GAP_MS of the last claim or send, or when
+  // its person is gone. `drop` with the time a send ended paces the next one from then.
+  claims: { take(c: SendClaim): boolean; open(): SendClaim[]; last(): string | null; drop(c: SendClaim, ended?: Date): void };
+  // The email a claim sent, when the Sent folder holds it.
+  findSent(c: SendClaim): Promise<SentRecord | null>;
   // What the app sent to each person, and who it gave up on, kept in the kv table.
   sent: { get(id: number): SentRecord | null; set(id: number, r: SentRecord): void };
   refused: { has(id: number): boolean; add(id: number): void };
+  // Sends that may have gone out, for the owner to confirm (outreach.unsure.<id>).
+  unsure: { get(id: number): SendClaim | null; add(id: number, c: SendClaim): void };
   // When each address bounced (an ISO time), and whether the mailbox holds a bounce for one.
   bounced: { at(id: number): string | null; add(id: number, at: string): void };
   findBounce(email: string): Promise<boolean>;
 }
 
 export const GUESS_BOUNCE_LIMIT = 2;
+export const SEND_GAP_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 
-const kvDeps = (): SendDeps => ({
-  send: gmail.sendOutreach,
-  sent: {
-    get: id => JSON.parse(kvGet(`outreach.sent.${id}`) ?? "null") as SentRecord | null,
-    set: (id, r) => kvSet(`outreach.sent.${id}`, JSON.stringify(r)),
-  },
-  refused: { has: id => kvGet(`outreach.refused.${id}`) !== null, add: id => kvSet(`outreach.refused.${id}`, new Date().toISOString()) },
-  bounced: { at: id => kvGet(`outreach.bounced.${id}`), add: (id, at) => kvSet(`outreach.bounced.${id}`, at) },
-  findBounce: async email => (await gmail.search(`from:(mailer-daemon OR postmaster) newer_than:7d "${email}"`, 1)).length > 0,
-});
+type Database = typeof db;
+
+// This process: a claim from any other run was left by an app that stopped mid-send.
+const RUN = crypto.randomUUID();
+
+const kvOf = (database: Database) => {
+  const kv = kvOn(database);
+  return { ...kv, json: (key: string): unknown => JSON.parse(kv.get(key) ?? "null") };
+};
+
+// The open claims, kept in the kv table under their delivery tokens, which are never reused.
+const claimsOn = (database: Database): SendDeps["claims"] => {
+  const { get, set, drop } = kvOf(database);
+  const open = () =>
+    database
+      .query<{ value: string }, []>("SELECT value FROM kv WHERE key GLOB 'outreach.sending.*' ORDER BY rowid")
+      .all()
+      .map(r => JSON.parse(r.value) as SendClaim);
+  return {
+    open,
+    last: () => get("outreach.lastSend"),
+    take: c =>
+      database
+        .transaction(() => {
+          if (open().length) return false;
+          const last = get("outreach.lastSend");
+          if (last && Date.parse(c.at) - Date.parse(last) < SEND_GAP_MS) return false;
+          if (!database.query("SELECT 1 FROM outreach_people WHERE id = ? AND lead_id = ? AND email = ?").get(c.person, c.lead, c.to)) return false;
+          set(`outreach.sending.${c.delivery}`, JSON.stringify(c));
+          set("outreach.lastSend", c.at);
+          return true;
+        })
+        .immediate(),
+    drop: (c, ended) => {
+      database.transaction(() => {
+        drop(`outreach.sending.${c.delivery}`);
+        if (ended) set("outreach.lastSend", ended.toISOString());
+      })();
+    },
+  };
+};
+
+// Whether a claim is this person's: the same id, lead and address.
+const claimOf = (c: SendClaim, p: Person) => c.person === p.id && c.lead === p.lead_id && c.to === p.email;
+
+// The sends that may have gone out, until the owner says on the page whether they did: those settled as
+// unsure, and the claims still open, which another run left behind or this one is sending.
+export const unsureSends = (database: Database = db, run: string = RUN) => {
+  const kv = kvOf(database);
+  const claims = claimsOn(database);
+  const key = (id: number) => `outreach.unsure.${id}`;
+  const get = (id: number) => kv.json(key(id)) as SendClaim | null;
+  const openFor = (p: Person) => claims.open().find(c => claimOf(c, p)) ?? null;
+  return {
+    get,
+    add: (id: number, c: SendClaim) => kv.set(key(id), JSON.stringify(c)),
+    drop: (id: number) => kv.drop(key(id)),
+    // When an email to this person was claimed whose outcome is not known, or null.
+    pending: (p: Person) => get(p.id)?.at ?? openFor(p)?.at ?? null,
+    // Takes the owner's word for an unsure send, or for a claim another run left open, which the app
+    // then never sends on its own. The send's claim, or why there is none to answer for.
+    answer(p: Person): SendClaim | string {
+      const unsure = get(p.id);
+      if (unsure) {
+        kv.drop(key(p.id));
+        return unsure;
+      }
+      const open = openFor(p);
+      if (!open) return "no unsure email to confirm";
+      if (open.run === run) return "this email is being sent right now; wait a minute";
+      claims.drop(open);
+      kv.set(`outreach.refused.${p.id}`, new Date().toISOString());
+      return open;
+    },
+  };
+};
+
+// The deps kept in a database's kv table, and the connected mailbox.
+export const storedDeps = (database: Database = db, run: string = RUN): SendDeps => {
+  const { get, set, json } = kvOf(database);
+  return {
+    send: gmail.sendOutreach,
+    run,
+    claims: claimsOn(database),
+    findSent: c => gmail.findSentOutreach(c.delivery, c.to, new Date(c.at)),
+    sent: { get: id => json(`outreach.sent.${id}`) as SentRecord | null, set: (id, r) => set(`outreach.sent.${id}`, JSON.stringify(r)) },
+    refused: { has: id => get(`outreach.refused.${id}`) !== null, add: id => set(`outreach.refused.${id}`, new Date().toISOString()) },
+    unsure: unsureSends(database, run),
+    bounced: { at: id => get(`outreach.bounced.${id}`), add: (id, at) => set(`outreach.bounced.${id}`, at) },
+    findBounce: async email => (await gmail.search(`from:(mailer-daemon OR postmaster) newer_than:7d "${email}"`, 1)).length > 0,
+  };
+};
 
 // Guessed addresses that bounced in the 30 days before now.
 const guessBounces = (people: readonly Person[], now: Date, deps: Pick<SendDeps, "bounced">): number => {
@@ -95,23 +204,81 @@ export function sendingHours(now: Date, timeZone: string): boolean {
 export function nextToSend(
   store: OutreachStore,
   now: Date,
-  deps: Pick<SendDeps, "sent" | "refused" | "bounced">,
+  deps: Pick<SendDeps, "sent" | "refused" | "bounced" | "claims">,
 ): { person: Person; followUp: boolean } | null {
   const s = outreachSettings();
   const tz = outreachTimeZone();
   const people = store.people();
-  const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id));
+  const claimed = new Set(deps.claims.open().map(c => c.person));
+  const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(
+    p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id) && !claimed.has(p.id),
+  );
   if (followUp) return { person: followUp, followUp: true };
   const guesses = guessesLeft(people, now, deps);
   const first = todayList(people, store.leads(), s.perDay, now, tz, s.resuggestDays, guesses > 0).find(
-    p => (p.email_source !== "guess" || p.promoted === 1 || guesses > 0) && !deps.refused.has(p.id),
+    p => (p.email_source !== "guess" || p.promoted === 1 || guesses > 0) && !deps.refused.has(p.id) && !claimed.has(p.id),
   );
   return first ? { person: first, followUp: false } : null;
 }
 
-// Sends at most one email. What happened, for the log, or null when there was nothing to send.
-export async function sendNext(store: OutreachStore = leadsStore, now = new Date(), deps: SendDeps = kvDeps()): Promise<string | null> {
+// Settles the sends another run claimed and never recorded, whether or not autoSend is on: one found in
+// the Sent folder by its delivery token counts as sent, and one not found, or when the search fails, is
+// marked unsure for the owner to confirm. Never sends it again. A claim whose person is gone is only
+// logged. One settling at a time: a call while one runs gets its result.
+let settling: Promise<string[]> | null = null;
+export function settleClaims(store: OutreachStore = leadsStore, deps: SendDeps = storedDeps()): Promise<string[]> {
+  settling ??= settle(store, deps).finally(() => (settling = null));
+  return settling;
+}
+async function settle(store: OutreachStore, deps: SendDeps): Promise<string[]> {
+  const done: string[] = [];
+  for (const claim of deps.claims.open()) {
+    if (claim.run === deps.run) continue;
+    const found = store.person(claim.person);
+    const person = found && claimOf(claim, found) ? found : null;
+    const what = claim.followUp ? "follow-up" : "first email";
+    const who = person ? `${person.name} at ${store.lead(person.lead_id)?.company ?? "?"} (${claim.to})` : claim.to;
+    let sent: SentRecord | null = null;
+    let why = "not in the Sent folder";
+    try {
+      sent = await deps.findSent(claim);
+    } catch (error) {
+      why = `could not search the Sent folder: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    // The owner answered for it on the page meanwhile.
+    if (!deps.claims.open().some(c => c.delivery === claim.delivery)) continue;
+    let line: string;
+    if (!person) {
+      line = `Outreach: the app stopped while sending the ${what} to ${who}, whose draft is gone since; it is ${sent ? "in the Sent folder" : why}`;
+    } else if (sent) {
+      if (!claim.followUp) deps.sent.set(person.id, sent);
+      store.setStage(person.id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(claim.at)));
+      line = `Outreach: the ${what} to ${who} went out before the app stopped; marked sent`;
+    } else {
+      deps.refused.add(person.id);
+      deps.unsure.add(person.id, claim);
+      line = `Outreach: the app stopped while sending the ${what} to ${who}, and it is ${why}; it may have gone out, so it is not sent again: check Gmail's Sent folder and confirm on the page`;
+    }
+    logEvent(person && sent ? "system" : "error", line);
+    done.push(line);
+    deps.claims.drop(claim);
+  }
+  return done;
+}
+
+// Sends at most one email, SEND_GAP_MS after the last. What happened, for the log, or null when there was
+// nothing to send.
+export async function sendNext(store: OutreachStore = leadsStore, now = new Date(), deps: SendDeps = storedDeps()): Promise<string | null> {
+  // The time as the call goes on, counted from `now`.
+  const started = performance.now();
+  const clock = () => new Date(now.getTime() + Math.round(performance.now() - started));
+  const settled = await settleClaims(store, deps);
+  if (settled.length) return settled.join("\n");
   if (!outreachSettings().autoSend || !sendingHours(now, outreachTimeZone())) return null;
+  const last = deps.claims.last();
+  if (deps.claims.open().length || (last && now.getTime() - Date.parse(last) < SEND_GAP_MS)) return null;
+  // Bounces are looked for only when there is something to send.
+  if (!nextToSend(store, now, deps)) return null;
   await checkBounces(store, now, deps);
   const next = nextToSend(store, now, deps);
   if (!next) return null;
@@ -120,12 +287,25 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   const who = `${person.name} at ${lead?.company ?? "?"}`;
   const day = dayIn(outreachTimeZone(), now);
   const thread = followUp ? deps.sent.get(person.id) : null;
+  const subject = followUp ? `Re: ${person.subject}` : person.subject;
+  const claim: SendClaim = {
+    run: deps.run,
+    at: clock().toISOString(),
+    person: person.id,
+    lead: person.lead_id,
+    to: person.email,
+    subject,
+    followUp,
+    delivery: `outreach-${crypto.randomUUID()}`,
+  };
+  if (!deps.claims.take(claim)) return null;
   try {
     const sent = await deps.send({
       to: person.email,
-      subject: followUp ? `Re: ${person.subject}` : person.subject,
+      subject,
       text: followUp ? (person.followup_body ?? "") : person.body,
       ...(thread ? { thread } : {}),
+      delivery: claim.delivery,
     });
     if (!followUp) deps.sent.set(person.id, { threadId: sent.threadId, messageId: sent.messageId });
     store.setStage(person.id, followUp ? "followed_up" : "sent", day);
@@ -143,5 +323,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
     const what = `Outreach: could not send to ${who} (${error instanceof Error ? error.message : String(error)}); left for you on the page`;
     logEvent("error", what);
     return what;
+  } finally {
+    deps.claims.drop(claim, clock());
   }
 }
