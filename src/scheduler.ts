@@ -75,7 +75,7 @@ import { gmailStatus } from "./gmail";
 import { syncReferralMail } from "./outreach";
 import { syncOutreachMail } from "./outreach-leads-api";
 import { closeQuiet, outreachSettings, runFollowUps, runScout, shouldFollowUp, shouldScout } from "./outreach-scout";
-import { sendNext } from "./outreach-send";
+import { sendNext, settleClaims } from "./outreach-send";
 import { stepsNeedingBrief } from "./steps";
 
 // The outside world a scheduler acts on. The defaults are the real agent runner and the real browsers.
@@ -99,7 +99,8 @@ interface FillStart {
 const employerOf = (job: Job) => job.company_key ?? job.company;
 
 const REFERRAL_MAIL_MINUTES = 120;
-const OUTREACH_SEND_MINUTES = 15;
+// How often to try an outreach send; sendNext itself keeps 15 minutes between emails.
+const OUTREACH_SEND_MINUTES = 5;
 // New applications are spread over limits.applySpreadHours instead of all starting when the daily
 // cap resets: a posting found mid-day is applied to within the gap, and no site sees a burst.
 // Resumes and verifications are not paced, and neither is a posting opened within FRESH_MS: the first
@@ -690,7 +691,12 @@ export class Scheduler {
       // Early outreach: the scout when drafts run short, and one follow-up run a day (src/outreach-scout.ts).
       if (!this.isRunning("outreach") && !profileProblems(["targets.md"]).length && shouldScout()) void this.outreach();
       if (!this.isRunning("outreach-followup") && shouldFollowUp()) void this.exclusive("outreach-followup", () => runFollowUps(this.run));
-      // Early outreach, with outreach.autoSend: one email every 15 minutes from Gmail (src/outreach-send.ts).
+      // Early outreach: a send the app stopped in the middle of is looked for in Gmail's Sent folder, with
+      // or without autoSend; with outreach.autoSend, one email every 15 minutes from Gmail (src/outreach-send.ts).
+      if (gmailStatus().connected)
+        void settleClaims().catch((err: unknown) => {
+          logEvent("error", `Outreach send: ${errorMessage(err)}`);
+        });
       if (outreachSettings().autoSend && gmailStatus().connected && due("last.outreachSend", OUTREACH_SEND_MINUTES)) {
         kvSet("last.outreachSend", new Date().toISOString());
         void sendNext().catch((err: unknown) => {

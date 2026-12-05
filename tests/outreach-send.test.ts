@@ -27,6 +27,13 @@ afterEach(() => {
 // A Wednesday, noon in Chicago.
 const NOW = new Date("2026-11-18T18:00:00Z");
 const DAY = "2026-11-18";
+// k sends later the same day: sends are 15 minutes apart at the least.
+const at = (k: number) => new Date(NOW.getTime() + k * 16 * 60_000);
+// A claim's time is when it was taken: the call's time plus however long the call has run.
+const soonAfter = (t: Date) => (iso: string | null | undefined) => {
+  const ms = Date.parse(iso ?? "") - t.getTime();
+  return ms >= 0 && ms < 2000;
+};
 let n = 0;
 function seed(s: ReturnType<typeof store>, source: Person["email_source"] = "public") {
   const lead = s.addLead({
@@ -94,7 +101,7 @@ describe("outreach auto-send", () => {
     expect(s.person(found.id)?.sent_on).toBe(DAY);
     expect(sent.get(found.id)).toEqual({ threadId: "t1", messageId: "<abc@mail.gmail.com>" });
     expect(s.person(guess.id)?.stage).toBe("drafted");
-    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(await sendNext(s, at(1), d)).toBeNull();
   });
 
   it("sends a guessed address the owner marked checked", async () => {
@@ -137,7 +144,7 @@ describe("outreach auto-send", () => {
     });
     expect(s.person(mine.id)?.stage).toBe("followed_up");
     expect(s.person(theirs.id)?.stage).toBe("sent");
-    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(await sendNext(s, at(1), d)).toBeNull();
   });
 
   it("counts an unknown outcome as sent, and does not retry a refused address", async () => {
@@ -152,7 +159,7 @@ describe("outreach auto-send", () => {
     const refusing = deps(s2, () => Promise.reject(new GmailSendError("Gmail send rejected (400)", false)));
     expect(await sendNext(s2, NOW, refusing.d)).toContain("could not send");
     expect(s2.person(bad.id)?.stage).toBe("drafted");
-    expect(await sendNext(s2, NOW, refusing.d)).toBeNull();
+    expect(await sendNext(s2, at(1), refusing.d)).toBeNull();
     expect(refusing.calls.length).toBe(1);
   });
   it("sends guessed addresses up to guessedPerDay a day", async () => {
@@ -163,7 +170,7 @@ describe("outreach auto-send", () => {
     const { d, calls } = deps(s, ok);
     await sendNext(s, NOW, d);
     expect(s.person(a.id)?.stage).toBe("sent");
-    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(await sendNext(s, at(1), d)).toBeNull();
     expect(s.person(b.id)?.stage).toBe("drafted");
     await sendNext(s, new Date("2026-11-19T18:00:00Z"), d);
     expect(s.person(b.id)?.stage).toBe("sent");
@@ -177,18 +184,18 @@ describe("outreach auto-send", () => {
     const bouncing = new Set([a.email, b.email]);
     const { d, bounced } = deps(s, ok, bouncing);
     await sendNext(s, NOW, d);
-    await sendNext(s, NOW, d);
+    await sendNext(s, at(1), d);
     // The second send looked first and found the first bounce; this check finds the second.
     const found = await checkBounces(s, NOW, d);
     expect(found.length).toBe(1);
     expect(found[0]).toContain(b.email);
     expect(s.person(a.id)?.stage).toBe("closed");
     expect(bounced.at(b.id)).toBe(NOW.toISOString());
-    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(await sendNext(s, at(2), d)).toBeNull();
     expect(s.person(c.id)?.stage).toBe("drafted");
     // A found address still goes out, and a bounce already seen is not looked for again.
     const listed = seed(s, "public");
-    await sendNext(s, NOW, d);
+    await sendNext(s, at(3), d);
     expect(s.person(listed.id)?.stage).toBe("sent");
     expect(await checkBounces(s, NOW, d)).toEqual([]);
   });
@@ -218,7 +225,7 @@ describe("outreach auto-send", () => {
     expect(claimed(s2)).toEqual([]);
     expect([s2.person(c.id)?.stage, s2.person(e.id)?.stage].sort()).toEqual(["drafted", "sent"]);
     // The next call, a quarter hour later, sends the other one.
-    await sendNext(s2, NOW, held.d);
+    await sendNext(s2, at(1), held.d);
     expect([s2.person(c.id)?.stage, s2.person(e.id)?.stage]).toEqual(["sent", "sent"]);
     expect([s.person(a.id)?.stage, s.person(b.id)?.stage].sort()).toEqual(["drafted", "sent"]);
   });
@@ -267,7 +274,7 @@ describe("outreach auto-send", () => {
     expect(s.person(person.id)?.stage).toBe("sent");
     expect(after.sent.get(person.id)).toEqual({ threadId: `thread-${handed.delivery ?? ""}`, messageId: "" });
     // The next call goes on with the other draft.
-    await sendNext(s, NOW, after);
+    await sendNext(s, at(1), after);
     expect(calls.map(m => m.to)).toEqual([other.email]);
   });
 
@@ -280,7 +287,7 @@ describe("outreach auto-send", () => {
     expect(await sendNext(s, NOW, after)).toContain("may have gone out");
     expect(calls).toEqual([]);
     expect(s.person(person.id)?.stage).toBe("drafted");
-    expect(after.unsure.get(person.id)?.at).toBe(NOW.toISOString());
+    expect(soonAfter(NOW)(after.unsure.get(person.id)?.at)).toBe(true);
   });
 
   it("after a restart, leaves an email it cannot find in Sent for the owner to confirm", async () => {
@@ -293,7 +300,7 @@ describe("outreach auto-send", () => {
       await crashMidSend(s);
       const { after, calls } = restart(s, sentFolder instanceof Error ? sentFolder : []);
       await sendNext(s, NOW, after);
-      await sendNext(s, NOW, after);
+      await sendNext(s, at(1), after);
       expect(calls).toEqual([]);
       expect(claimed(s)).toEqual([]);
       expect(s.person(person.id)?.stage).toBe("drafted");
@@ -301,16 +308,120 @@ describe("outreach auto-send", () => {
       const unsure = unsureSends(s.db);
       const state = outreachState(s, NOW, unsure);
       const items = [state.today, state.waiting, state.checkFirst].flat().filter(i => i.person.id === person.id);
-      expect(items.map(i => i.unsure)).toEqual([NOW.toISOString()]);
+      expect(items.map(i => soonAfter(NOW)(i.unsure))).toEqual([true]);
       // The owner says what Gmail shows; either way the app does not send it.
       expect(changePerson(person.id, { unsure: answer }, s, NOW, unsure)).toBeNull();
       expect(unsure.get(person.id)).toBeNull();
       expect(s.person(person.id)?.stage).toBe(answer === "sent" ? "sent" : "drafted");
       expect(outreachState(s, NOW, unsure).today.find(i => i.person.id === person.id)?.unsure).toBeUndefined();
-      await sendNext(s, NOW, after);
+      await sendNext(s, at(2), after);
       expect(calls).toEqual([]);
       expect(changePerson(person.id, { unsure: "sent" }, s, NOW, unsure)).toBe("no unsure email to confirm");
     }
+  });
+
+  it("settles a claim whose draft was deleted while the app was down, and never on whoever gets its id", async () => {
+    const s = store();
+    const gone = seed(s);
+    const handed = await crashMidSend(s);
+    // The draft went stale and was deleted some other way than the scout (which keeps it, below); a
+    // new draft then takes the same id.
+    s.db.query("DELETE FROM outreach_people WHERE id = ?").run(gone.id);
+    const fresh = seed(s);
+    expect(fresh.id).toBe(gone.id);
+    const { after, calls } = restart(s, [handed]);
+    expect(await sendNext(s, at(1), after)).toContain("whose draft is gone since; it is in the Sent folder");
+    expect(claimed(s)).toEqual([]);
+    expect(s.person(fresh.id)?.stage).toBe("drafted");
+    expect(after.sent.get(fresh.id)).toBeNull();
+    expect(after.unsure.get(fresh.id)).toBeNull();
+    expect(outreachState(s, at(1), unsureSends(s.db, "after-restart")).today.find(i => i.person.id === fresh.id)?.unsure).toBeUndefined();
+    // The queue goes on.
+    await sendNext(s, at(2), after);
+    expect(calls.map(m => m.to)).toEqual([fresh.email]);
+    expect(s.person(fresh.id)?.stage).toBe("sent");
+  });
+
+  it("does not delete a stale draft while its email may have gone out", async () => {
+    const s = store();
+    const person = seed(s);
+    await crashMidSend(s);
+    s.deleteExpiredDrafts([person.id]);
+    expect(s.person(person.id)).not.toBeNull();
+    const { after } = restart(s, []);
+    await sendNext(s, at(1), after);
+    expect(after.unsure.get(person.id)).not.toBeNull();
+    s.deleteExpiredDrafts([person.id]);
+    expect(s.person(person.id)).not.toBeNull();
+    expect(changePerson(person.id, { unsure: "not_sent" }, s, at(1), unsureSends(s.db, "after-restart"))).toBeNull();
+    s.deleteExpiredDrafts([person.id]);
+    expect(s.person(person.id)).toBeNull();
+  });
+
+  it("shows a claim another run left open on the page, with autoSend off and outside sending hours", async () => {
+    const s = store();
+    const person = seed(s);
+    await crashMidSend(s);
+    config.outreach = { ...config.outreach, autoSend: false };
+    // Weeks later the lead is stale, and the app has not looked in Gmail yet.
+    const later = new Date("2026-12-26T03:00:00Z");
+    const unsure = unsureSends(s.db, "after-restart");
+    const state = outreachState(s, later, unsure);
+    const items = [state.today, state.followUps, state.checkFirst, state.waiting, state.replied, state.done].flat().filter(i => i.person.id === person.id);
+    expect(items.map(i => soonAfter(NOW)(i.unsure))).toEqual([true]);
+    // The run still sending it cannot be answered for; another run's claim can.
+    expect(changePerson(person.id, { unsure: "sent" }, s, later, unsureSends(s.db, "first"))).toBe("this email is being sent right now; wait a minute");
+    expect(changePerson(person.id, { unsure: "not_sent" }, s, later, unsure)).toBeNull();
+    expect(claimed(s)).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    config.outreach = { ...config.outreach, autoSend: true };
+    const { after, calls } = restart(s, []);
+    await sendNext(s, at(1), after);
+    expect(calls).toEqual([]);
+  });
+
+  it("looks in the Sent folder after a restart even with autoSend off or outside sending hours", async () => {
+    for (const when of ["autoSend off", "Saturday"] as const) {
+      const s = store();
+      const person = seed(s);
+      const handed = await crashMidSend(s);
+      if (when === "autoSend off") config.outreach = { ...config.outreach, autoSend: false };
+      const { after, calls } = restart(s, [handed]);
+      expect(await sendNext(s, when === "Saturday" ? new Date("2026-11-21T18:00:00Z") : at(1), after)).toContain("went out before the app stopped");
+      expect(calls).toEqual([]);
+      expect(s.person(person.id)?.stage).toBe("sent");
+      config.outreach = { ...config.outreach, autoSend: true };
+    }
+  });
+
+  it("keeps 15 minutes between two emails, counted from when each was claimed and sent", async () => {
+    const s = store();
+    const [a, b] = [seed(s), seed(s)];
+    const { d, calls } = deps(s, ok);
+    await sendNext(s, NOW, d);
+    expect(await sendNext(s, new Date(NOW.getTime() + 14 * 60_000), d)).toBeNull();
+    expect(calls.length).toBe(1);
+    await sendNext(s, at(1), d);
+    expect([s.person(a.id)?.stage, s.person(b.id)?.stage]).toEqual(["sent", "sent"]);
+
+    // A call whose bounce search takes until the next call's turn does not send right after it.
+    const s2 = store();
+    const old = seed(s2);
+    s2.setStage(old.id, "sent", DAY);
+    const [c, e] = [seed(s2), seed(s2)];
+    let release = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let searches = 0;
+    const slow = deps(s2, ok);
+    slow.d.sent.set(old.id, { threadId: "t0", messageId: "<old@mail.gmail.com>" });
+    slow.d.findBounce = () => (++searches === 1 ? gate.then(() => false) : Promise.resolve(false));
+    const first = sendNext(s2, NOW, slow.d);
+    await Bun.sleep(0);
+    expect(await sendNext(s2, new Date(NOW.getTime() + 15 * 60_000), slow.d)).toContain("sent the first email");
+    release();
+    expect(await first).toBeNull();
+    expect(slow.calls.length).toBe(1);
+    expect([s2.person(c.id)?.stage, s2.person(e.id)?.stage].sort()).toEqual(["drafted", "sent"]);
   });
 
   it("keeps sending when the bounce search fails", async () => {
@@ -320,7 +431,7 @@ describe("outreach auto-send", () => {
     const { d } = deps(s, ok);
     d.findBounce = () => Promise.reject(new Error("Gmail 503"));
     await sendNext(s, NOW, d);
-    await sendNext(s, NOW, d);
+    await sendNext(s, at(1), d);
     expect([s.person(first.id)?.stage, s.person(second.id)?.stage]).toEqual(["sent", "sent"]);
   });
 });

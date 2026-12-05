@@ -863,8 +863,7 @@ export const kvEntries = (prefix: string) =>
   db
     .query<{ key: string; value: string }, [string, string]>("SELECT key, value FROM kv WHERE substr(key, 1, length(?)) = ? ORDER BY rowid")
     .all(prefix, prefix);
-// The same on any database (a test's own), plus `claim`: in one transaction, sets `key` only while no key
-// starting with `prefix` is there, and says whether it did.
+// The same get, set and drop on any database (a test's own).
 export const kvOn = (database: typeof db) => {
   const get = (key: string) => database.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)?.value ?? null;
   const set = (key: string, value: string) =>
@@ -873,14 +872,6 @@ export const kvOn = (database: typeof db) => {
     get,
     set,
     drop: (key: string) => database.query("DELETE FROM kv WHERE key = ?").run(key),
-    claim: (prefix: string, key: string, value: string) =>
-      database
-        .transaction(() => {
-          if (database.query("SELECT 1 FROM kv WHERE substr(key, 1, length(?)) = ? LIMIT 1").get(prefix, prefix)) return false;
-          set(key, value);
-          return true;
-        })
-        .immediate(),
   };
 };
 
