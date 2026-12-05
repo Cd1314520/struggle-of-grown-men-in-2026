@@ -108,6 +108,15 @@ export function refusal(req: Request): string | null {
   }
 }
 
+// stats() reads every job (seconds on a database of 300,000) and blocks the app while it does; the
+// overview asks for it on every visit. Figures a few minutes old are fine there.
+const STATS_TTL_MS = 5 * 60_000;
+let statsCache: { at: number; value: ReturnType<typeof stats> } | null = null;
+function cachedStats() {
+  if (!statsCache || Date.now() - statsCache.at > STATS_TTL_MS) statsCache = { at: Date.now(), value: stats() };
+  return statsCache.value;
+}
+
 function resumeDiff(job: Job) {
   const tailored = resumeFiles(job.id, job.resume_sha).main;
   if (!existsSync(tailored)) return "";
@@ -414,7 +423,7 @@ export function createHandler(scheduler: Scheduler) {
     if (page) return page;
     if (path === "/api/state") return json(state(scheduler));
     if (path === "/api/summary") return json(summary(scheduler));
-    if (path === "/api/stats") return json(stats());
+    if (path === "/api/stats") return json(cachedStats());
     // Tokens by stage and model over the last `days` days (default 7), as each worker's CLI reported them.
     if (path === "/api/usage") return json(usageSince(Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 7))));
     if (path === "/api/activity") return json(activity(url));

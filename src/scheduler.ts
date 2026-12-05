@@ -5,7 +5,7 @@ import * as chrome from "./chrome";
 import { browserCount, config, describing } from "./config";
 import {
   db,
-  dedupeExisting,
+  dedupeInBackground,
   getJob,
   jobsByStatus,
   jobsInStatuses,
@@ -630,7 +630,10 @@ export class Scheduler {
   start() {
     if (this.tickTimer) return;
     interruptedImport();
-    dedupeExisting();
+    // In the background: on a large database the sweep takes minutes, and the app must answer meanwhile.
+    void dedupeInBackground().catch((err: unknown) => {
+      logEvent("error", `Duplicate sweep: ${errorMessage(err)}`);
+    });
     preferUsListings();
     requeueInterruptedPrep();
     requeueCapacityFailures();
