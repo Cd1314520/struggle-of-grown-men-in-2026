@@ -9,6 +9,7 @@ import { screenshot, tabs } from "./chrome";
 import { browserCount, config, jobDir, LOCAL_CONFIG, PROFILE, RESUME_DIR, STOCK_MAIN, vncUrl } from "./config";
 import {
   boardJobs,
+  db,
   getJob,
   highlightEvents,
   insertJob,
@@ -235,6 +236,9 @@ function jobDetail(scheduler: Scheduler, job: Job): JobDetail {
 }
 
 const CHANGED = "the job changed; reload and try again";
+const RESUME_CHANGED = "the resume has changed since this review was opened; reload and review it again";
+// An approval that names no version comes from a page older than this check (or from a script): it cannot say what it approves.
+const PAGE_EXPIRED = "this page is out of date; reload it and review the current version before approving";
 const UNSENT_TO_REJECTED: readonly Status[] = [
   "found",
   "locating",
@@ -266,7 +270,9 @@ const UNSENT_TO_HELD: readonly Status[] = [
 ];
 const UNSENT_TO_SUBMITTED: readonly Status[] = [...UNSENT_TO_REJECTED, "rejected"];
 
-function jobAction(scheduler: Scheduler, job: Job, action: string, text: string) {
+// `seen`: the job's updated_at as the approving page showed it, so an approval from a stale tab
+// cannot approve a resume its owner never saw. An approval without it is refused.
+function jobAction(scheduler: Scheduler, job: Job, action: string, text: string, seen: string | undefined) {
   const ambiguous = isAmbiguous(job.id);
   if (ambiguous && !["reject", "mark_submitted", "confirmed_not_submitted"].includes(action))
     return "submission may already have occurred; inspect it, then mark submitted, confirm not submitted, or reject";
@@ -274,10 +280,16 @@ function jobAction(scheduler: Scheduler, job: Job, action: string, text: string)
   if (fillPhase(job.id) === "submitting" && ["hold", "reject"].includes(action))
     return "the final submission is under way; wait for its result, or mark it submitted";
   switch (action) {
-    case "approve":
+    case "approve": {
       if (job.status !== "awaiting_approval") return "not awaiting approval";
-      if (!moveJob(job.id, "awaiting_approval", to.approved("user"))) return CHANGED;
+      if (!seen) return PAGE_EXPIRED;
+      const err = db.transaction(() => {
+        if (getJob(job.id)?.updated_at !== seen) return RESUME_CHANGED;
+        return moveJob(job.id, "awaiting_approval", to.approved("user")) ? null : CHANGED;
+      })();
+      if (err) return err;
       break;
+    }
     case "reject":
       if (job.status === "rejected") return "already rejected";
       if (wasSent(job)) return "this application was already sent; it cannot be rejected here";
@@ -541,7 +553,9 @@ export function createHandler(scheduler: Scheduler) {
           : fail("no screenshot", 404);
       }
       if (sub === "/action" && req.method === "POST") {
-        const { action, text, gateId } = await body();
+        const { action, text, gateId, seen } = await body();
+        // Approving a submission or a manual step must name the gate on screen, like an approval names its resume.
+        if (action === "respond" && gateId === undefined && typeof text === "string" && text.trim() === "approve") return fail(PAGE_EXPIRED, 409);
         if (action === "respond" && gateId !== undefined && (typeof gateId !== "string" || getOpenGate(job.id)?.id !== gateId))
           return fail("this gate is no longer open; reload the application", 409);
         if (
@@ -550,7 +564,13 @@ export function createHandler(scheduler: Scheduler) {
         )
           return fail("inspect the current ambiguous submission before resolving it; this gate has changed", 409);
         try {
-          const err = jobAction(scheduler, job, typeof action === "string" ? action : "", typeof text === "string" ? text.trim() : "");
+          const err = jobAction(
+            scheduler,
+            job,
+            typeof action === "string" ? action : "",
+            typeof text === "string" ? text.trim() : "",
+            typeof seen === "string" ? seen : undefined,
+          );
           return err ? fail(err, 409) : json({ ok: true });
         } catch (err) {
           return fail(err instanceof Error ? err.message : "job action failed", 409);

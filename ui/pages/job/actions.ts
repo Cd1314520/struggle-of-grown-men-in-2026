@@ -67,7 +67,8 @@ export function useJobActions(job: JobDetail, onActed?: (action: string) => void
       const from = job.status === "awaiting_approval" ? location.hash : null;
       setBusy(action);
       try {
-        await api.jobAction(id, { action, text, gateId });
+        // An approval names the version on screen; the server refuses it if the resume changed since.
+        await api.jobAction(id, { action, text, gateId, ...(action === "approve" ? { seen: job.updated_at } : {}) });
       } catch {
         void refreshAll();
         return false;

@@ -35,6 +35,8 @@ describe("state polls", () => {
 
 describe("job actions over HTTP", () => {
   it("refuses an action the job's status does not allow, and changes nothing", () => runScenario("action-guards"));
+  it("refuses an approval from a tab that saw an older resume or names none, and approves the current one", () => runScenario("stale-approval"));
+  it("refuses a submit approval that names no gate, and accepts the one on screen", () => runScenario("stale-submit-approval"));
   it("refuses a posting it already has, naming the job it matched", () => runScenario("add-posting"));
   it("changes the steps of a sent application, and records the outcomes the user knows of", () => runScenario("steps"));
   it("refuses requests that come from another site or arrive under another host name", () => runScenario("other-sites"));

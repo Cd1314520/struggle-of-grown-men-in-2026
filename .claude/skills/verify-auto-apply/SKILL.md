@@ -143,7 +143,9 @@ curl -s $B/api/questions                                  # open gate groups, ev
 curl -s "$B/api/activity?feed=all&kind=user"              # the event log, a page at a time (feed=highlights for the folded feed)
 curl -s $B/api/blockers                                   # every stop, newest first
 curl -s $B/api/stats                                      # Overview aggregates
-curl -s -X POST $B/api/jobs/1/action -H 'content-type: application/json' -d '{"action":"approve"}'
+# an approval names the version it approves (the job's updated_at); without it the answer is 409 "this page is out of date"
+SEEN=$(curl -s $B/api/jobs/1 | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).updated_at)')
+curl -s -X POST $B/api/jobs/1/action -H 'content-type: application/json' -d "{\"action\":\"approve\",\"seen\":\"$SEEN\"}"
 ```
 
 `/api/state` (the whole board) still answers and `ctl.sh` waits on it, but the UI no longer reads it.
