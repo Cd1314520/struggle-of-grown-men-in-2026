@@ -1,12 +1,17 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
+import { researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS } from "../src/schema";
 
 const prelude = `
 import assert from "node:assert/strict";
 import { db } from ${JSON.stringify(join(import.meta.dir, "../src/db.ts"))};
 import { finishPasswordReset, resolveAccount, startPasswordReset } from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
+import { decryptPassword, encryptPassword } from ${JSON.stringify(join(import.meta.dir, "../src/account-crypto.ts"))};
 `;
 
 // Each body runs in a process of its own on the same data folder, so a later one sees only what was saved.
@@ -16,7 +21,7 @@ function scenario(...bodies: string[]) {
     for (const body of bodies) {
       const child = Bun.spawnSync([process.execPath, "--eval", prelude + body + "\ndb.close();"], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, AUTO_APPLY_DATA: dir },
+        env: { ...process.env, AUTO_APPLY_DATA: dir, ACCOUNTS_KEY: "" },
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -82,7 +87,7 @@ describe("account resolution behavioral semantics", () => {
     const row = db.query("SELECT email, password FROM accounts WHERE domain = ?").get("acrisure.wd5.myworkdayjobs.com");
     assert.ok(row !== null);
     assert.equal(row.email, "app@example.com");
-    assert.equal(row.password, created.password);
+    assert.equal(decryptPassword(row.password, "acrisure"), created.password);
   `);
   });
 
@@ -96,7 +101,7 @@ describe("account resolution behavioral semantics", () => {
     assert.equal(short.password.length, 12);
     assert.match(short.password, strong);
 
-    db.query("INSERT INTO accounts (domain, email, password) VALUES ('career55.sapsf.eu?company=wipro', 'app@example.com', 'abcdefghijklmnopaA1!')").run();
+    db.query("INSERT INTO accounts (domain, email, password) VALUES ('career55.sapsf.eu?company=wipro', 'app@example.com', ?)").run(encryptPassword("abcdefghijklmnopaA1!"));
     const kept = JSON.parse(resolveAccount("https://career55.sapsf.eu/careers?company=wipro", "app@example.com", true, { min: 8, max: 20 }));
     assert.equal(kept.existing, true);
     assert.equal(kept.password, "abcdefghijklmnopaA1!");
@@ -106,7 +111,7 @@ describe("account resolution behavioral semantics", () => {
     assert.equal(replaced.existing, false);
     assert.equal(replaced.password.length, 16);
     assert.match(replaced.replaced, /never|could not/);
-    assert.equal(db.query("SELECT password FROM accounts WHERE domain = 'career55.sapsf.eu?company=wipro'").get().password, replaced.password);
+    assert.equal(decryptPassword(db.query("SELECT password FROM accounts WHERE domain = 'career55.sapsf.eu?company=wipro'").get().password, "wipro"), replaced.password);
   `);
   });
 
@@ -127,7 +132,7 @@ describe("account resolution behavioral semantics", () => {
     assert.equal(createAttempt.password, password);
 
     const row = db.query("SELECT email, password FROM accounts WHERE domain = ?").get("careers.rei.com");
-    assert.equal(row.password, password);
+    assert.equal(decryptPassword(row.password, "rei"), password);
   `);
   });
 
@@ -259,6 +264,128 @@ describe("password resets survive a restart", () => {
       expect(saved["password"]).toBe(newPassword);
       expect(saved["pending_password"]).toBeUndefined();
       expect(again).toMatch(/call reset_password/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("passwords are encrypted at rest", () => {
+  const key = () => randomBytes(32);
+
+  it("encrypts with a fresh nonce each time, reads back the value, and refuses a wrong key with a clear error", () => {
+    const k = key();
+    const a = encryptPassword("Hunter2-pass-aA1!", k);
+    const b = encryptPassword("Hunter2-pass-aA1!", k);
+    expect(a).not.toBe(b);
+    expect(a).not.toContain("Hunter2");
+    expect(isEncrypted(a)).toBe(true);
+    expect(decryptPassword(a, "acme.example", k)).toBe("Hunter2-pass-aA1!");
+    let message = "";
+    try {
+      decryptPassword(a, "acme.example", key());
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/Cannot decrypt the stored password for acme\.example: the key \(ACCOUNTS_KEY or data\/accounts\.key\)/);
+    expect(message).not.toContain("Hunter2");
+    expect(() => decryptPassword(a.slice(0, 12), "acme.example", k)).toThrow(/Cannot decrypt/);
+    expect(() => decryptPassword("plain-text", "acme.example", k)).toThrow(/not encrypted/);
+  });
+
+  it("keeps only ciphertext in the columns and the file, makes the key file, and reads the plain value back", () => {
+    scenario(`
+    const { readFileSync, existsSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const created = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true));
+    startPasswordReset("acme.wd5.myworkdayjobs.com", "Reset-secret-9aA1!");
+    const row = db.query("SELECT password FROM accounts WHERE domain = 'acme.wd5.myworkdayjobs.com'").get();
+    assert.ok(row.password.startsWith("enc1:"));
+    assert.ok(!row.password.includes(created.password));
+    const reset = db.query("SELECT password FROM password_resets WHERE domain = 'acme.wd5.myworkdayjobs.com'").get();
+    assert.ok(reset.password.startsWith("enc1:"));
+    assert.ok(!reset.password.includes("Reset-secret"));
+    const back = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false));
+    assert.equal(back.password, created.password);
+    assert.equal(back.pending_password, "Reset-secret-9aA1!");
+    assert.ok(existsSync(join(process.env.AUTO_APPLY_DATA, "accounts.key")));
+    const events = JSON.stringify(db.query("SELECT * FROM events").all());
+    assert.ok(!events.includes(created.password) && !events.includes("Reset-secret"));
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    const file = readFileSync(join(process.env.AUTO_APPLY_DATA, "app.db")).toString("latin1");
+    assert.ok(!file.includes(created.password) && !file.includes("Reset-secret"), "the database file holds no plain password");
+  `);
+  });
+
+  it("refuses to read the passwords under a different key", () => {
+    scenario(
+      `resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true);`,
+      `
+    process.env.ACCOUNTS_KEY = "${"ab".repeat(32)}";
+    assert.throws(() => resolveAccount("acme.wd5.myworkdayjobs.com", "", false), /Cannot decrypt the stored password for acme\\.wd5\\.myworkdayjobs\\.com/);
+  `,
+    );
+  });
+
+  it("encrypts the plain rows of an older database once, after a backup, and leaves them alone when run again", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-encrypt-"));
+    const path = join(dir, "app.db");
+    const old = connectDatabase(path, "create");
+    try {
+      migrate(old, MIGRATIONS.slice(0, 16));
+      old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
+      old.run("INSERT INTO password_resets (domain, password) VALUES ('a.example', 'plain-reset-1')");
+
+      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords"]);
+      const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
+      const first = rows().map(r => r.password);
+      expect(first.every(isEncrypted)).toBe(true);
+      expect(first.map(p => decryptPassword(p, "a.example"))).toEqual(["plain-login-1", "plain-reset-1"]);
+      expect(JSON.parse(resolveAccount("a.example", "", false, {}, old))).toMatchObject({ password: "plain-login-1", pending_password: "plain-reset-1" });
+
+      encryptStoredPasswords(old);
+      expect(migrate(old)).toEqual([]);
+      expect(rows().map(r => r.password)).toEqual(first);
+      old.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      const file = readFileSync(path).toString("latin1");
+      expect(file).not.toContain("plain-login-1");
+      expect(file).not.toContain("plain-reset-1");
+
+      const backup = connectDatabase(backupPath(path, 16), "readonly");
+      expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
+      backup.close();
+    } finally {
+      old.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does the same for the research accounts database", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-research-encrypt-"));
+    const path = join(dir, "research-accounts.db");
+    const old = connectDatabase(path, "create");
+    old.run("CREATE TABLE accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))");
+    old.run("INSERT INTO accounts (domain, email, password) VALUES ('reddit.com', 'r@example.com', 'plain-research-1')");
+    old.close();
+    try {
+      const store = researchAccountStore(path);
+      const stored = store.query<{ password: string }, []>("SELECT password FROM accounts").get()?.password ?? "";
+      expect(isEncrypted(stored)).toBe(true);
+      expect(JSON.parse(resolveAccount("reddit.com", "", false, {}, store))).toMatchObject({ existing: true, password: "plain-research-1" });
+      startPasswordReset("reddit.com", "research-reset-2", store);
+      expect(store.query<{ password: string }, []>("SELECT password FROM password_resets").get()?.password).toStartWith("enc1:");
+      store.close();
+
+      const again = researchAccountStore(path);
+      expect(again.query<{ password: string }, []>("SELECT password FROM accounts").get()?.password).toBe(stored);
+      again.run("PRAGMA wal_checkpoint(TRUNCATE)");
+      again.close();
+      const file = readFileSync(path).toString("latin1");
+      expect(file).not.toContain("plain-research-1");
+      expect(file).not.toContain("research-reset-2");
+      const backup = connectDatabase(backupPath(path, 0), "readonly");
+      expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-research-1" });
+      backup.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

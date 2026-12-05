@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runMigrate } from "../scripts/migrate";
+import { decryptPassword } from "../src/account-crypto";
 import {
   MIGRATIONS,
   SCHEMA_VERSION,
@@ -135,7 +136,15 @@ describe("schema migrations", () => {
     MIGRATIONS[11]?.up(fork);
     fork.run("INSERT INTO referral_imports (kind, file, fingerprint) VALUES ('internscouter', 'outreach.json', 'kept')");
     fork.run("PRAGMA user_version = 11");
-    expect(migrate(fork).map(m => m.name)).toEqual(["site blocks", "referrals", "early outreach", "outreach startups", "outreach applied", "password resets"]);
+    expect(migrate(fork).map(m => m.name)).toEqual([
+      "site blocks",
+      "referrals",
+      "early outreach",
+      "outreach startups",
+      "outreach applied",
+      "password resets",
+      "encrypt passwords",
+    ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
     migrate(fresh);
@@ -208,7 +217,9 @@ describe("schema migrations", () => {
           { id: 3, job_id: 7, worker: "fill", kind: "step", message: "clicked" },
         ]);
         expect(db.query("SELECT key, value FROM kv").all()).toEqual([{ key: "last.scan", value: "2026-10-01T00:00:00.000Z" }]);
-        expect(db.query("SELECT domain, email, password FROM accounts").all()).toEqual([{ domain: "a.example", email: "me@example.com", password: "secret" }]);
+        const account = db.query<{ domain: string; email: string; password: string }, []>("SELECT domain, email, password FROM accounts").get();
+        expect(account).toMatchObject({ domain: "a.example", email: "me@example.com" });
+        expect(decryptPassword(account?.password ?? "", "a.example")).toBe("secret");
       });
     }
 

@@ -1291,8 +1291,13 @@ ${letter}`),
   assert.equal(pipelineGroup(1), "needs_you", "a later stop without a block needs the user again");
 } else if (scenario === "reset-password") {
   const json = async (name: string, args: Record<string, unknown>) => JSON.parse(await call(first, name, args)) as Record<string, unknown>;
-  db.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.wd5.myworkdayjobs.com', 'me@example.com', 'old-pass')").run();
-  const stored = () => db.query<{ password: string }, []>("SELECT password FROM accounts WHERE domain = 'acme.wd5.myworkdayjobs.com'").get()?.password;
+  const { decryptPassword, encryptPassword } = await import("../../src/account-crypto");
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.wd5.myworkdayjobs.com', 'me@example.com', ?)").run(encryptPassword("old-pass"));
+  const stored = () =>
+    decryptPassword(
+      db.query<{ password: string }, []>("SELECT password FROM accounts WHERE domain = 'acme.wd5.myworkdayjobs.com'").get()?.password ?? "",
+      "acme",
+    );
   const fresh = await json("reset_password", { domain: "https://acme.wd5.myworkdayjobs.com/en-US/External", password_min: 20 });
   const password = String(fresh["password"]);
   assert.equal(fresh["saved"], false);

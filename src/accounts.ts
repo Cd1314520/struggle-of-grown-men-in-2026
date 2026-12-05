@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
-import { connectDatabase, PASSWORD_RESETS_TABLE } from "./schema";
+import { decryptPassword, encryptPassword } from "./account-crypto";
+import { connectDatabase, migrate, RESEARCH_ACCOUNTS_MIGRATIONS } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
   "boards.greenhouse.io": true,
@@ -117,14 +118,15 @@ export function newPassword(rule: PasswordRule = {}): string {
 const breaksRule = (password: string, rule: PasswordRule) =>
   (rule.min !== undefined && password.length < rule.min) || (rule.max !== undefined && password.length > rule.max);
 
-// `store` is the job accounts table by default; scripts/account-mcp.ts passes its own database.
+// `store` is the job accounts table by default; scripts/account-mcp.ts passes its own database. Passwords go
+// in and come out in the clear here; the tables hold them encrypted (account-crypto.ts).
 export function saveResetPassword(domain: string, mailbox: string, password: string, store: Database = db): string {
   const existing = store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(domain);
   const email = existing?.email ?? mailbox.trim();
   if (!email) return JSON.stringify({ saved: false, error: "no_mailbox", message: "No application mailbox configured; cannot save the login." });
   store
     .query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password")
-    .run(domain, email, password);
+    .run(domain, email, encryptPassword(password));
   return JSON.stringify({ saved: true, domain, email });
 }
 
@@ -135,11 +137,13 @@ export function startPasswordReset(domain: string, password: string, store: Data
     .query(
       "INSERT INTO password_resets (domain, password) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password, started_at = datetime('now')",
     )
-    .run(domain, password);
+    .run(domain, encryptPassword(password));
 }
 
-const pendingReset = (domain: string, store: Database) =>
-  store.query<{ password: string; started_at: string }, [string]>("SELECT password, started_at FROM password_resets WHERE domain = ?").get(domain);
+function pendingReset(domain: string, store: Database) {
+  const row = store.query<{ password: string; started_at: string }, [string]>("SELECT password, started_at FROM password_resets WHERE domain = ?").get(domain);
+  return row && { password: decryptPassword(row.password, domain), started_at: row.started_at };
+}
 
 // Makes the pending reset password the site's login; null when no reset was started for the domain.
 export function finishPasswordReset(domain: string, mailbox: string, store: Database = db): string | null {
@@ -179,11 +183,12 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
     });
   }
 
-  const existingRow = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
+  const stored = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
+  const existingRow = stored && { email: stored.email, password: decryptPassword(stored.password, key) };
 
   if (existingRow && allowCreate && breaksRule(existingRow.password, rule)) {
     const password = newPassword(rule);
-    store.query("UPDATE accounts SET password = ? WHERE domain = ?").run(password, key);
+    store.query("UPDATE accounts SET password = ? WHERE domain = ?").run(encryptPassword(password), key);
     return JSON.stringify({
       email: existingRow.email,
       password,
@@ -218,17 +223,20 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   }
 
   const password = newPassword(rule);
-  store.query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?)").run(key, cleanMailbox, password);
+  store.query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?)").run(key, cleanMailbox, encryptPassword(password));
   return JSON.stringify({ email: cleanMailbox, password, existing: false });
 }
 
 // Chris's research logins (Instagram, Reddit, X; scripts/account-mcp.ts) live in a database of their own,
-// never in the job accounts table. Same shape, so the functions above work on either.
+// never in the job accounts table. Same shape, so the functions above work on either. Its tables and their
+// encryption come from schema.ts RESEARCH_ACCOUNTS_MIGRATIONS, with a .bak copy before an upgrade.
 export function researchAccountStore(path: string): Database {
   const store = connectDatabase(path, "create");
-  store.run(
-    "CREATE TABLE IF NOT EXISTS accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
-  );
-  store.run(PASSWORD_RESETS_TABLE);
+  try {
+    migrate(store, RESEARCH_ACCOUNTS_MIGRATIONS);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
   return store;
 }

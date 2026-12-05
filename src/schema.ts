@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync, writeFileSync } from "node:fs";
+import { accountsKey, encryptPassword, isEncrypted } from "./account-crypto";
 
 export interface Migration {
   version: number;
@@ -644,12 +645,30 @@ function outreachApplied(db: Database) {
 }
 
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
-// The research accounts database (accounts.ts researchAccountStore) creates the same table.
-export const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
+// The research accounts database (RESEARCH_ACCOUNTS_MIGRATIONS below) has the same table.
+const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
   domain TEXT PRIMARY KEY,
   password TEXT NOT NULL,
   started_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`;
+
+// Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values
+// already encrypted are left as they are, so running it again changes nothing. The key is read only when a
+// row needs it, so a database without plain passwords never makes data/accounts.key.
+export function encryptStoredPasswords(db: Database) {
+  const plain = (rows: { domain: string; password: string }[]) => rows.filter(row => !isEncrypted(row.password));
+  const logins = hasTable(db, "accounts") ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM accounts").all()) : [];
+  const resets = hasTable(db, "password_resets")
+    ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM password_resets").all())
+    : [];
+  if (!logins.length && !resets.length) return;
+  db.run("PRAGMA secure_delete = ON"); // the plain values are overwritten with zeros, not left in free pages
+  const key = accountsKey();
+  const setLogin = db.query("UPDATE accounts SET password = ? WHERE domain = ?");
+  for (const row of logins) setLogin.run(encryptPassword(row.password, key), row.domain);
+  const setReset = db.query("UPDATE password_resets SET password = ? WHERE domain = ?");
+  for (const row of resets) setReset.run(encryptPassword(row.password, key), row.domain);
+}
 
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
@@ -668,6 +687,23 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 14, name: "outreach startups", up: outreachStartups },
   { version: 15, name: "outreach applied", up: outreachApplied },
   { version: 16, name: "password resets", up: db => db.run(PASSWORD_RESETS_TABLE) },
+  { version: 17, name: "encrypt passwords", up: encryptStoredPasswords },
+];
+
+// The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these
+// migrations already have the tables; "tables" creates them only when missing.
+export const RESEARCH_ACCOUNTS_MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: "tables",
+    up: db => {
+      db.run(
+        "CREATE TABLE IF NOT EXISTS accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
+      );
+      db.run(PASSWORD_RESETS_TABLE);
+    },
+  },
+  { version: 2, name: "encrypt passwords", up: encryptStoredPasswords },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
