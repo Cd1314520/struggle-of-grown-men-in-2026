@@ -47,7 +47,7 @@ import { answerGate, getOpenGate, listQuestionGroups, readCheckpoint, resolveAmb
 import { Scheduler } from "./scheduler";
 import { digestStatus, sendQuestionDigest } from "./digest";
 import { errorMessage } from "./errors";
-import { isAmbiguous, recoveryMode } from "./fill-state";
+import { fillPhase, isAmbiguous, recoveryMode } from "./fill-state";
 import { RETRYABLE, to, wasSent, type Status } from "./status";
 import { interviewPrep } from "./interview";
 import {
@@ -270,6 +270,9 @@ function jobAction(scheduler: Scheduler, job: Job, action: string, text: string)
   const ambiguous = isAmbiguous(job.id);
   if (ambiguous && !["reject", "mark_submitted", "confirmed_not_submitted"].includes(action))
     return "submission may already have occurred; inspect it, then mark submitted, confirm not submitted, or reject";
+  // The final click is authorized and its worker has not reported: stopping it now would hide a possible submission.
+  if (fillPhase(job.id) === "submitting" && ["hold", "reject"].includes(action))
+    return "the final submission is under way; wait for its result, or mark it submitted";
   switch (action) {
     case "approve":
       if (job.status !== "awaiting_approval") return "not awaiting approval";
