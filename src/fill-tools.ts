@@ -30,6 +30,7 @@ import {
   nextQueuedQuestion,
   queueQuestion,
   QUESTION_REASONS,
+  postingMismatch,
   resolveAmbiguityWithEvidence,
   type AmbiguityEvidence,
   approvedCoverLetter,
@@ -84,17 +85,18 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
   const status = (arg.optStr(args, "status") ?? "") as AmbiguityEvidence["status"];
   const reqId = (arg.optStr(args, "requisition_id") ?? "").trim();
   const messageId = (arg.optStr(args, "message_id") ?? "").trim();
+  const jobTitle = (arg.optStr(args, "job_title") ?? "").trim();
   if (!reqId) return "ERROR: exact non-empty requisition_id is required for verified resolution.";
-  const cp = await checkpointFrom(rt, session, args);
-
   if (outcome !== "submitted" && outcome !== "not_submitted") return "ERROR: invalid outcome.";
-  const problem = evidenceProblem(outcome, { source, status, messageId });
-  if (problem) return `ERROR: ${problem}`;
+  const problem = evidenceProblem(outcome, { source, status, messageId }) ?? postingMismatch(job, { requisitionId: reqId, jobTitle });
+  if (problem) return `ERROR: ${problem} Leave this application for a person (outcome unresolved) unless the evidence names this exact posting.`;
+  const cp = await checkpointFrom(rt, session, args);
 
   if (outcome === "submitted") {
     resolveAmbiguityWithEvidence(job.id, "submitted", {
       notes: `Verified submitted: ${evidence}`,
       requisitionId: reqId,
+      jobTitle,
       source,
       status,
       ...(messageId ? { messageId } : {}),
@@ -108,6 +110,7 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
   resolveAmbiguityWithEvidence(job.id, "not_submitted", {
     notes: `Verified unsubmitted draft: ${evidence}`,
     requisitionId: reqId,
+    jobTitle,
     source,
     status,
     checkpoint: cp,
@@ -338,10 +341,18 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     }),
     confirm_submit: {
       description: "After re-observing all entered fields, authorize the one final click or durably park for review.",
-      parameters: schema({ summary: S.str("Exact final entered values, every non-trivial answer and free text verbatim"), ...navigationFields }),
+      parameters: schema(
+        {
+          summary: S.str("Exact final entered values, every non-trivial answer and free text verbatim"),
+          requisition_id: { type: "string", description: "The posting's job or requisition id as the page shows it, if it shows one" },
+          ...navigationFields,
+        },
+        ["summary", ...Object.keys(navigationFields)],
+      ),
       handler: async args => {
         if (isVerification) return "ERROR: verification workers are strictly forbidden from submitting or authorizing applications.";
-        await checkpointFrom(rt, session, args);
+        const requisitionId = arg.optStr(args, "requisition_id")?.trim();
+        await checkpointFrom(rt, session, args, requisitionId || undefined);
         return confirmSubmission(rt, session, arg.str(args, "summary"));
       },
     },
@@ -444,6 +455,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           },
           requisition_id: { type: "string", description: "Exact job or requisition ID verified on page or email" },
           message_id: { type: "string", description: "Gmail message id if source is confirmation_email" },
+          job_title: { type: "string", description: "The role's title exactly as the portal page or confirmation email names it" },
           ...navigationFields,
         },
         ["outcome", "evidence"],

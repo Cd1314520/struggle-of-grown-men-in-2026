@@ -628,6 +628,7 @@ describe("durable questions", () => {
     resolveAmbiguityWithEvidence(1, "not_submitted", {
       notes: "Draft application active on portal",
       requisitionId: "REQ-100",
+      jobTitle: "Engineer",
       source: "portal",
       status: "draft",
       checkpoint,
@@ -647,6 +648,7 @@ describe("durable questions", () => {
     resolveAmbiguityWithEvidence(2, "submitted", {
       notes: "Confirmed submission on portal",
       requisitionId: "REQ-200",
+      jobTitle: "Engineer",
       source: "portal",
       status: "submitted",
       checkpoint,
@@ -662,7 +664,7 @@ describe("durable questions", () => {
   `);
   });
 
-  it.failing("never settles an unclear submission with evidence from another posting at the same company", () => {
+  it("never settles an unclear submission with evidence from another posting at the same company", () => {
     scenario(`
     job(1, "Acme, Inc.", "Software Engineer Intern");
     job(2, "Acme, Inc.", "Data Science Intern");
