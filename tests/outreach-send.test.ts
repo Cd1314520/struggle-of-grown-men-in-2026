@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { config } from "../src/config";
 import { GmailSendError } from "../src/gmail";
 import { outreachStore, type Person } from "../src/leads";
-import { checkBounces, nextToSend, sendingHours, sendNext, type SendDeps, type SentRecord } from "../src/outreach-send";
+import { checkBounces, nextToSend, sendingHours, sendNext, type SendClaim, type SendDeps, type SentRecord } from "../src/outreach-send";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -61,12 +61,20 @@ function deps(send: SendDeps["send"], bouncing: ReadonlySet<string> = new Set())
   const sent = new Map<number, SentRecord>();
   const refused = new Set<number>();
   const bounced = new Map<number, string>();
+  const claims = new Map<number, SendClaim>();
   const calls: Parameters<SendDeps["send"]>[0][] = [];
   const d: SendDeps = {
     send: m => {
       calls.push(m);
       return send(m);
     },
+    run: "first",
+    claims: {
+      take: (id, c) => !claims.has(id) && !!claims.set(id, c),
+      get: id => claims.get(id) ?? null,
+      drop: id => claims.delete(id),
+    },
+    findSent: () => Promise.resolve(null),
     sent: { get: id => sent.get(id) ?? null, set: (id, r) => sent.set(id, r) },
     refused: { has: id => refused.has(id), add: id => refused.add(id) },
     bounced: { at: id => bounced.get(id) ?? null, add: (id, at) => bounced.set(id, at) },
@@ -193,7 +201,7 @@ describe("outreach auto-send", () => {
     expect(await checkBounces(s, NOW, d)).toEqual([]);
   });
 
-  it.failing("sends one email when two sends overlap", async () => {
+  it("sends one email when two sends overlap", async () => {
     const s = store();
     const only = seed(s);
     const { d, calls } = deps(ok);
@@ -218,7 +226,7 @@ describe("outreach auto-send", () => {
     return { after, calls };
   };
 
-  it.failing("after a restart, marks an email Gmail took as sent instead of sending it again", async () => {
+  it("after a restart, marks an email Gmail took as sent instead of sending it again", async () => {
     const s = store();
     const person = seed(s);
     const first = deps(() => new Promise(() => {}));
@@ -232,7 +240,7 @@ describe("outreach auto-send", () => {
     expect(first.sent.get(person.id)).toEqual({ threadId: "t7", messageId: "" });
   });
 
-  it.failing("after a restart, leaves an email it cannot find in Sent for the owner to check", async () => {
+  it("after a restart, leaves an email it cannot find in Sent for the owner to check", async () => {
     for (const found of [() => Promise.resolve(null), () => Promise.reject(new Error("Gmail 503"))]) {
       const s = store();
       const person = seed(s);
