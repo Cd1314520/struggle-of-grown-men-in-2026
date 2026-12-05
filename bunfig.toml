@@ -1,4 +1,5 @@
 [test]
 preload = ["./tests/setup.ts"]
 # Worktrees made under .claude/worktrees hold other checkouts of this repository.
-pathIgnorePatterns = [".claude/**"]
+# data/ holds the app's runtime files, including tools' own test suites; .agents/ holds local agent skills.
+pathIgnorePatterns = [".claude/**", "data/**", ".agents/**"]
