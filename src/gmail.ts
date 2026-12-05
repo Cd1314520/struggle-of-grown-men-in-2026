@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config, PROFILE, publicUrl } from "./config";
 import { kvDelete, kvGet, kvSet } from "./db";
+import { bodyText, header, type Part } from "./gmail-message";
+
+export { bodyText, header };
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -21,12 +24,6 @@ interface TokenResponse {
   refresh_token?: string;
   error?: string;
   error_description?: string;
-}
-interface Part {
-  mimeType?: string;
-  body?: { data?: string };
-  parts?: Part[];
-  headers?: { name: string; value: string }[];
 }
 interface Message {
   id: string;
@@ -128,38 +125,6 @@ async function call(path: string, init?: RequestInit, token?: string): Promise<u
   const body = (await res.json()) as { error?: { message?: string } };
   if (!res.ok) throw new Error(`Gmail API ${res.status}: ${body.error?.message ?? "unknown error"}`);
   return body;
-}
-
-export const header = (msg: { payload?: { headers?: { name: string; value: string }[] } }, name: string) => {
-  // RFC header names are case-insensitive; normalize both sides of the lookup.
-  const normalizedName = name.toLowerCase();
-  return msg.payload?.headers?.find(h => h.name.toLowerCase() === normalizedName)?.value ?? "";
-};
-
-const decode = (data: string) => Buffer.from(data, "base64url").toString("utf8");
-
-export function bodyText(payload: Part | undefined): string {
-  const plain: string[] = [];
-  const html: string[] = [];
-  const walk = (p: Part | undefined) => {
-    if (!p) return;
-    if (p.body?.data && p.mimeType === "text/plain") plain.push(decode(p.body.data));
-    if (p.body?.data && p.mimeType === "text/html") html.push(decode(p.body.data));
-    for (const part of p.parts ?? []) walk(part);
-  };
-  walk(payload);
-  if (plain.join("").trim()) return plain.join("\n");
-  // Keep link targets: verification mails often carry the code only in an href.
-  return html
-    .join("\n")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, "$2 [$1]")
-    .replace(/<\/(p|div|tr|li|h[1-6])>|<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/\n\s*\n\s*\n+/g, "\n\n")
-    .trim();
 }
 
 export async function search(query: string, max = 10) {

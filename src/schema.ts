@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
-import { existsSync, writeFileSync } from "node:fs";
-import { accountsKey, encryptPassword, isEncrypted } from "./account-crypto";
+import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted } from "./account-crypto";
 
 export interface Migration {
   version: number;
@@ -654,16 +655,18 @@ const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
 
 // Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values
 // already encrypted are left as they are, so running it again changes nothing. The key is read only when a
-// row needs it, so a database without plain passwords never makes data/accounts.key.
+// row needs it, so a database without plain passwords never makes one; and one is made only when no row is
+// encrypted yet, since a new key could not read those.
 export function encryptStoredPasswords(db: Database) {
-  const plain = (rows: { domain: string; password: string }[]) => rows.filter(row => !isEncrypted(row.password));
+  let all = 0;
+  const plain = (rows: { domain: string; password: string }[]) => ((all += rows.length), rows.filter(row => !isEncrypted(row.password)));
   const logins = hasTable(db, "accounts") ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM accounts").all()) : [];
   const resets = hasTable(db, "password_resets")
     ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM password_resets").all())
     : [];
   if (!logins.length && !resets.length) return;
   db.run("PRAGMA secure_delete = ON"); // the plain values are overwritten with zeros, not left in free pages
-  const key = accountsKey();
+  const key = accountsKey({ create: logins.length + resets.length === all });
   const setLogin = db.query("UPDATE accounts SET password = ? WHERE domain = ?");
   for (const row of logins) setLogin.run(encryptPassword(row.password, key), row.domain);
   const setReset = db.query("UPDATE password_resets SET password = ? WHERE domain = ?");
@@ -761,16 +764,67 @@ export function migrate(db: Database, migrations: readonly Migration[] = MIGRATI
 
 export const backupPath = (path: string, version: number) => `${path}.v${version}.bak`;
 
+// The first backup of a version is kept. It is written under a name of its own and linked into place, so an
+// interrupted copy never sits under the backup's name; one an earlier version left half-written is replaced.
 function backUpBeforeUpgrade(db: Database, version: number) {
   const path = db.filename;
   if (!path || path === ":memory:") return;
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get()) return;
+  const target = backupPath(path, version);
+  if (existsSync(target) && !isWholeDatabase(target, version)) rmSync(target);
+  const draft = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(backupPath(path, version), db.serialize(), { flag: "wx" });
+    writeFileSync(draft, db.serialize(), { flag: "wx" });
+    linkSync(draft, target);
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+  } finally {
+    rmSync(draft, { force: true });
   }
 }
+
+function isWholeDatabase(path: string, version: number) {
+  try {
+    const copy = new Database(path, { readonly: true });
+    try {
+      return copy.query<{ quick_check: string }, []>("PRAGMA quick_check").get()?.quick_check === "ok" && schemaVersion(copy) === version;
+    } finally {
+      copy.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+// The backup an upgrade through "encrypt passwords" made still holds the passwords in the clear: the caller
+// says so, so the owner deletes it once the upgraded database works. Null when there is none.
+export function plainPasswordBackup(path: string, applied: readonly Migration[]): string | null {
+  const first = applied[0];
+  if (!first || !applied.some(m => m.up === encryptStoredPasswords)) return null;
+  const backup = backupPath(path, first.version - 1);
+  return existsSync(backup) && holdsPlainPasswords(backup) ? backup : null;
+}
+
+// A backup of a database that never stored a password needs no warning.
+function holdsPlainPasswords(path: string) {
+  try {
+    const copy = new Database(path, { readonly: true });
+    try {
+      const plain = `${ENCRYPTED_PREFIX}%`;
+      return (
+        (hasTable(copy, "accounts") && copy.query("SELECT 1 FROM accounts WHERE password NOT LIKE ? LIMIT 1").get(plain) !== null) ||
+        (hasTable(copy, "password_resets") && copy.query("SELECT 1 FROM password_resets WHERE password NOT LIKE ? LIMIT 1").get(plain) !== null)
+      );
+    } finally {
+      copy.close();
+    }
+  } catch {
+    return true; // unreadable: say so rather than stay silent about a possible plain copy
+  }
+}
+
+export const plainBackupWarning = (backup: string) =>
+  `${backup} is the copy made before the upgrade and still holds the account passwords in the clear. Delete it once the app works with the upgraded database (docs/operations.md).`;
 
 export function assertSchemaCurrent(db: Database, label = "Database") {
   const version = schemaVersion(db);

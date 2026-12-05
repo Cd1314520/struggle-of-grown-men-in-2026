@@ -6,12 +6,12 @@
 // without using it, and this script keeps only the token, in data/research-gmail-token.json.
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { authUrl, RESEARCH_MAILBOX, storeCode } from "./research-gmail";
+import { authUrl, researchMailbox, storeCode } from "./research-gmail";
 
 const state = randomUUID();
 const url = authUrl(state);
 console.log(
-  `\n1. Open this link and sign in as ${RESEARCH_MAILBOX}, then click Allow (if Google warns the app is unverified: Advanced > Go to the app):\n\n${url}\n`,
+  `\n1. Open this link and sign in as ${researchMailbox()}, then click Allow (if Google warns the app is unverified: Advanced > Go to the app):\n\n${url}\n`,
 );
 console.log(
   "2. The page that opens afterwards shows an error. That is fine. Copy the full address from the address bar (starts with http://localhost:8787/oauth/callback?...) and paste it below.\n",

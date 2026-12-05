@@ -1,12 +1,18 @@
 // Read-only Gmail access for the RESEARCH mailbox (not the application mailbox): its own OAuth
 // token in data/research-gmail-token.json, the same Google OAuth client (profile/gmail-client.json),
 // scope gmail.readonly. Nothing here touches src/gmail.ts's token or the app database.
+// The address comes from RESEARCH_ACCOUNT_EMAIL (set it where the MCP server is configured, or in the shell
+// that runs research-gmail-auth.ts); there is no default, so no real address lives in the repository.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bodyText, header } from "../src/gmail";
+import { bodyText, header } from "../src/gmail-message";
 import { DATA, PROFILE } from "../src/config";
 
-export const RESEARCH_MAILBOX = process.env["RESEARCH_ACCOUNT_EMAIL"]?.trim() || "research-account@example.com";
+export function researchMailbox(): string {
+  const address = process.env["RESEARCH_ACCOUNT_EMAIL"]?.trim();
+  if (!address) throw new Error("RESEARCH_ACCOUNT_EMAIL is not set: set it to the research mailbox's address (it has no default).");
+  return address;
+}
 export const REDIRECT = "http://localhost:8787/oauth/callback"; // the only redirect the client allows
 export const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const TOKEN_FILE = join(DATA, "research-gmail-token.json");
@@ -56,7 +62,7 @@ export const authUrl = (state: string) =>
     scope: SCOPE,
     access_type: "offline",
     prompt: "consent",
-    login_hint: RESEARCH_MAILBOX,
+    login_hint: researchMailbox(),
   }).toString()}`;
 
 // Exchange the code, check it belongs to the research mailbox, and store the token.
@@ -66,15 +72,23 @@ export async function storeCode(code: string) {
   const profile = (await (await fetch(`${API}/profile`, { headers: { authorization: `Bearer ${t.access_token}` } })).json()) as {
     emailAddress?: string;
   };
-  if (profile.emailAddress?.toLowerCase() !== RESEARCH_MAILBOX.toLowerCase())
-    throw new Error(`Signed in as ${profile.emailAddress ?? "?"}, not ${RESEARCH_MAILBOX}. Nothing was stored.`);
+  const mailbox = researchMailbox();
+  if (profile.emailAddress?.toLowerCase() !== mailbox.toLowerCase())
+    throw new Error(`Signed in as ${profile.emailAddress ?? "?"}, not ${mailbox}. Nothing was stored.`);
   writeToken({ refresh: t.refresh_token, access: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000, address: profile.emailAddress });
   return profile.emailAddress;
 }
 
+// The token must belong to the mailbox RESEARCH_ACCOUNT_EMAIL names now: after the address changes, the old
+// token would read the old mailbox while the account tools use the new address.
 async function accessToken() {
+  const mailbox = researchMailbox();
   const t = readToken();
   if (!t) throw new Error("The research mailbox is not connected: Chris must run `bun scripts/research-gmail-auth.ts` once.");
+  if (t.address?.toLowerCase() !== mailbox.toLowerCase())
+    throw new Error(
+      `The saved research Gmail token belongs to ${t.address ?? "an unknown address"}, not ${mailbox} (RESEARCH_ACCOUNT_EMAIL). Run \`bun scripts/research-gmail-auth.ts\` again to connect ${mailbox}.`,
+    );
   if (t.access && t.exp && t.exp > Date.now()) return t.access;
   const n = await tokenRequest({ refresh_token: t.refresh, grant_type: "refresh_token" });
   writeToken({ ...t, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 });

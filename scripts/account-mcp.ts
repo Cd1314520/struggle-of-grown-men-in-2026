@@ -3,16 +3,23 @@
 // and gmail_search, gmail_read (src/worker-tools.ts). The logins live in their own database,
 // data/research-accounts.db, never in the job `accounts` table, and any other domain is refused.
 // stdout is the MCP channel, so nothing else writes to it, and passwords appear only in tool results.
+// Nothing it imports opens the job database (data/app.db), so a newer one never stops it.
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { finishPasswordReset, newPassword, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
+import { arg, S, schema, type HostTool, type ToolArgs } from "../src/tool-schema";
 import * as research from "./research-gmail";
-import { arg, S, schema, type HostTool, type ToolArgs } from "../src/worker";
 
 // Chris's research mailbox (not the application mailbox); gmail_* read only this one.
-const mailbox = research.RESEARCH_MAILBOX;
+let mailbox: string;
+try {
+  mailbox = research.researchMailbox();
+} catch (error) {
+  console.error(errorMessage(error));
+  process.exit(1);
+}
 const store = researchAccountStore(join(DATA, "research-accounts.db"));
 const SITES: Record<string, string> = { "instagram.com": "instagram.com", "reddit.com": "reddit.com", "x.com": "x.com", "twitter.com": "x.com" };
 const ruleOf = (args: ToolArgs) => {
@@ -37,7 +44,7 @@ const tenantOf = (args: ToolArgs) => {
 const tools: Record<string, HostTool> = {
   get_account: {
     description:
-      "Get the stored research-account login (email and password) for instagram.com, reddit.com or x.com (twitter.com = x.com), or with register:true create and store credentials for it. Use the exact site domain. Never invent a password yourself.",
+      "Get the stored research-account login (email and password) for instagram.com, reddit.com or x.com (twitter.com = x.com), or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. Use the exact site domain. Never invent a password yourself.",
     parameters: schema(
       {
         domain: S.str("Site: instagram.com, reddit.com or x.com"),
@@ -51,7 +58,7 @@ const tools: Record<string, HostTool> = {
   },
   reset_password: {
     description:
-      "Get a new password for the site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done.",
+      "Get a new password for the site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done with the candidate this returns.",
     parameters: schema(
       {
         domain: S.str("Site domain, exactly as for get_account"),
@@ -63,18 +70,21 @@ const tools: Record<string, HostTool> = {
     handler: args => {
       const domain = tenantOf(args);
       const password = newPassword(ruleOf(args));
-      startPasswordReset(domain, password, store);
-      return JSON.stringify({ email: mailbox, password, saved: false });
+      const candidate = startPasswordReset(domain, password, store);
+      return JSON.stringify({ email: mailbox, password, candidate, saved: false });
     },
   },
   password_reset_done: {
     description:
-      "Save the pending password (from reset_password, or from get_account register:true when it replaced a stored one that broke the length rule) as the site's login, once the site confirms it. Do not call it when the reset or sign-up failed.",
-    parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password or get_account") }),
+      "Save the pending password (from reset_password, or from get_account register:true) as the site's login, once the site confirms it. Pass the candidate that call returned: a password handed out later in another round is refused. Do not call it when the reset or sign-up failed.",
+    parameters: schema({
+      domain: S.str("Site domain, exactly as given to reset_password or get_account"),
+      candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
+    }),
     handler: args => {
       const domain = tenantOf(args);
       return (
-        finishPasswordReset(domain, mailbox, store) ??
+        finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, store) ??
         "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form."
       );
     },

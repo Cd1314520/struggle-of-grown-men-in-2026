@@ -200,7 +200,8 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
       handler: async args => (await checkpointFrom(rt, session, args), "Navigation checkpoint recorded; verify ATS persistence separately."),
     },
     get_account: {
-      description: "Get the existing login, or create stored credentials on first use. A resumed application must use the same account.",
+      description:
+        "Get the existing login, or with register:true credentials to sign up with. Those become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. A resumed application must use the same account.",
       parameters: schema(
         {
           domain: S.str("Site domain, e.g. acme.wd5.myworkdayjobs.com"),
@@ -214,12 +215,12 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const allowCreate = args["register"] === true && !isVerification && !isSubmitting(job.id);
         const min = arg.optInt(args, "password_min"),
           max = arg.optInt(args, "password_max");
-        return resolveAccount(arg.str(args, "domain"), mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) });
+        return resolveAccount(arg.str(args, "domain"), mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
       },
     },
     reset_password: {
       description:
-        "Get a new password for this site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done.",
+        "Get a new password for this site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done with the candidate this returns.",
       parameters: schema(
         {
           domain: S.str("Site domain, exactly as for get_account"),
@@ -234,21 +235,24 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
         const password = newPassword({ ...(min ? { min } : {}), ...(max ? { max } : {}) });
-        startPasswordReset(domain, password);
+        const candidate = startPasswordReset(domain, password, db);
         logEvent("auto", `Password reset started for ${domain}`, job.id, "fill");
-        return JSON.stringify({ email: mailbox, password, saved: false });
+        return JSON.stringify({ email: mailbox, password, candidate, saved: false });
       },
     },
     password_reset_done: {
       description:
-        "Save the pending password (from reset_password, or from get_account register:true when it replaced a stored one that broke the length rule) as this site's login, once the site confirms it (the reset or the sign-up succeeded, or signing in with it works). Do not call it when the reset or sign-up failed.",
-      parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password or get_account") }),
+        "Save the pending password (from reset_password, or from get_account register:true) as this site's login, once the site confirms it (the reset or the sign-up succeeded, or signing in with it works). Pass the candidate returned with that password: one handed out later in another round is refused. Do not call it when the reset or sign-up failed.",
+      parameters: schema({
+        domain: S.str("Site domain, exactly as given to reset_password or get_account"),
+        candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
+      }),
       handler: args => {
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
-        const saved = finishPasswordReset(domain, mailbox);
+        const saved = finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, db);
         if (!saved) return "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form.";
-        logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
+        if ((JSON.parse(saved) as { saved: boolean }).saved) logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
         return saved;
       },
     },
