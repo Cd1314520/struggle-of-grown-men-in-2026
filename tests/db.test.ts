@@ -696,6 +696,26 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("does not fold away a job the owner acted on while it was being located", () => {
+    scenario(`
+    for (const status of ["held", "submitted"]) {
+      db.query("DELETE FROM job_sources").run(); db.query("DELETE FROM jobs").run();
+      job(1, { url: "https://boards.example/acme/1", source: "greenhouse", status: "triaged" });
+      job(2, { url: "https://www.linkedin.com/jobs/view/2", source: "linkedin", status: "locating" });
+      db.query("INSERT INTO job_sources (job_id, url, source, location) VALUES (2, 'https://www.indeed.com/viewjob?jk=2', 'indeed', NULL)").run();
+      const seen = store.getJob(2);
+      // Held or marked submitted while the locate worker was still fetching the page.
+      db.query("UPDATE jobs SET status = ? WHERE id = 2").run(status);
+
+      assert.equal(store.relocateJob(seen, "https://boards.example/acme/1", "text"), "stale");
+
+      assert.equal(store.getJob(2).status, status);
+      assert.deepEqual(store.jobSources(2).map(s => s.url), ["https://www.indeed.com/viewjob?jk=2"]);
+      assert.deepEqual(store.jobSources(1), []);
+    }
+  `);
+  });
+
   it("keeps the same role for different terms apart", () => {
     scenario(`
     const posting = { url: "https://boards.example/acme/s27", source: "greenhouse", company: "Acme", title: "Hardware Engineering Intern (Summer 2027)", location: "Austin", description: null };
