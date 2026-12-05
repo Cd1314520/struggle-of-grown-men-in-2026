@@ -1134,6 +1134,7 @@ ${letter}`),
     source: "portal",
     status: "submitted",
     requisition_id: "REQ-001",
+    job_title: "Requisition 1",
   });
   await until(() => jobRow(1).status === "submitted");
   assert.equal(isSubmitting(1), false);
@@ -1170,6 +1171,7 @@ ${letter}`),
     source: "portal",
     status: "draft",
     requisition_id: "REQ-001",
+    job_title: "Requisition 1",
   });
   await until(() => jobRow(1).status === "approved");
   assert.equal(isSubmitting(1), false);
