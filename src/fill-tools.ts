@@ -238,13 +238,13 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     },
     password_reset_done: {
       description:
-        "Save the password from reset_password as this site's login, once the site confirms it changed (it says so, or signing in with it works). Do not call it when the reset failed.",
-      parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password") }),
+        "Save the pending password (from reset_password, or from get_account register:true when it replaced a stored one that broke the length rule) as this site's login, once the site confirms it (the reset or the sign-up succeeded, or signing in with it works). Do not call it when the reset or sign-up failed.",
+      parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password or get_account") }),
       handler: args => {
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
         const saved = finishPasswordReset(domain, mailbox);
-        if (!saved) return "ERROR: call reset_password for this domain first, and enter its password in the site's reset form.";
+        if (!saved) return "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form.";
         logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
         return saved;
       },

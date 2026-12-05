@@ -68,12 +68,14 @@ const tools: Record<string, HostTool> = {
     },
   },
   password_reset_done: {
-    description: "Save the password from reset_password as the site's login, once the site confirms it changed. Do not call it when the reset failed.",
-    parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password") }),
+    description:
+      "Save the pending password (from reset_password, or from get_account register:true when it replaced a stored one that broke the length rule) as the site's login, once the site confirms it. Do not call it when the reset or sign-up failed.",
+    parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password or get_account") }),
     handler: args => {
       const domain = tenantOf(args);
       return (
-        finishPasswordReset(domain, mailbox, store) ?? "ERROR: call reset_password for this domain first, and enter its password in the site's reset form."
+        finishPasswordReset(domain, mailbox, store) ??
+        "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form."
       );
     },
   },

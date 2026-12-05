@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
-import { researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import { finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
 import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS } from "../src/schema";
 
 const prelude = `
@@ -91,7 +91,7 @@ describe("account resolution behavioral semantics", () => {
   `);
   });
 
-  it("fits a new password to the site's stated limits, and replaces a stored one only when it breaks them", () => {
+  it("fits a new password to the site's stated limits, and offers a pending one only when the stored one breaks them", () => {
     scenario(`
     const strong = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^a-zA-Z0-9])/;
     const long = JSON.parse(resolveAccount("comcast.wd115.myworkdayjobs.com", "app@example.com", true, { min: 20 }));
@@ -110,8 +110,9 @@ describe("account resolution behavioral semantics", () => {
     const replaced = JSON.parse(resolveAccount("https://career55.sapsf.eu/careers?company=wipro", "app@example.com", true, { max: 18 }));
     assert.equal(replaced.existing, false);
     assert.equal(replaced.password.length, 16);
-    assert.match(replaced.replaced, /never|could not/);
-    assert.equal(decryptPassword(db.query("SELECT password FROM accounts WHERE domain = 'career55.sapsf.eu?company=wipro'").get().password, "wipro"), replaced.password);
+    assert.match(replaced.replaced, /could not have been registered/);
+    assert.match(replaced.replaced, /password_reset_done/);
+    assert.equal(decryptPassword(db.query("SELECT password FROM accounts WHERE domain = 'career55.sapsf.eu?company=wipro'").get().password, "wipro"), "abcdefghijklmnopaA1!", "the stored login stays");
   `);
   });
 
@@ -264,6 +265,88 @@ describe("password resets survive a restart", () => {
       expect(saved["password"]).toBe(newPassword);
       expect(saved["pending_password"]).toBeUndefined();
       expect(again).toMatch(/call reset_password/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a registration with new length limits never overwrites the stored login", () => {
+  const OLD = "abcdefghijklmnopaA1!"; // 20 characters: breaks a 16-character maximum
+
+  it("keeps the job login until password_reset_done, and keeps it after a failed sign-up and a restart", () => {
+    scenario(
+      `
+    const OLD = ${JSON.stringify(OLD)};
+    const stored = domain => decryptPassword(db.query("SELECT password FROM accounts WHERE domain = ?").get(domain).password, domain);
+    for (const domain of ["ok.wd1.myworkdayjobs.com", "fails.wd1.myworkdayjobs.com"])
+      db.query("INSERT INTO accounts (domain, email, password) VALUES (?, 'app@example.com', ?)").run(domain, encryptPassword(OLD));
+
+    const offered = JSON.parse(resolveAccount("ok.wd1.myworkdayjobs.com", "app@example.com", true, { max: 16 }));
+    assert.equal(offered.existing, false);
+    assert.equal(offered.saved, false);
+    assert.equal(offered.password.length, 16);
+    assert.notEqual(offered.password, OLD);
+    assert.equal(stored("ok.wd1.myworkdayjobs.com"), OLD, "the stored login is untouched");
+    const again = JSON.parse(resolveAccount("ok.wd1.myworkdayjobs.com", "app@example.com", true, { max: 16 }));
+    assert.equal(again.password, offered.password, "an interrupted sign-up gets the same password again");
+    const lookup = JSON.parse(resolveAccount("ok.wd1.myworkdayjobs.com", "", false));
+    assert.equal(lookup.password, OLD);
+    assert.equal(lookup.pending_password, offered.password);
+    assert.match(lookup.pending_note, /registration/);
+    assert.match(lookup.pending_note, /password_reset_done/);
+
+    // The site confirms the sign-up: only now does the new password become the login.
+    assert.deepEqual(JSON.parse(finishPasswordReset("ok.wd1.myworkdayjobs.com", "app@example.com")), { saved: true, domain: "ok.wd1.myworkdayjobs.com", email: "app@example.com" });
+    assert.equal(stored("ok.wd1.myworkdayjobs.com"), offered.password);
+    assert.equal(JSON.parse(resolveAccount("ok.wd1.myworkdayjobs.com", "", false)).pending_password, undefined);
+
+    // This sign-up fails, so password_reset_done is never called.
+    const failed = JSON.parse(resolveAccount("fails.wd1.myworkdayjobs.com", "app@example.com", true, { max: 16 }));
+    await Bun.write(process.env.AUTO_APPLY_DATA + "/failed.txt", failed.password);
+  `,
+      `
+    const OLD = ${JSON.stringify(OLD)};
+    const failed = await Bun.file(process.env.AUTO_APPLY_DATA + "/failed.txt").text();
+    const after = JSON.parse(resolveAccount("fails.wd1.myworkdayjobs.com", "", false));
+    assert.equal(after.existing, true);
+    assert.equal(after.password, OLD, "a failed sign-up leaves the stored login");
+    assert.equal(after.pending_password, failed, "and still shows the candidate with its note");
+    assert.match(after.pending_note, /password_reset_done/);
+    const other = JSON.parse(resolveAccount("fails.wd1.myworkdayjobs.com", "app@example.com", true, { max: 12 }));
+    assert.equal(other.password.length, 12, "a pending password that breaks the new rule is replaced by one that fits");
+    assert.equal(JSON.parse(resolveAccount("fails.wd1.myworkdayjobs.com", "", false)).password, OLD);
+  `,
+    );
+  });
+
+  it("does the same for the research accounts database", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-research-register-"));
+    const path = join(dir, "research-accounts.db");
+    try {
+      const store = researchAccountStore(path);
+      const stored = () =>
+        decryptPassword(store.query<{ password: string }, []>("SELECT password FROM accounts WHERE domain = 'x.com'").get()?.password ?? "", "x.com");
+      store.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword(OLD));
+      store.query("INSERT INTO accounts (domain, email, password) VALUES ('reddit.com', 'r@example.com', ?)").run(encryptPassword(OLD));
+
+      const offered = JSON.parse(resolveAccount("x.com", "r@example.com", true, { max: 16 }, store)) as Record<string, unknown>;
+      expect(offered).toMatchObject({ existing: false, saved: false });
+      expect(offered["password"]).not.toBe(OLD);
+      expect(stored()).toBe(OLD);
+      expect(JSON.parse(resolveAccount("x.com", "", false, {}, store))).toMatchObject({ password: OLD, pending_password: offered["password"] });
+      finishPasswordReset("x.com", "r@example.com", store);
+      expect(stored()).toBe(offered["password"] as string);
+
+      const failed = JSON.parse(resolveAccount("reddit.com", "r@example.com", true, { max: 16 }, store)) as Record<string, unknown>;
+      store.close();
+      const reopened = researchAccountStore(path);
+      expect(JSON.parse(resolveAccount("reddit.com", "", false, {}, reopened))).toMatchObject({
+        existing: true,
+        password: OLD,
+        pending_password: failed["password"],
+      });
+      reopened.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

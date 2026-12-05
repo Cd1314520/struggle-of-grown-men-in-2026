@@ -166,7 +166,7 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
     pending_password: pending.password,
     pending_since: pending.started_at,
     pending_note:
-      "A password reset was started but never confirmed with password_reset_done. It may have taken effect: if the stored password is refused, sign in with pending_password, and once that works call password_reset_done.",
+      "A new password (from reset_password, or from a registration with new length limits) was handed out but never confirmed with password_reset_done. It may have taken effect: if the stored password is refused, sign in with pending_password, and once that works call password_reset_done.",
   });
 };
 
@@ -186,14 +186,20 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   const stored = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
   const existingRow = stored && { email: stored.email, password: decryptPassword(stored.password, key) };
 
+  // The stored login is never overwritten here: the rule may come from another form, or the sign-up may fail.
+  // The password to register with waits in password_resets, like a reset's, until password_reset_done.
+  // A pending one that fits is handed out again, so an interrupted sign-up finishes with the same password.
   if (existingRow && allowCreate && breaksRule(existingRow.password, rule)) {
-    const password = newPassword(rule);
-    store.query("UPDATE accounts SET password = ? WHERE domain = ?").run(encryptPassword(password), key);
+    const pending = pendingReset(key, store);
+    const password = pending && !breaksRule(pending.password, rule) ? pending.password : newPassword(rule);
+    if (password !== pending?.password) startPasswordReset(key, password, store);
     return JSON.stringify({
       email: existingRow.email,
       password,
       existing: false,
-      replaced: "The stored password could not have been registered here: it breaks the length rule you gave. Register with this one.",
+      saved: false,
+      replaced:
+        "The stored password breaks the length rule you gave, so it could not have been registered here. Register with this one. The stored login stays as it is until the site confirms the new account (it says so, or signing in with this password works): then call password_reset_done. If the sign-up fails, do not call it.",
     });
   }
 
