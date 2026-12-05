@@ -299,13 +299,16 @@ export async function sendSelfMessage(message: { messageId: string; subject: str
 }
 
 // Early outreach (outreach.autoSend): one plain-text email from the configured mailbox to one person. A
-// follow-up passes the first email's thread and Message-ID, so it lands as a reply. Returns Gmail's ids
-// and the Message-ID Gmail stored; GmailSendError.ambiguous when the outcome is unknown.
+// follow-up passes the first email's thread and Message-ID, so it lands as a reply. `delivery`, a token the
+// app saved before the send, goes in the email's headers so findSentOutreach can tell this email from any
+// other to the same person. Returns Gmail's ids and the Message-ID Gmail stored; GmailSendError.ambiguous
+// when the outcome is unknown.
 export async function sendOutreach(m: {
   to: string;
   subject: string;
   text: string;
   thread?: { threadId: string; messageId: string };
+  delivery?: string;
 }): Promise<{ id: string; threadId: string; messageId: string }> {
   let from: string;
   let token: string;
@@ -313,6 +316,7 @@ export async function sendOutreach(m: {
   try {
     const to = mailboxAddress(m.to);
     if (/[\r\n]/.test(m.subject)) throw new Error("Invalid outreach subject");
+    if (m.delivery !== undefined && !/^[a-zA-Z0-9._-]+$/.test(m.delivery)) throw new Error("Invalid outreach delivery identifier");
     ({ recipient: from, token } = await verifiedSelfIdentity());
     const reply = m.thread && /^<[^<>\s]+>$/.test(m.thread.messageId) ? m.thread.messageId : null;
     raw = Buffer.from(
@@ -320,6 +324,7 @@ export async function sendOutreach(m: {
         `From: ${from}`,
         `To: ${to}`,
         `Date: ${new Date().toUTCString()}`,
+        ...(m.delivery ? [`Message-ID: <${m.delivery}@${from.split("@")[1] ?? "localhost"}>`, `X-Auto-Apply-Delivery-ID: ${m.delivery}`] : []),
         ...(reply ? [`In-Reply-To: ${reply}`, `References: ${reply}`] : []),
         `Subject: =?UTF-8?B?${Buffer.from(m.subject, "utf8").toString("base64")}?=`,
         "MIME-Version: 1.0",
@@ -366,6 +371,21 @@ export async function sendOutreach(m: {
     // threaded by threadId alone
   }
   return { ...sent, messageId };
+}
+
+// The outreach email sendOutreach sent with this delivery token, when the Sent folder holds it. Only the
+// exact token header counts, never another email to the same address with the same subject.
+export async function findSentOutreach(delivery: string, to: string, since: Date): Promise<{ threadId: string; messageId: string } | null> {
+  const q = `in:sent to:${mailboxAddress(to)} after:${Math.floor(since.getTime() / 1000) - 60}`;
+  const list = (await call(`/messages?${new URLSearchParams({ q, maxResults: "100" }).toString()}`, { signal: AbortSignal.timeout(30_000) })) as MessageList;
+  for (const item of list.messages ?? []) {
+    const msg = (await call(`/messages/${encodeURIComponent(item.id)}?format=metadata&metadataHeaders=X-Auto-Apply-Delivery-ID&metadataHeaders=Message-ID`, {
+      signal: AbortSignal.timeout(30_000),
+    })) as Message;
+    if ((msg.labelIds ?? []).includes("SENT") && header(msg, "X-Auto-Apply-Delivery-ID").trim() === delivery)
+      return { threadId: msg.threadId, messageId: header(msg, "Message-ID").trim() };
+  }
+  return null;
 }
 
 export async function findSentSelfMessage(messageId: string, expectedMailbox: string): Promise<{ id: string; sentAt: string } | null> {

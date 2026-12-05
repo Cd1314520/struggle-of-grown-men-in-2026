@@ -1,7 +1,7 @@
 // Early outreach: today's short emails to the people who hire at companies with a fresh hiring post, a
 // new listing or a seed round. Unless outreach.autoSend is on, the app sends nothing: the owner copies a
 // draft into his own mail, sends it, and marks it here (src/outreach-leads-api.ts, docs/outreach.md).
-import { Check, Copy, ExternalLink, Mail, Search, Trash2 } from "lucide-react";
+import { Check, Copy, ExternalLink, Mail, Search, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import type { OutreachItem, OutreachState } from "../../../src/api-types";
@@ -55,6 +55,20 @@ function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
   const text = followUp && p.followup_body ? p.followup_body : `Subject: ${p.subject}\n\n${p.body}`;
   return (
     <div className="space-y-3 pb-4">
+      {item.unsure && (
+        <Callout tone="warning" title="This email may have gone out already">
+          The app stopped while sending it ({new Date(item.unsure).toLocaleString()}). Look for it in Gmail&apos;s Sent folder before you send it, then say what
+          you found; the app will not send it again either way.
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" icon={<Check />} onClick={() => void change({ unsure: "sent" })}>
+              It was sent
+            </Button>
+            <Button size="sm" icon={<X />} onClick={() => void change({ unsure: "not_sent" })}>
+              It was not sent
+            </Button>
+          </div>
+        </Callout>
+      )}
       <p className="text-sm text-fg-muted">
         {lead.what_they_do} {lead.why_fit && <span className="text-fg">Fit: {lead.why_fit}</span>}
       </p>
@@ -148,7 +162,7 @@ function Row({ item, open, onToggle, followUp = false }: { item: OutreachItem; o
         title={`${p.name}, ${p.role}`}
         secondary={<span>{`${lead.company} · ${KIND[lead.kind]}, ${age(lead.posted_at)}${likes}`}</span>}
         gist={address}
-        fact={stageLabel(p.stage)}
+        fact={item.unsure ? "Check Sent" : stageLabel(p.stage)}
       />
       {open && (
         <div className="border-b border-border px-(--list-x) pt-3">

@@ -6,10 +6,12 @@
 // counts as sent, so nobody gets the same email twice; a refused one is not tried again. Before each send the
 // mailbox is searched for bounces of the last week's emails: a bounced address is closed, and after
 // GUESS_BOUNCE_LIMIT guessed addresses bounce within 30 days no more guesses go out, since bounces are what
-// get a sender's mail marked as spam. Each send is first claimed in the database, so two overlapping calls
-// cannot pick the same email; a claim another run left behind is an email whose outcome never reached the
-// database, so it is looked for in the Sent folder and, when not found there, left for the owner to check.
-import { db, kvDelete, kvGet, kvSet, logEvent } from "./db";
+// get a sender's mail marked as spam. Each send is first claimed in the database, with a delivery token
+// the email carries in its headers, and no claim is taken while another is open, so at most one email is
+// on its way at a time. A claim another run left behind is an email whose outcome never reached the
+// database: it is looked for in the Sent folder by its token and, when not found there, marked unsure, for
+// the owner to check in Gmail and confirm on the page (src/outreach-leads-api.ts).
+import { db, kvOn, logEvent } from "./db";
 import * as gmail from "./gmail";
 import type { OutreachStore, Person } from "./leads";
 import { followUpsDue, todayList } from "./outreach-plan";
@@ -27,17 +29,20 @@ export interface SendClaim {
   to: string;
   subject: string;
   followUp: boolean;
+  delivery: string; // in the email's headers, so the Sent folder can be searched for this very email
 }
 export interface SendDeps {
   send: typeof gmail.sendOutreach;
   run: string;
-  // Taking a claim fails when one is already there.
+  // Taking a claim fails while any claim is open, this person's or another's.
   claims: { take(id: number, c: SendClaim): boolean; get(id: number): SendClaim | null; drop(id: number): void };
   // The email a claim sent, when the Sent folder holds it.
   findSent(c: SendClaim): Promise<SentRecord | null>;
   // What the app sent to each person, and who it gave up on, kept in the kv table.
   sent: { get(id: number): SentRecord | null; set(id: number, r: SentRecord): void };
   refused: { has(id: number): boolean; add(id: number): void };
+  // Sends that may have gone out, for the owner to confirm (outreach.unsure.<id>).
+  unsure: { get(id: number): SendClaim | null; add(id: number, c: SendClaim): void };
   // When each address bounced (an ISO time), and whether the mailbox holds a bounce for one.
   bounced: { at(id: number): string | null; add(id: number, at: string): void };
   findBounce(email: string): Promise<boolean>;
@@ -46,37 +51,45 @@ export interface SendDeps {
 export const GUESS_BOUNCE_LIMIT = 2;
 const DAY_MS = 86_400_000;
 
+type Database = typeof db;
+
 // This process: a claim from any other run was left by an app that stopped mid-send.
 const RUN = crypto.randomUUID();
 
-const kvDeps = (): SendDeps => ({
-  send: gmail.sendOutreach,
-  run: RUN,
-  claims: {
-    take: (id, c) =>
-      db
-        .transaction(() => {
-          if (kvGet(`outreach.sending.${id}`) !== null) return false;
-          kvSet(`outreach.sending.${id}`, JSON.stringify(c));
-          return true;
-        })
-        .immediate(),
-    get: id => JSON.parse(kvGet(`outreach.sending.${id}`) ?? "null") as SendClaim | null,
-    drop: id => kvDelete(`outreach.sending.${id}`),
-  },
-  findSent: async c => {
-    const since = Math.floor(new Date(c.at).getTime() / 1000) - 60;
-    const [hit] = await gmail.search(`in:sent to:${c.to} subject:"${c.subject.replace(/"/g, "")}" after:${since}`, 1);
-    return hit ? { threadId: hit.thread, messageId: hit.id } : null;
-  },
-  sent: {
-    get: id => JSON.parse(kvGet(`outreach.sent.${id}`) ?? "null") as SentRecord | null,
-    set: (id, r) => kvSet(`outreach.sent.${id}`, JSON.stringify(r)),
-  },
-  refused: { has: id => kvGet(`outreach.refused.${id}`) !== null, add: id => kvSet(`outreach.refused.${id}`, new Date().toISOString()) },
-  bounced: { at: id => kvGet(`outreach.bounced.${id}`), add: (id, at) => kvSet(`outreach.bounced.${id}`, at) },
-  findBounce: async email => (await gmail.search(`from:(mailer-daemon OR postmaster) newer_than:7d "${email}"`, 1)).length > 0,
-});
+const kvOf = (database: Database) => {
+  const kv = kvOn(database);
+  return { ...kv, json: (key: string): unknown => JSON.parse(kv.get(key) ?? "null") };
+};
+
+// The sends that may have gone out, until the owner says on the page whether they did.
+export const unsureSends = (database: Database = db) => {
+  const kv = kvOf(database);
+  return {
+    get: (id: number) => kv.json(`outreach.unsure.${id}`) as SendClaim | null,
+    add: (id: number, c: SendClaim) => kv.set(`outreach.unsure.${id}`, JSON.stringify(c)),
+    drop: (id: number) => kv.drop(`outreach.unsure.${id}`),
+  };
+};
+
+// The deps kept in a database's kv table, and the connected mailbox.
+export const storedDeps = (database: Database = db, run: string = RUN): SendDeps => {
+  const { get, set, drop, claim, json } = kvOf(database);
+  return {
+    send: gmail.sendOutreach,
+    run,
+    claims: {
+      take: (id, c) => claim("outreach.sending.", `outreach.sending.${id}`, JSON.stringify(c)),
+      get: id => json(`outreach.sending.${id}`) as SendClaim | null,
+      drop: id => drop(`outreach.sending.${id}`),
+    },
+    findSent: c => gmail.findSentOutreach(c.delivery, c.to, new Date(c.at)),
+    sent: { get: id => json(`outreach.sent.${id}`) as SentRecord | null, set: (id, r) => set(`outreach.sent.${id}`, JSON.stringify(r)) },
+    refused: { has: id => get(`outreach.refused.${id}`) !== null, add: id => set(`outreach.refused.${id}`, new Date().toISOString()) },
+    unsure: unsureSends(database),
+    bounced: { at: id => get(`outreach.bounced.${id}`), add: (id, at) => set(`outreach.bounced.${id}`, at) },
+    findBounce: async email => (await gmail.search(`from:(mailer-daemon OR postmaster) newer_than:7d "${email}"`, 1)).length > 0,
+  };
+};
 
 // Guessed addresses that bounced in the 30 days before now.
 const guessBounces = (people: readonly Person[], now: Date, deps: Pick<SendDeps, "bounced">): number => {
@@ -147,8 +160,9 @@ export function nextToSend(
   return first ? { person: first, followUp: false } : null;
 }
 
-// Settles the sends another run claimed and never recorded: one found in the Sent folder counts as sent,
-// and one not found, or when the search fails, is left for the owner. Never sends it again.
+// Settles the sends another run claimed and never recorded: one found in the Sent folder by its delivery
+// token counts as sent, and one not found, or when the search fails, is marked unsure for the owner to
+// confirm. Never sends it again.
 async function settleClaims(store: OutreachStore, deps: SendDeps): Promise<string[]> {
   const done: string[] = [];
   for (const person of store.people()) {
@@ -171,7 +185,8 @@ async function settleClaims(store: OutreachStore, deps: SendDeps): Promise<strin
       done.push(line);
     } else {
       deps.refused.add(person.id);
-      const line = `Outreach: the app stopped while sending the ${what} to ${who}, and it is ${why}; not sent again, left for you to check on the page`;
+      deps.unsure.add(person.id, claim);
+      const line = `Outreach: the app stopped while sending the ${what} to ${who}, and it is ${why}; it may have gone out, so it is not sent again: check Gmail's Sent folder and confirm on the page`;
       logEvent("error", line);
       done.push(line);
     }
@@ -181,7 +196,7 @@ async function settleClaims(store: OutreachStore, deps: SendDeps): Promise<strin
 }
 
 // Sends at most one email. What happened, for the log, or null when there was nothing to send.
-export async function sendNext(store: OutreachStore = leadsStore, now = new Date(), deps: SendDeps = kvDeps()): Promise<string | null> {
+export async function sendNext(store: OutreachStore = leadsStore, now = new Date(), deps: SendDeps = storedDeps()): Promise<string | null> {
   if (!outreachSettings().autoSend || !sendingHours(now, outreachTimeZone())) return null;
   const settled = await settleClaims(store, deps);
   if (settled.length) return settled.join("\n");
@@ -194,13 +209,15 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   const day = dayIn(outreachTimeZone(), now);
   const thread = followUp ? deps.sent.get(person.id) : null;
   const subject = followUp ? `Re: ${person.subject}` : person.subject;
-  if (!deps.claims.take(person.id, { run: deps.run, at: now.toISOString(), to: person.email, subject, followUp })) return null;
+  const delivery = `outreach-${crypto.randomUUID()}`;
+  if (!deps.claims.take(person.id, { run: deps.run, at: now.toISOString(), to: person.email, subject, followUp, delivery })) return null;
   try {
     const sent = await deps.send({
       to: person.email,
       subject,
       text: followUp ? (person.followup_body ?? "") : person.body,
       ...(thread ? { thread } : {}),
+      delivery,
     });
     if (!followUp) deps.sent.set(person.id, { threadId: sent.threadId, messageId: sent.messageId });
     store.setStage(person.id, followUp ? "followed_up" : "sent", day);

@@ -863,6 +863,26 @@ export const kvEntries = (prefix: string) =>
   db
     .query<{ key: string; value: string }, [string, string]>("SELECT key, value FROM kv WHERE substr(key, 1, length(?)) = ? ORDER BY rowid")
     .all(prefix, prefix);
+// The same on any database (a test's own), plus `claim`: in one transaction, sets `key` only while no key
+// starting with `prefix` is there, and says whether it did.
+export const kvOn = (database: typeof db) => {
+  const get = (key: string) => database.query<{ value: string }, [string]>("SELECT value FROM kv WHERE key = ?").get(key)?.value ?? null;
+  const set = (key: string, value: string) =>
+    database.query("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  return {
+    get,
+    set,
+    drop: (key: string) => database.query("DELETE FROM kv WHERE key = ?").run(key),
+    claim: (prefix: string, key: string, value: string) =>
+      database
+        .transaction(() => {
+          if (database.query("SELECT 1 FROM kv WHERE substr(key, 1, length(?)) = ? LIMIT 1").get(prefix, prefix)) return false;
+          set(key, value);
+          return true;
+        })
+        .immediate(),
+  };
+};
 
 // A fresh database has nothing worth telling; an existing one records what changed under it.
 if (dbExisted) for (const migration of appliedMigrations) logEvent("system", `Database schema upgraded to version ${migration.version} (${migration.name})`);
