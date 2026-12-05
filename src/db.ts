@@ -520,7 +520,8 @@ export async function dedupeInBackground() {
 const SLICE_MS = 50;
 // Only rows nothing has acted on yet may be folded away; the most advanced row of a set is kept.
 const foldRank = (st: Status) => (st === "skipped" ? 0 : st === "found" ? 1 : st === "held" ? 2 : UNASSESSED.includes(st) ? 3 : 9);
-function* dedupeSweep(): Generator<void> {
+// Exported for tests, which pass a negative slice to pause before every employer and every row.
+export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
   const stale = kvGet("dedupe.version") !== DEDUPE_VERSION;
   const swept = stale ? null : (JSON.parse(kvGet("dedupe.swept") ?? "null") as { id: number; at: string } | null);
   const now = db.query<{ id: number; at: string }, []>("SELECT coalesce(max(id), 0) AS id, datetime('now') AS at FROM jobs").get() ?? { id: 0, at: "" };
@@ -555,11 +556,12 @@ function* dedupeSweep(): Generator<void> {
         .all()
         .map(g => g.company_key);
   const isChanged = (r: Job) => !swept || changed.has(r.id);
-  const statusOf = db.query<{ status: Status }, [number]>("SELECT status FROM jobs WHERE id = ?");
+  type State = Pick<Job, "status" | "resume_sha" | "resume_frozen_at" | "fill_checkpoint" | "submitted_at">;
+  const stateOf = db.query<State, [number]>("SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at FROM jobs WHERE id = ?");
   let merged = 0;
   // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
   let since = performance.now();
-  const due = () => performance.now() - since > SLICE_MS;
+  const due = () => performance.now() - since > sliceMs;
   for (const key of groups) {
     if (due()) {
       yield;
@@ -575,11 +577,18 @@ function* dedupeSweep(): Generator<void> {
         since = performance.now();
       }
       const twin = foldRank(r.status) === 9 ? null : findTwin(r, isChanged(r) ? kept : keptChanged);
-      // Between employers the app keeps working, so a row may have moved on since it was read.
-      const current = twin && statusOf.get(r.id)?.status;
-      if (!twin || !current || foldRank(current) === 9 || !statusOf.get(twin.id)) {
+      // Between pauses the app keeps working, so a row may have moved on since it was read: decide on it as it is now.
+      const current = twin && stateOf.get(r.id);
+      // An application already started (frozen resume, checkpoint, submission) is never folded away,
+      // whatever its status: keep both and say so once on the started one.
+      const started = !!current && applicationStarted(current);
+      if (!twin || !current || foldRank(current.status) === 9 || started || !stateOf.get(twin.id)) {
         kept.push(r);
         if (isChanged(r)) keptChanged.push(r);
+        if (twin && started) {
+          const note = `Kept apart from duplicate #${twin.id}: an application was already started here`;
+          if (!db.query("SELECT 1 FROM events WHERE job_id = ? AND message = ?").get(r.id, note)) logEvent("system", note, r.id);
+        }
         continue;
       }
       const description = descriptionOf(r);
