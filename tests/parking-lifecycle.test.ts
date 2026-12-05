@@ -42,7 +42,11 @@ describe("durable parking lifecycle", () => {
   it("shows a site block apart from what needs the user, retries it once a day later, and keeps it for finishing by hand", () =>
     runScenarios(["site-blocked"]));
   it("resets a password with a new one and saves it only once the site confirms", () => runScenarios(["reset-password"]));
-  it("skips after the approved click only for what the site demands then", () => runScenarios(["skip-after-submit"]));
+  it("keeps a reset password it could not save, logs the failure, and saves it on retry", () => runScenarios(["reset-unsaved"]));
+  it("hands out only the login of this application's own site or the ATS its tab is on", () => runScenarios(["account-domain"]));
+  it("parks on the page's queued questions when the last one asked has a stored answer", () => runScenarios(["batch-known-last"]));
+  it("still parks on the queued questions at the last checkpoint when the page has just moved on", () => runScenarios(["batch-known-last-moved"]));
+  it("skips after the approved click only for what the site demands then, and an hCaptcha only on Lever", () => runScenarios(["skip-after-submit"]));
   it("retries a site outage after a few hours", () => runScenarios(["retry-site-down"]));
   it("keeps a new application to a stopped blocker's employer waiting until that one is finished", () => runScenarios(["manual-same-employer"]));
   it("applies to the most recently opened posting first", () => runScenarios(["freshest-first"]));

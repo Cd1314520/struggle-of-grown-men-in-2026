@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { tenantQuery } from "./accounts";
 import { confirmsSubmit } from "./auto";
 import { recordBlocker, type BlockerCause } from "./blockers";
 import type * as chrome from "./chrome";
@@ -74,6 +75,9 @@ export async function checkpointFrom(rt: FillRuntime, session: FillSession, args
   const observed = new URL(tab.url);
   if (url.origin !== observed.origin || url.pathname !== observed.pathname) throw new Error("checkpoint URL does not match the current application tab");
   if (!ownsFill(rt, session)) throw new Error("stale fill worker");
+  // Kept from the tab, not the worker: the parameter naming the employer on a shared ATS host, so a resumed
+  // application still knows its site on a sign-in page that drops it.
+  url.search = tenantQuery(observed);
   const checkpoint: FillCheckpoint = {
     version: 1,
     slot: session.slot,

@@ -70,12 +70,10 @@ export function yearsAsked(description: string | null | undefined): number | nul
   return asked;
 }
 
-// Application portals no application from here has got through, by host. Paycom refuses to create
-// the candidate's account after its hCaptcha, every time, and Lever's hCaptcha rejects every submit.
-const DEAD_ENDS: [RegExp, string][] = [
-  [/(^|\.)paycomonline\.(net|com)$/, "Paycom's applicant portal refuses to create the candidate's account"],
-  [/(^|\.)lever\.co$/, "Lever's hCaptcha rejects this machine's submissions"],
-];
+// Application portals no application from here gets through, by host: only Lever, whose hCaptcha
+// rejects every submit. Every other site's CAPTCHA (Paycom's included) is attempted by the fill worker,
+// which stops with cause blocked when all its attempts are rejected.
+const DEAD_ENDS: [RegExp, string][] = [[/(^|\.)lever\.co$/, "Lever's hCaptcha rejects this machine's submissions"]];
 
 // Why an application at `url` cannot get through, or null.
 export function deadEnd(url: string): string | null {

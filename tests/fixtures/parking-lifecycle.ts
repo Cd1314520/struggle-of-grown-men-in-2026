@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mock } from "bun:test";
 import type { WorkerHandle, WorkerOptions } from "../../src/worker";
 import type { JobBrowser } from "../../src/chrome";
-import type { Browser } from "../../src/fill-session";
+import type { Browser, FillRuntime } from "../../src/fill-session";
 
 assert(process.env["AUTO_APPLY_DATA"] && process.env["AUTO_APPLY_PROFILE"] && process.env["AUTO_APPLY_RESUME_DIR"], "isolated paths required");
 const scenario = process.argv[2];
@@ -104,6 +104,10 @@ const runWorker = (options: WorkerOptions): WorkerHandle => {
   };
 };
 const simulatedTabs = new Set<string>();
+// Where the application's tab is: the employer's own site until a scenario sends it on to its ATS.
+let tabUrl = "https://fixture.invalid/draft";
+// Runs as the tab list is read: a scenario throws from it to fail CDP, or changes state mid-call.
+let onTabs: (() => void) | null = null;
 const jobBrowsers: JobBrowser[] = [];
 let nextTab = 0;
 let activateWait: Promise<void> | null = null;
@@ -117,7 +121,11 @@ const browser: Browser = {
     windowMoves.push(`${slot}:${visible ? "shown" : "hidden"}`);
     return Promise.resolve();
   },
-  tabs: () => Promise.resolve([...simulatedTabs].map(id => ({ id, title: "Fixture requisition", url: "https://fixture.invalid/draft", ws: "" }))),
+  tabs: async () => {
+    await Promise.resolve();
+    onTabs?.();
+    return [...simulatedTabs].map(id => ({ id, title: "Fixture requisition", url: tabUrl, ws: "" }));
+  },
   activateApplicationTab: async (_slot: number, tabId: string) => {
     if (!simulatedTabs.has(tabId)) throw new Error("Missing saved draft tab");
     if (activateWait) await activateWait;
@@ -602,6 +610,38 @@ ${letter}`),
   assert.equal(authorizeSubmit(1), true);
   assert.match(await call(first, "skip_application", { requires: "references", note: "References*" }), /cannot be skipped/);
   assert.equal(jobRow(1).status, "filling");
+  // An hCaptcha anywhere but Lever is a block for the candidate to finish by hand, never a skip.
+  assert.match(
+    await call(first, "skip_application", { requires: "hcaptcha", note: "Three drag puzzles rejected; form came back" }),
+    /^ERROR: .*need_manual.*"blocked"/,
+  );
+  assert.equal(jobRow(1).status, "filling");
+  assert.equal(isSubmitting(1), true);
+  assert.match(first.options.prompt, /A CAPTCHA is the exception: one that rejects every honest attempt is always `need_manual` with cause `blocked`/);
+  // The application was on Lever once, but neither its posting nor its tab is now: that is no reason to skip.
+  tabUrl = "https://jobs.lever.co/acme/0b1c2d3e/apply";
+  await call(first, "checkpoint", { ...navigation, url: tabUrl });
+  tabUrl = "https://fixture.invalid/draft";
+  assert.match(
+    await call(first, "skip_application", { requires: "hcaptcha", note: "Three drag puzzles rejected; form came back" }),
+    /^ERROR: .*need_manual.*"blocked"/,
+  );
+  assert.equal(jobRow(1).status, "filling");
+  assert.equal(isSubmitting(1), true);
+  // Lever's hCaptcha rejects every submit from this machine: that application is dropped.
+  tabUrl = "https://jobs.lever.co/acme/0b1c2d3e/apply";
+  // ...but not by a worker whose session is replaced while its tabs are read.
+  const sessions = (scheduler as unknown as { rt: FillRuntime }).rt.sessions;
+  const own = must(sessions.get(1), "the worker's fill session");
+  onTabs = () => sessions.set(1, { ...own });
+  assert.equal(
+    await call(first, "skip_application", { requires: "hcaptcha", note: "Three drag puzzles rejected; form came back" }),
+    "ERROR: stale or parked fill worker; no action recorded.",
+  );
+  onTabs = null;
+  assert.equal(jobRow(1).status, "filling");
+  assert.equal(isSubmitting(1), true, "the submission mark stays");
+  sessions.set(1, own);
   assert.match(await call(first, "skip_application", { requires: "hcaptcha", note: "Three drag puzzles rejected; form came back" }), /skipped/);
   first.exit();
   assert.equal(jobRow(1).status, "skipped");
@@ -1340,6 +1380,7 @@ ${letter}`),
   core.parkGate(1, { kind: "manual", text: "Different stop, no cause recorded" }, core.readCheckpoint(1));
   assert.equal(pipelineGroup(1), "needs_you", "a later stop without a block needs the user again");
 } else if (scenario === "reset-password") {
+  tabUrl = "https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin/Engineer_R1/apply";
   const json = async (name: string, args: Record<string, unknown>) => JSON.parse(await call(first, name, args)) as Record<string, unknown>;
   const { decryptPassword, encryptPassword } = await import("../../src/account-crypto");
   db.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.wd5.myworkdayjobs.com', 'me@example.com', ?)").run(encryptPassword("old-pass"));
@@ -1371,6 +1412,131 @@ ${letter}`),
   assert.equal(after["pending_password"], undefined);
   assert.match(await call(first, "password_reset_done", { domain: "acme.wd5.myworkdayjobs.com", candidate }), /call reset_password/, "a reset is saved once");
   assert.match(await call(first, "reset_password", { domain: "ftp://acme.example" }), /invalid_domain/);
+} else if (scenario === "reset-unsaved") {
+  // No application mailbox and no stored login for the site: the save fails, and the new password must survive it.
+  const { decryptPassword, encryptPassword } = await import("../../src/account-crypto");
+  const events = () =>
+    db
+      .query<{ message: string }, []>("SELECT message FROM events WHERE message LIKE 'Password reset%' ORDER BY id")
+      .all()
+      .map(e => e.message);
+  const pendingReset = () => {
+    const row = db.query<{ password: string }, []>("SELECT password FROM password_resets WHERE domain = 'acme.wd5.myworkdayjobs.com'").get();
+    return row && decryptPassword(row.password, "acme");
+  };
+  const fresh = JSON.parse(await call(first, "reset_password", { domain: "acme.wd5.myworkdayjobs.com" })) as Record<string, unknown>;
+  const password = String(fresh["password"]);
+  const candidate = String(fresh["candidate"]);
+  const failed = await call(first, "password_reset_done", { domain: "acme.wd5.myworkdayjobs.com", candidate });
+  assert.match(failed, /^ERROR: /);
+  assert.match(failed, /no_mailbox/);
+  assert.equal(pendingReset(), password, "the password the site may already have stays pending");
+  assert.ok(!events().some(m => m.startsWith("Password reset saved")), "no success is logged for a failed save");
+  assert.ok(events().some(m => m.startsWith("Password reset not saved for acme.wd5.myworkdayjobs.com")));
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.wd5.myworkdayjobs.com', 'me@example.com', ?)").run(encryptPassword("old-pass"));
+  const saved = JSON.parse(await call(first, "password_reset_done", { domain: "acme.wd5.myworkdayjobs.com", candidate })) as Record<string, unknown>;
+  assert.deepEqual(saved, { saved: true, domain: "acme.wd5.myworkdayjobs.com", email: "me@example.com" }, "the kept password is saved on retry");
+  const stored = db.query<{ password: string }, []>("SELECT password FROM accounts WHERE domain = 'acme.wd5.myworkdayjobs.com'").get()?.password ?? "";
+  assert.equal(decryptPassword(stored, "acme"), password);
+  assert.equal(pendingReset(), null, "the pending password is cleared once saved");
+  assert.ok(events().some(m => m === "Password reset saved for acme.wd5.myworkdayjobs.com"));
+  assert.match(await call(first, "password_reset_done", { domain: "acme.wd5.myworkdayjobs.com", candidate }), /call reset_password/, "a reset is saved once");
+} else if (scenario === "account-domain") {
+  const json = async (args: Record<string, unknown>) => JSON.parse(await call(first, "get_account", args)) as Record<string, unknown>;
+  const { encryptPassword } = await import("../../src/account-crypto");
+  const accounts = () =>
+    db
+      .query<{ domain: string }, []>("SELECT domain FROM accounts ORDER BY domain")
+      .all()
+      .map(a => a.domain);
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('other.wd1.myworkdayjobs.com', 'me@example.com', ?)").run(encryptPassword("other-pass"));
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.wd5.myworkdayjobs.com', 'me@example.com', ?)").run(encryptPassword("acme-pass"));
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('fixture.invalid', 'me@example.com', ?)").run(encryptPassword("own-pass"));
+  // Another employer's login is never handed out, whether asked for as a domain or a URL, to sign in or to register.
+  for (const args of [
+    { domain: "other.wd1.myworkdayjobs.com" },
+    { domain: "https://other.wd1.myworkdayjobs.com/en-US/careers/login" },
+    { domain: "acme.wd5.myworkdayjobs.com" },
+    { domain: "brand-new.example", register: true },
+  ]) {
+    const reply = await json(args);
+    assert.equal(reply["error"], "domain_mismatch", JSON.stringify(args));
+    assert.equal(reply["password"], undefined);
+    assert.equal(reply["email"], undefined);
+  }
+  assert.deepEqual(accounts(), ["acme.wd5.myworkdayjobs.com", "fixture.invalid", "other.wd1.myworkdayjobs.com"], "a mismatched register creates nothing");
+  assert.match(await call(first, "get_account", { domain: "ftp://acme.example" }), /invalid_domain/);
+  // The posting's own site.
+  assert.equal((await json({ domain: "fixture.invalid" }))["password"], "own-pass");
+  // The company site sent the application on to its Workday tenant: the tab is there now.
+  tabUrl = "https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin/Engineer_R1/apply";
+  assert.equal((await json({ domain: "acme.wd5.myworkdayjobs.com" }))["password"], "acme-pass");
+  assert.equal((await json({ domain: "https://acme.wd5.myworkdayjobs.com/en-US/External/login" }))["password"], "acme-pass");
+  assert.equal((await json({ domain: "other.wd1.myworkdayjobs.com" }))["error"], "domain_mismatch");
+  // CDP cannot list the tabs: the posting and the last checkpoint still say which site this is.
+  const cdpDown = () => {
+    throw new Error("CDP /json/list failed");
+  };
+  onTabs = cdpDown;
+  assert.equal((await json({ domain: "fixture.invalid" }))["password"], "own-pass", "the posting's own site, from job.url");
+  assert.equal((await json({ domain: "acme.wd5.myworkdayjobs.com" }))["error"], "domain_mismatch", "no checkpoint is on that site yet");
+  onTabs = null;
+  await call(first, "checkpoint", { ...navigation, url: tabUrl });
+  onTabs = cdpDown;
+  assert.equal((await json({ domain: "acme.wd5.myworkdayjobs.com" }))["password"], "acme-pass", "the checkpoint's site");
+  assert.equal((await json({ domain: "other.wd1.myworkdayjobs.com" }))["error"], "domain_mismatch");
+  onTabs = null;
+  // A sign-in page that names no tenant (SuccessFactors without its company parameter): the checkpoint still does.
+  tabUrl = "https://career4.successfactors.com/career";
+  assert.equal((await json({ domain: "acme.wd5.myworkdayjobs.com" }))["password"], "acme-pass");
+  // The company site sent the application on to SuccessFactors, and the page it is resumed on is that sign-in
+  // page without its company parameter: the checkpoint taken on the employer's page still names the tenant.
+  db.query("INSERT INTO accounts (domain, email, password) VALUES ('career4.successfactors.com?company=acme', 'me@example.com', ?)").run(
+    encryptPassword("sf-pass"),
+  );
+  tabUrl = "https://career4.successfactors.com/career?company=acme&career_job_req_id=1";
+  await call(first, "checkpoint", { ...navigation, url: "https://career4.successfactors.com/career" });
+  tabUrl = "https://career4.successfactors.com/career";
+  assert.equal(must(core.readCheckpoint(1), "SuccessFactors checkpoint").url, "https://career4.successfactors.com/career?company=acme");
+  assert.equal((await json({ domain: "career4.successfactors.com?company=acme" }))["password"], "sf-pass");
+  assert.equal((await json({ domain: "career4.successfactors.com?company=other" }))["error"], "domain_mismatch");
+  // The application is taken from this worker while its tabs are read: no login is handed out.
+  onTabs = () => {
+    assert.equal(moveJob(1, "filling", to.skipped("taken from the worker"), { quiet: true }), true);
+  };
+  await assert.rejects(async () => call(first, "get_account", { domain: "fixture.invalid" }), /stale fill worker/);
+  onTabs = null;
+} else if (scenario === "batch-known-last" || scenario === "batch-known-last-moved") {
+  // A stored answer for the salary question, from an earlier park on it.
+  const parked = call(first, "ask_user", question);
+  await until(() => core.getOpenGate(1) !== null);
+  first.exit();
+  await parked;
+  assert.equal(core.respond(1, "100000"), true);
+  scheduler.pump();
+  await until(() => workers.length === 2);
+  const second = workerAt(1);
+  assert.equal(second.options.jobId, 1);
+  const start = { ...question, question: "Earliest start date?", context: "Employer 1 / start date", missing: "Start date" };
+  assert.match(await call(second, "ask_user", { ...start, more: true }), /^Recorded/);
+  // The page's last question is the one already answered: the queued question must not be dropped.
+  // -moved: the page has just navigated, so this call's navigation fields no longer match the tab; the
+  // application still parks on the queued question, at its last valid checkpoint.
+  if (scenario === "batch-known-last-moved") tabUrl = "https://fixture.invalid/next-page";
+  const last = call(second, "ask_user", question);
+  await until(() => core.getOpenGate(1) !== null || second.aborted);
+  assert.equal(must(core.getOpenGate(1), "gate on the queued question").text, "Earliest start date?");
+  assert.equal(second.aborted, true);
+  assert.equal(jobRow(1).status, "needs_input");
+  second.exit();
+  assert.doesNotMatch(await last, /Exact scoped candidate answer/);
+  assert.equal(must(core.readCheckpoint(1), "checkpoint after the park").url, navigation.url);
+  assert.equal(core.respond(1, "June 1"), true);
+  scheduler.pump();
+  await until(() => workers.length === 3);
+  // On the next visit both are answered, the known one again from its stored answer.
+  assert.match(await call(workerAt(2), "ask_user", question), /100000/);
+  assert.match(await call(workerAt(2), "ask_user", start), /June 1/);
 } else {
   throw new Error(`Unknown fixture scenario: ${scenario}`);
 }

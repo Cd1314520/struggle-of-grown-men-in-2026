@@ -48,6 +48,14 @@ const tenantOf = (domain: string): string | { error: string } => {
   }
 };
 
+const onLever = (url: string) => {
+  try {
+    return /(^|\.)lever\.co$/.test(new URL(url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+};
+
 const STALE_WORKER = "ERROR: stale or parked fill worker; no action recorded.";
 
 export interface FillContext {
@@ -137,7 +145,7 @@ const SKIP_GUIDE =
   "own_work: a portfolio file, work sample or take-home the candidate has not supplied, or an answer the employer says must be written without AI that the candidate has not written (one in resumeContext.answers or the answer bank is theirs: enter it). " +
   "phone_code: a code texted or phoned to the candidate, or an authenticator app, with no email alternative. " +
   "personal_login: signing in to a personal account you have no credentials for (Google, LinkedIn, Microsoft, Apple). " +
-  "hcaptcha: an hCaptcha that rejected every honest attempt allowed, or a form on jobs.lever.co. " +
+  "hcaptcha: a form on jobs.lever.co, whose hCaptcha rejects every submit from this machine. Lever only: a CAPTCHA anywhere else that rejects every honest attempt goes to need_manual with cause blocked. " +
   "coursework: completed coursework the form makes a condition of applying and the answer bank says the candidate lacks.";
 const SKIPPED_AFTER_SUBMIT = ["own_work", "phone_code", "hcaptcha"];
 
@@ -179,6 +187,12 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
   const { slot } = session;
   // Mail opened while applying (codes, verification links), archived once the application is in.
   const opened = new Set<string>();
+  // Where this application's tabs are now (the employer's site may have sent it on to its ATS); none when
+  // CDP cannot list them.
+  const tabUrls = async () => {
+    const tabs = await (async () => rt.browser.tabs(slot))().catch(() => []);
+    return tabs.filter(tab => jobBrowser.ownsTarget(tab.id)).map(tab => tab.url);
+  };
   const tools: Record<string, HostTool> = {
     ...gmailTools(id => opened.add(id)),
     application_tabs: {
@@ -211,11 +225,24 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         },
         ["domain"],
       ),
-      handler: args => {
+      handler: async args => {
+        const domain = arg.str(args, "domain");
+        const tenant = tenantOf(domain);
+        if (typeof tenant !== "string") return tenant.error;
+        // Only the login of this application's own site, never another employer's: its posting, its tabs, or
+        // its last checkpoint.
+        const tabs = await tabUrls();
+        const own = [job.url, ...(session.checkpoint.url ? [session.checkpoint.url] : []), ...tabs];
+        if (!ownsFill(rt, session)) throw new Error("stale fill worker");
+        if (!own.some(url => tenantOf(url) === tenant))
+          return JSON.stringify({
+            error: "domain_mismatch",
+            message: `${tenant} is not the site of this application: give the domain of the page this application's tab is on.`,
+          });
         const allowCreate = args["register"] === true && !isVerification && !isSubmitting(job.id);
         const min = arg.optInt(args, "password_min"),
           max = arg.optInt(args, "password_max");
-        return resolveAccount(arg.str(args, "domain"), mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
+        return resolveAccount(domain, mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
       },
     },
     reset_password: {
@@ -250,9 +277,22 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
       handler: args => {
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
-        const saved = finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, db);
+        let saved: string | null;
+        try {
+          saved = finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, db);
+        } catch (err) {
+          saved = JSON.stringify({ saved: false, error: "save_failed", message: errorMessage(err) });
+        }
         if (!saved) return "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form.";
-        if ((JSON.parse(saved) as { saved: boolean }).saved) logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
+        const result = JSON.parse(saved) as { saved?: unknown; error?: unknown };
+        if (result.saved !== true) {
+          logEvent("error", `Password reset not saved for ${domain}: ${saved}`, job.id, "fill");
+          // Another round's candidate: its own message says what to do, and retrying it cannot help.
+          if (result.error === "candidate_mismatch") return saved;
+          // The site may already have the new password: it stays pending, so the save can be tried again.
+          return `ERROR: the new password was not saved: ${saved}. It is kept as pending: call password_reset_done again to retry.`;
+        }
+        logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
         return saved;
       },
     },
@@ -270,11 +310,18 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const why = arg.oneOf(args, "why", QUESTION_REASONS);
         const missing = arg.optStr(args, "missing")?.trim() || null;
         const input: GateInput = { kind: "question", text: arg.str(args, "question"), context: arg.str(args, "context"), options, why, missing };
+        const last = args["more"] !== true;
         const answer = findStoredAnswer(job.id, input);
-        if (answer !== null) return `Exact scoped candidate answer: ${answer}`;
+        // The page's last question may be one already answered; the ones queued before it still park the
+        // application, and the next visit is handed this answer again.
+        const queued = answer !== null && last ? nextQueuedQuestion(job.id) : null;
+        if (answer !== null && !queued) return `Exact scoped candidate answer: ${answer}`;
         if (!ownsFill(rt, session)) throw new Error("stale fill worker");
+        // A page that has just moved on fails the checkpoint: park at the last valid one rather than return an
+        // error, since the queued questions are cleared when the application's next worker starts.
+        if (queued) return parkFill(rt, session, queued, await checkpointFrom(rt, session, args).catch(() => session.checkpoint));
         queueQuestion(job.id, input);
-        if (args["more"] === true)
+        if (!last)
           return "Recorded. Leave this field blank, fill everything else you can on this page, and ask its other unknown questions; the last one without `more` parks the application on all of them.";
         return parkFill(rt, session, nextQueuedQuestion(job.id) ?? input, await checkpointFrom(rt, session, args));
       },
@@ -286,12 +333,17 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         requires: { type: "string", enum: Object.keys(SKIPPED_FOR), description: SKIP_GUIDE },
         note: S.str("The required field's label and the posting or form text that makes it required, or what the site showed"),
       }),
-      handler: args => {
+      handler: async args => {
         const requires = arg.oneOf(args, "requires", Object.keys(SKIPPED_FOR) as (keyof typeof SKIPPED_FOR)[]);
         const refused = fillPhase(job.id) === "submitting" && SKIPPED_AFTER_SUBMIT.includes(requires);
         if (isVerification || (isSubmitting(job.id) && !refused)) return "ERROR: an authorized or ambiguous submission cannot be skipped; report it as usual.";
+        // Lever is where the application is now, not where it once was.
+        if (requires === "hcaptcha" && ![job.url, ...(await tabUrls())].some(onLever))
+          return 'ERROR: requires "hcaptcha" is only for a form on jobs.lever.co. A CAPTCHA anywhere else that rejected every honest attempt is a block: call need_manual with cause "blocked" and what the challenge showed.';
         if (requires === "cover_letter" && config.coverLetters === "draft") return "ERROR: draft the letter with cover_letter instead of skipping.";
         const skipped = db.transaction(() => {
+          // The tab list was awaited above: this session may no longer own the application.
+          if (!ownsFill(rt, session)) return false;
           if (!moveJob(job.id, "filling", to.skipped(`requires ${SKIPPED_FOR[requires]}: ${arg.str(args, "note")}`), { quiet: true })) return false;
           cancelJobGates(job.id);
           resetFillPhase(job.id);

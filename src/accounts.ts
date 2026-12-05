@@ -95,6 +95,14 @@ export function normalizeTenantDomain(urlOrDomain: string): string {
   return `${hostname}${portSuffix}`;
 }
 
+// The query parameter that names the employer on a host whose tenant is given there (SuccessFactors'
+// company=), as "?param=value"; "" for any other URL.
+export function tenantQuery(url: URL): string {
+  const param = QUERY_TENANT_HOSTS.find(([host]) => host.test(url.hostname.toLowerCase()))?.[1];
+  const entry = [...url.searchParams].find(([key, value]) => key.toLowerCase() === param && value.trim());
+  return entry ? `?${new URLSearchParams([entry]).toString()}` : "";
+}
+
 export interface PasswordRule {
   min?: number;
   max?: number;
