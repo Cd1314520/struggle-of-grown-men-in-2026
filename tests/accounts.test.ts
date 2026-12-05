@@ -1,17 +1,31 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { rejects } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
-import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS } from "../src/schema";
+import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS, plainPasswordBackup } from "../src/schema";
+import * as research from "../scripts/research-gmail";
+
+// Most cases start child processes (one per restart, or a DPAPI call through PowerShell): more than 5 s on a busy machine.
+setDefaultTimeout(30_000);
 
 const prelude = `
 import assert from "node:assert/strict";
 import { db } from ${JSON.stringify(join(import.meta.dir, "../src/db.ts"))};
-import { finishPasswordReset, resolveAccount, startPasswordReset } from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
+import * as accounts from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
 import { decryptPassword, encryptPassword } from ${JSON.stringify(join(import.meta.dir, "../src/account-crypto.ts"))};
+const resolveAccount = (domain, mailbox, allowCreate, rule = {}) => accounts.resolveAccount(domain, mailbox, allowCreate, rule, db);
+const startPasswordReset = (domain, password) => accounts.startPasswordReset(domain, password, db);
+const finishPasswordReset = (domain, candidate, mailbox) => accounts.finishPasswordReset(domain, candidate, mailbox, db);
+// Registers and confirms at once, as when the site accepts the sign-up.
+const register = (domain, mailbox = "app@example.com", rule = {}) => {
+  const result = JSON.parse(resolveAccount(domain, mailbox, true, rule));
+  if (result.candidate) assert.equal(JSON.parse(finishPasswordReset(accounts.normalizeTenantDomain(domain), result.candidate, mailbox)).saved, true);
+  return result;
+};
 `;
 
 // Each body runs in a process of its own on the same data folder, so a later one sees only what was saved.
@@ -21,7 +35,7 @@ function scenario(...bodies: string[]) {
     for (const body of bodies) {
       const child = Bun.spawnSync([process.execPath, "--eval", prelude + body + "\ndb.close();"], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, AUTO_APPLY_DATA: dir, ACCOUNTS_KEY: "" },
+        env: { ...process.env, AUTO_APPLY_DATA: dir },
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -73,22 +87,43 @@ describe("account resolution behavioral semantics", () => {
   `);
   });
 
-  it("creates and persists credentials only when allowCreate is true and mailbox is provided", () => {
-    scenario(`
+  it("keeps a first registration pending until the site confirms it, and stores it only then", () => {
+    scenario(
+      `
     const noMailbox = JSON.parse(await resolveAccount("acrisure.wd5.myworkdayjobs.com", "", true));
     assert.equal(noMailbox.existing, false);
     assert.equal(noMailbox.error, "no_mailbox");
 
     const created = JSON.parse(await resolveAccount("acrisure.wd5.myworkdayjobs.com", "app@example.com", true));
     assert.equal(created.existing, false);
+    assert.equal(created.saved, false);
     assert.equal(created.email, "app@example.com");
     assert.ok(typeof created.password === "string" && created.password.length === 16);
+    assert.match(created.candidate, /^[0-9a-f]{16}$/);
+    assert.match(created.note, /password_reset_done/);
+    assert.equal(db.query("SELECT COUNT(*) AS c FROM accounts").get().c, 0, "nothing is the login before the site confirms");
+    await Bun.write(process.env.AUTO_APPLY_DATA + "/created.json", JSON.stringify(created));
+  `,
+      `
+    const created = JSON.parse(await Bun.file(process.env.AUTO_APPLY_DATA + "/created.json").text());
+    const lookup = JSON.parse(resolveAccount("acrisure.wd5.myworkdayjobs.com", "", false));
+    assert.equal(lookup.existing, false);
+    assert.equal(lookup.error, "no_account_found", "a sign-up the site never confirmed is not a login");
+    assert.equal(lookup.pending_password, created.password);
+    assert.equal(lookup.pending_candidate, created.candidate);
+    const again = JSON.parse(resolveAccount("acrisure.wd5.myworkdayjobs.com", "app@example.com", true));
+    assert.equal(again.password, created.password, "an interrupted sign-up finishes with the same password");
+    assert.equal(again.candidate, created.candidate);
 
+    assert.equal(JSON.parse(finishPasswordReset("acrisure.wd5.myworkdayjobs.com", created.candidate, "app@example.com")).saved, true);
     const row = db.query("SELECT email, password FROM accounts WHERE domain = ?").get("acrisure.wd5.myworkdayjobs.com");
-    assert.ok(row !== null);
     assert.equal(row.email, "app@example.com");
     assert.equal(decryptPassword(row.password, "acrisure"), created.password);
-  `);
+    const stored = JSON.parse(resolveAccount("acrisure.wd5.myworkdayjobs.com", "", false));
+    assert.equal(stored.existing, true);
+    assert.equal(stored.pending_password, undefined);
+  `,
+    );
   });
 
   it("fits a new password to the site's stated limits, and offers a pending one only when the stored one breaks them", () => {
@@ -118,7 +153,7 @@ describe("account resolution behavioral semantics", () => {
 
   it("reuses existing stored credentials and refuses to overwrite known accounts even when allowCreate is true", () => {
     scenario(`
-    const initial = JSON.parse(await resolveAccount("careers.rei.com", "app@example.com", true));
+    const initial = register("careers.rei.com");
     assert.equal(initial.existing, false);
     const password = initial.password;
 
@@ -139,14 +174,14 @@ describe("account resolution behavioral semantics", () => {
 
   it("strictly isolates credentials across different tenants on multi-tenant SaaS and Workday platforms", () => {
     scenario(`
-    const acrisure = JSON.parse(await resolveAccount("https://acrisure.wd5.myworkdayjobs.com/en-US/careers/job/1", "app@example.com", true));
+    const acrisure = register("https://acrisure.wd5.myworkdayjobs.com/en-US/careers/job/1");
     assert.equal(acrisure.existing, false);
 
     const amerisure = JSON.parse(await resolveAccount("amerisure.wd5.myworkdayjobs.com", "app@example.com", false));
     assert.equal(amerisure.existing, false);
     assert.equal(amerisure.error, "no_account_found");
 
-    const airbnb = JSON.parse(await resolveAccount("https://boards.greenhouse.io/airbnb/jobs/100", "app@example.com", true));
+    const airbnb = register("https://boards.greenhouse.io/airbnb/jobs/100");
     assert.equal(airbnb.existing, false);
 
     const stripe = JSON.parse(await resolveAccount("https://boards.greenhouse.io/stripe/jobs/200", "app@example.com", false));
@@ -164,7 +199,7 @@ describe("account resolution behavioral semantics", () => {
 describe("tenants named in the path or query of shared ATS hosts", () => {
   it("keeps UKG, SuccessFactors, myworkdaysite, BrassRing and JobDiva employers apart", () => {
     scenario(`
-    const create = (d) => JSON.parse(resolveAccount(d, "app@example.com", true));
+    const create = (d) => register(d);
     const look = (d) => JSON.parse(resolveAccount(d, "app@example.com", false));
 
     const miso = create("https://recruiting.ultipro.com/MID1029MISO/JobBoard/362b/OpportunityDetail?opportunityId=ef6b");
@@ -191,12 +226,17 @@ describe("tenants named in the path or query of shared ATS hosts", () => {
   });
 });
 
+interface Login {
+  password: string;
+  candidate: string;
+}
+
 describe("password resets survive a restart", () => {
   it("keeps the reset password in the database, shows it with get_account, and saves it after a restart", () => {
     scenario(
       `
-    const created = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true));
-    startPasswordReset("acme.wd5.myworkdayjobs.com", "Reset-pass-1aA1!");
+    const created = register("acme.wd5.myworkdayjobs.com");
+    assert.match(startPasswordReset("acme.wd5.myworkdayjobs.com", "Reset-pass-1aA1!"), /^[0-9a-f]{16}$/, "the round's candidate");
     startPasswordReset("other.wd1.myworkdayjobs.com", "Reset-pass-2aA1!");
     assert.equal(JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false)).password, created.password, "the login is unchanged until confirmed");
   `,
@@ -211,7 +251,7 @@ describe("password resets survive a restart", () => {
     assert.equal(unknown.error, "no_account_found");
     assert.equal(unknown.pending_password, "Reset-pass-2aA1!", "a reset on a site with no stored login is shown too");
 
-    assert.deepEqual(JSON.parse(finishPasswordReset("acme.wd5.myworkdayjobs.com", "app@example.com")), {
+    assert.deepEqual(JSON.parse(finishPasswordReset("acme.wd5.myworkdayjobs.com", before.pending_candidate, "app@example.com")), {
       saved: true,
       domain: "acme.wd5.myworkdayjobs.com",
       email: "app@example.com",
@@ -219,24 +259,36 @@ describe("password resets survive a restart", () => {
     const after = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false));
     assert.equal(after.password, "Reset-pass-1aA1!");
     assert.equal(after.pending_password, undefined);
-    assert.equal(finishPasswordReset("acme.wd5.myworkdayjobs.com", "app@example.com"), null, "a reset is saved once");
-    assert.equal(finishPasswordReset("nothing.wd1.myworkdayjobs.com", "app@example.com"), null);
+    assert.equal(finishPasswordReset("acme.wd5.myworkdayjobs.com", before.pending_candidate, "app@example.com"), null, "a reset is saved once");
+    assert.equal(finishPasswordReset("nothing.wd1.myworkdayjobs.com", before.pending_candidate, "app@example.com"), null);
   `,
     );
   });
 
   it("does the same for the research accounts through the MCP server, across two server processes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "auto-apply-research-accounts-"));
-    // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
-    const session = async (calls: [string, Record<string, unknown>][]) => {
-      const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
-      const child = Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
+    // A job database newer than this code: the research tools must not open it, let alone migrate it.
+    const appDb = connectDatabase(join(dir, "app.db"), "create");
+    appDb.run("PRAGMA user_version = 999");
+    appDb.close();
+    const appVersion = () => {
+      const db = connectDatabase(join(dir, "app.db"), "readonly");
+      const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+      db.close();
+      return version;
+    };
+    const spawn = (input: string, env: Record<string, string | undefined>) =>
+      Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, AUTO_APPLY_DATA: dir, RESEARCH_ACCOUNT_EMAIL: "research@example.com" },
-        stdin: new Blob([input.join("\n") + "\n"]),
+        env: { ...process.env, AUTO_APPLY_DATA: dir, ...env },
+        stdin: new Blob([input]),
         stdout: "pipe",
         stderr: "pipe",
       });
+    // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
+    const session = async (calls: [string, Record<string, unknown>][]) => {
+      const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
+      const child = spawn(input.join("\n") + "\n", { RESEARCH_ACCOUNT_EMAIL: "research@example.com" });
       const out = await new Response(child.stdout).text();
       expect(await child.exited).toBe(0);
       return out
@@ -245,26 +297,36 @@ describe("password resets survive a restart", () => {
         .map(line => (JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "");
     };
     try {
-      const [created, reset] = await session([
+      const noMailbox = spawn("", { RESEARCH_ACCOUNT_EMAIL: "" });
+      expect(await noMailbox.exited).not.toBe(0);
+      expect(await new Response(noMailbox.stderr).text()).toMatch(/RESEARCH_ACCOUNT_EMAIL/);
+
+      const [created, confirmed, reset] = await session([
         ["get_account", { domain: "reddit.com", register: true }],
+        ["password_reset_done", { domain: "reddit.com", candidate: "0123456789abcdef" }],
         ["reset_password", { domain: "www.reddit.com" }],
       ]);
-      const oldPassword = (JSON.parse(created ?? "") as { password: string }).password;
-      const newPassword = (JSON.parse(reset ?? "") as { password: string }).password;
-      expect(newPassword).not.toBe(oldPassword);
+      const first = JSON.parse(created ?? "") as Login;
+      expect(JSON.parse(confirmed ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      const [registered] = await session([["password_reset_done", { domain: "reddit.com", candidate: first.candidate }]]);
+      // The reset replaced the sign-up's candidate: confirming the sign-up must not save the reset's password.
+      expect(JSON.parse(registered ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      const fresh = JSON.parse(reset ?? "") as Login;
+      expect(fresh.password).not.toBe(first.password);
 
       const [before, done, after, again] = await session([
         ["get_account", { domain: "reddit.com" }],
-        ["password_reset_done", { domain: "reddit.com" }],
+        ["password_reset_done", { domain: "reddit.com", candidate: fresh.candidate }],
         ["get_account", { domain: "reddit.com" }],
-        ["password_reset_done", { domain: "reddit.com" }],
+        ["password_reset_done", { domain: "reddit.com", candidate: fresh.candidate }],
       ]);
-      expect(JSON.parse(before ?? "")).toMatchObject({ password: oldPassword, pending_password: newPassword });
+      expect(JSON.parse(before ?? "")).toMatchObject({ existing: false, pending_password: fresh.password, pending_candidate: fresh.candidate });
       expect(JSON.parse(done ?? "")).toEqual({ saved: true, domain: "reddit.com", email: "research@example.com" });
       const saved = JSON.parse(after ?? "") as Record<string, unknown>;
-      expect(saved["password"]).toBe(newPassword);
+      expect(saved["password"]).toBe(fresh.password);
       expect(saved["pending_password"]).toBeUndefined();
       expect(again).toMatch(/call reset_password/);
+      expect(appVersion()).toBe(999);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -297,7 +359,7 @@ describe("a registration with new length limits never overwrites the stored logi
     assert.match(lookup.pending_note, /password_reset_done/);
 
     // The site confirms the sign-up: only now does the new password become the login.
-    assert.deepEqual(JSON.parse(finishPasswordReset("ok.wd1.myworkdayjobs.com", "app@example.com")), { saved: true, domain: "ok.wd1.myworkdayjobs.com", email: "app@example.com" });
+    assert.deepEqual(JSON.parse(finishPasswordReset("ok.wd1.myworkdayjobs.com", offered.candidate, "app@example.com")), { saved: true, domain: "ok.wd1.myworkdayjobs.com", email: "app@example.com" });
     assert.equal(stored("ok.wd1.myworkdayjobs.com"), offered.password);
     assert.equal(JSON.parse(resolveAccount("ok.wd1.myworkdayjobs.com", "", false)).pending_password, undefined);
 
@@ -335,7 +397,7 @@ describe("a registration with new length limits never overwrites the stored logi
       expect(offered["password"]).not.toBe(OLD);
       expect(stored()).toBe(OLD);
       expect(JSON.parse(resolveAccount("x.com", "", false, {}, store))).toMatchObject({ password: OLD, pending_password: offered["password"] });
-      finishPasswordReset("x.com", "r@example.com", store);
+      finishPasswordReset("x.com", offered["candidate"] as string, "r@example.com", store);
       expect(stored()).toBe(offered["password"] as string);
 
       const failed = JSON.parse(resolveAccount("reddit.com", "r@example.com", true, { max: 16 }, store)) as Record<string, unknown>;
@@ -370,17 +432,17 @@ describe("passwords are encrypted at rest", () => {
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
-    expect(message).toMatch(/Cannot decrypt the stored password for acme\.example: the key \(ACCOUNTS_KEY or data\/accounts\.key\)/);
+    expect(message).toMatch(/Cannot decrypt the stored password for acme\.example: the key \(AUTO_APPLY_SECRET_KEY or .*secret-key\.dpapi\)/);
     expect(message).not.toContain("Hunter2");
     expect(() => decryptPassword(a.slice(0, 12), "acme.example", k)).toThrow(/Cannot decrypt/);
-    expect(() => decryptPassword("plain-text", "acme.example", k)).toThrow(/not encrypted/);
+    expect(decryptPassword("plain-text", "acme.example", k)).toBe("plain-text"); // a value stored before encryption still reads
   });
 
-  it("keeps only ciphertext in the columns and the file, makes the key file, and reads the plain value back", () => {
+  it("keeps only ciphertext in the columns and the file, no key in the data folder, and reads the plain value back", () => {
     scenario(`
     const { readFileSync, existsSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const created = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true));
+    const created = register("acme.wd5.myworkdayjobs.com");
     startPasswordReset("acme.wd5.myworkdayjobs.com", "Reset-secret-9aA1!");
     const row = db.query("SELECT password FROM accounts WHERE domain = 'acme.wd5.myworkdayjobs.com'").get();
     assert.ok(row.password.startsWith("enc1:"));
@@ -391,7 +453,8 @@ describe("passwords are encrypted at rest", () => {
     const back = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false));
     assert.equal(back.password, created.password);
     assert.equal(back.pending_password, "Reset-secret-9aA1!");
-    assert.ok(existsSync(join(process.env.AUTO_APPLY_DATA, "accounts.key")));
+    const { readdirSync } = await import("node:fs");
+    assert.deepEqual(readdirSync(process.env.AUTO_APPLY_DATA).filter(f => /key/i.test(f)), [], "the key is never kept beside the databases");
     const events = JSON.stringify(db.query("SELECT * FROM events").all());
     assert.ok(!events.includes(created.password) && !events.includes("Reset-secret"));
     db.run("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -402,9 +465,9 @@ describe("passwords are encrypted at rest", () => {
 
   it("refuses to read the passwords under a different key", () => {
     scenario(
-      `resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true);`,
+      `register("acme.wd5.myworkdayjobs.com");`,
       `
-    process.env.ACCOUNTS_KEY = "${"ab".repeat(32)}";
+    process.env.AUTO_APPLY_SECRET_KEY = "${"ab".repeat(32)}";
     assert.throws(() => resolveAccount("acme.wd5.myworkdayjobs.com", "", false), /Cannot decrypt the stored password for acme\\.wd5\\.myworkdayjobs\\.com/);
   `,
     );
@@ -471,6 +534,205 @@ describe("passwords are encrypted at rest", () => {
       backup.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Key tests run in a process of their own with no AUTO_APPLY_SECRET_KEY and a temporary %APPDATA%, so the
+// owner's DPAPI key is never read or written.
+function keyScenario(...bodies: string[]) {
+  const root = mkdtempSync(join(tmpdir(), "auto-apply-key-"));
+  const data = join(root, "data");
+  const appdata = join(root, "appdata");
+  mkdirSync(data);
+  mkdirSync(appdata);
+  const head = `
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { accountsKey, encryptPassword, secretKeyPath } from ${JSON.stringify(join(import.meta.dir, "../src/account-crypto.ts"))};
+import { finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
+const DATA = process.env.AUTO_APPLY_DATA;
+`;
+  return {
+    data,
+    run() {
+      try {
+        for (const body of bodies) {
+          const child = Bun.spawnSync([process.execPath, "--eval", head + body], {
+            cwd: join(import.meta.dir, ".."),
+            env: { ...process.env, AUTO_APPLY_DATA: data, AUTO_APPLY_SECRET_KEY: "", APPDATA: appdata },
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          if (child.exitCode !== 0) throw new Error(`Scenario failed (${child.exitCode}):\n${child.stdout.toString()}\n${child.stderr.toString()}`);
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  };
+}
+
+describe("the password key", () => {
+  const windows = process.platform === "win32";
+
+  it.skipIf(!windows)("moves data/accounts.key into a DPAPI-protected file outside data/, and reads it back in a new process", () => {
+    const legacy = randomBytes(32);
+    const s = keyScenario(
+      `
+    const key = accountsKey();
+    assert.equal(key.toString("hex"), ${JSON.stringify(legacy.toString("hex"))});
+    assert.ok(secretKeyPath().startsWith(process.env.APPDATA), "kept in %APPDATA%, not beside the databases");
+    assert.ok(!existsSync(DATA + "/accounts.key"), "the plain key file is gone");
+    const blob = readFileSync(secretKeyPath());
+    assert.ok(!blob.includes(key), "the file holds DPAPI output, not the key");
+    for (const text of [key.toString("hex"), key.toString("base64")]) assert.ok(!blob.toString("latin1").includes(text));
+  `,
+      `assert.equal(accountsKey().toString("hex"), ${JSON.stringify(legacy.toString("hex"))}, "a new process unprotects the same key");`,
+    );
+    writeFileSync(join(s.data, "accounts.key"), legacy.toString("base64") + "\n");
+    s.run();
+  });
+
+  it.skipIf(!windows)("makes a new key in %APPDATA% only while no database holds an encrypted password", () => {
+    keyScenario(`
+    const store = researchAccountStore(DATA + "/research-accounts.db");
+    const made = JSON.parse(resolveAccount("x.com", "r@example.com", true, {}, store));
+    assert.ok(existsSync(secretKeyPath()));
+    assert.deepEqual(readdirSync(DATA).filter(f => !f.startsWith("research-accounts.db")), []);
+    assert.equal(JSON.parse(resolveAccount("x.com", "", false, {}, store)).pending_password, made.password);
+  `).run();
+  });
+
+  it("refuses to read or write when the key is missing but the database holds ciphertext, and never makes a new one", () => {
+    keyScenario(`
+    const store = researchAccountStore(DATA + "/research-accounts.db");
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    store.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword("Old-login-aA1!", lost));
+    store.query("INSERT INTO password_resets (domain, password) VALUES ('x.com', ?)").run(encryptPassword("Old-pending-aA1!", lost));
+    const rows = () => store.query("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
+    const before = rows();
+    assert.throws(() => resolveAccount("x.com", "", false, {}, store), /no new key is made/i);
+    assert.throws(() => startPasswordReset("x.com", "New-pass-aA1!", store), /no new key is made/i);
+    assert.throws(() => resolveAccount("reddit.com", "r@example.com", true, {}, store), /no new key is made/i);
+    assert.deepEqual(rows(), before, "nothing was overwritten");
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+  `).run();
+  });
+
+  it("never overwrites a stored value the current key cannot read", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-wrong-key-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    try {
+      const other = randomBytes(32);
+      store.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword("Old-login-aA1!", other));
+      store.query("INSERT INTO password_resets (domain, password) VALUES ('x.com', ?)").run(encryptPassword("Old-pending-aA1!", other));
+      const rows = () => store.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
+      const before = rows();
+      expect(() => startPasswordReset("x.com", "New-pass-aA1!", store)).toThrow(/Cannot decrypt/);
+      expect(rows()).toEqual(before);
+
+      store.run("DELETE FROM password_resets");
+      const candidate = startPasswordReset("x.com", "New-pass-aA1!", store);
+      expect(() => finishPasswordReset("x.com", candidate, "r@example.com", store)).toThrow(/Cannot decrypt/);
+      expect(rows()[0]).toEqual(before[0]);
+      expect(rows()).toHaveLength(2);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("still reads a login stored before encryption", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-plain-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    try {
+      store.run("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', 'plain-login-aA1!')");
+      expect(JSON.parse(resolveAccount("x.com", "", false, {}, store))).toMatchObject({ existing: true, password: "plain-login-aA1!" });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("password_reset_done confirms only the candidate its round was given", () => {
+  it("refuses another round's candidate, so a later reset or registration is never saved by an earlier confirmation", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const login = () => (JSON.parse(resolveAccount("x.com", "", false, {}, store)) as { password?: string }).password;
+    const finish = (candidate: string) => JSON.parse(finishPasswordReset("x.com", candidate, "r@example.com", store) ?? "null") as Record<string, unknown>;
+    try {
+      const signUp = JSON.parse(resolveAccount("x.com", "r@example.com", true, {}, store)) as { password: string; candidate: string };
+      expect(finish(signUp.candidate)).toMatchObject({ saved: true });
+
+      // Round one's reset took effect on the site; round two then started another reset.
+      const one = startPasswordReset("x.com", "Round-one-pass-aA1!", store);
+      const two = startPasswordReset("x.com", "Round-two-pass-aA1!", store);
+      expect(one).not.toBe(two);
+      const refused = finish(one);
+      expect(refused).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(refused["message"]).toMatch(/reset_password/);
+      expect(login()).toBe(signUp.password);
+      expect(JSON.parse(resolveAccount("x.com", "", false, {}, store))).toMatchObject({ pending_password: "Round-two-pass-aA1!", pending_candidate: two });
+      expect(finish(two)).toMatchObject({ saved: true });
+      expect(login()).toBe("Round-two-pass-aA1!");
+
+      // A registration with new limits replaces a reset's candidate: the reset's confirmation is refused.
+      const three = startPasswordReset("x.com", "Round-three-long-pass-aA1!", store);
+      const register = JSON.parse(resolveAccount("x.com", "r@example.com", true, { max: 12 }, store)) as { password: string; candidate: string };
+      expect(register.password).toHaveLength(12);
+      expect(finish(three)).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(login()).toBe("Round-two-pass-aA1!");
+      expect(finish(register.candidate)).toMatchObject({ saved: true });
+      expect(login()).toBe(register.password);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("upgrade backups", () => {
+  it("replaces a half-written backup left by an interrupted upgrade, and names the backup that holds plain passwords", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-backup-"));
+    const path = join(dir, "app.db");
+    const old = connectDatabase(path, "create");
+    try {
+      migrate(old, MIGRATIONS.slice(0, 15));
+      old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
+      writeFileSync(backupPath(path, 15), "SQLite format 3\0 cut short");
+      const applied = migrate(old);
+      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords"]);
+      const backup = connectDatabase(backupPath(path, 15), "readonly");
+      expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
+      backup.close();
+      expect(readdirSync(dir).filter(f => f.endsWith(".tmp"))).toEqual([]);
+      expect(plainPasswordBackup(path, applied)).toBe(backupPath(path, 15));
+      expect(plainPasswordBackup(path, [])).toBeNull();
+    } finally {
+      old.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("research mailbox token", () => {
+  it("refuses a token saved for another address than RESEARCH_ACCOUNT_EMAIL", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "new-research@example.com";
+    try {
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "r", access: "a", exp: Date.now() + 3_600_000, address: "old-research@example.com" }));
+      await rejects(research.searchPage("from:x"), /old-research@example\.com[\s\S]*new-research@example\.com[\s\S]*research-gmail-auth/);
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "r", access: "a", exp: Date.now() + 3_600_000 }));
+      await rejects(research.read("1"), /research-gmail-auth/);
+      delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      await rejects(research.read("1"), /RESEARCH_ACCOUNT_EMAIL/);
+    } finally {
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
     }
   });
 });

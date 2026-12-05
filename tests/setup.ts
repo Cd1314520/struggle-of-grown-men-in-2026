@@ -1,4 +1,5 @@
 import { afterAll } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +16,8 @@ process.env["AUTO_APPLY_RESUME_DIR"] = join(dir, "resume");
 // Never the owner's config.local.yml: the scenarios run in child processes, which read it (their own
 // feeds and boards would reach the network), and a test that saves a setting would write to it.
 process.env["AUTO_APPLY_LOCAL_CONFIG"] = join(dir, "config.local.yml");
+// A key of the run's own for the account passwords, so no test reaches the owner's DPAPI key in %APPDATA%.
+process.env["AUTO_APPLY_SECRET_KEY"] = randomBytes(32).toString("hex");
 afterAll(() => {
   try {
     rmSync(dir, { recursive: true, force: true });

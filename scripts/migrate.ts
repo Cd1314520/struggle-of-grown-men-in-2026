@@ -2,7 +2,7 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { MIGRATIONS, SCHEMA_VERSION, openDatabase, schemaVersion } from "../src/schema";
+import { MIGRATIONS, SCHEMA_VERSION, openDatabase, plainBackupWarning, plainPasswordBackup, schemaVersion } from "../src/schema";
 
 export interface MigrationReport {
   path: string;
@@ -44,6 +44,11 @@ export function runMigrate(options: { dbPath: string; status?: boolean; silent?:
     db.close();
   }
   say(`${dbPath}: upgraded schema version ${from} -> ${to}; applied: ${pending.join(", ")}`);
+  const plainBackup = plainPasswordBackup(
+    dbPath,
+    MIGRATIONS.filter(m => m.version > from && m.version <= to),
+  );
+  if (plainBackup) say(plainBackupWarning(plainBackup));
   return { path: dbPath, from, to, pending, applied: true };
 }
 
