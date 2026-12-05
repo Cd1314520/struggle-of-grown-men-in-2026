@@ -31,12 +31,12 @@ function job(status: string, extra: { resume_sha?: string; submitted_at?: string
   );
   return id;
 }
-async function act(id: number, action: string, text = "", headers: Record<string, string> = {}, base = BASE) {
+async function act(id: number, action: string, text = "", headers: Record<string, string> = {}, base = BASE, extra: Record<string, unknown> = {}) {
   const res = await handle(
     new Request(`${base}/api/jobs/${id}/action`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
-      body: JSON.stringify({ action, text }),
+      body: JSON.stringify({ action, text, ...extra }),
     }),
   );
   return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: string } };
@@ -143,6 +143,22 @@ if (scenario === "action-guards") {
   await allowed({ origin: "http://localhost:9999", "sec-fetch-site": "same-origin" }, "http://localhost:9999");
   await allowed({});
   assert.equal((await handle(new Request(`${BASE}/api/state`))).status, 200);
+} else if (scenario === "stale-approval") {
+  // Tab A opens the review; tab B asks for a new resume, which comes back for review.
+  const id = job("awaiting_approval");
+  db.run("UPDATE jobs SET updated_at = '2026-12-01 10:00:00' WHERE id = ?", [id]);
+  const seenByA = getJob(id)?.updated_at;
+  assert.equal((await act(id, "redo", "lead with the data work")).status, 200);
+  db.run("UPDATE jobs SET status = 'awaiting_approval', updated_at = '2026-12-01 10:05:00' WHERE id = ?", [id]);
+  const stale = await act(id, "approve", "", {}, BASE, { seen: seenByA });
+  assert.equal(stale.status, 409, "tab A's stale approve is refused");
+  assert.match(stale.body.error ?? "", /resume has changed/);
+  assert.equal(statusOf(id), "awaiting_approval", "a refused approve changes nothing");
+  assert.equal(getJob(id)?.approved_by ?? null, null);
+  const seenNow = getJob(id)?.updated_at;
+  assert.equal((await act(id, "approve", "", {}, BASE, { seen: seenNow })).status, 200, "approving the version on screen works");
+  assert.equal(statusOf(id), "approved");
+  assert.equal(getJob(id)?.approved_by, "user");
 } else if (scenario === "add-posting") {
   const add = async (url: string) => {
     const res = await handle(
