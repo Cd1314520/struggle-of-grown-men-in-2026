@@ -844,10 +844,11 @@ describe("where SQL lives", () => {
   it("never splices a value into a SQL template", async () => {
     // Looks at every template literal that starts like SQL, wherever it is used, so a statement built
     // in a variable first is seen too. It cannot see SQL assembled with + or held in plain strings.
-    // The only text ever spliced in: a checked column list, a migration's own column definition, and
-    // three PRAGMA values, none of which SQLite can take as parameters.
+    // The only text ever spliced in: two column lists (one checked, one read from the table itself), a
+    // migration's own column definition, and three PRAGMA values, none of which SQLite can take as parameters.
     const allowed = new Set([
       "src/db.ts ${sets}",
+      "src/db.ts ${lightColumns}",
       "src/schema.ts ${definition}",
       "src/schema.ts ${next.version}",
       "src/schema.ts ${version - 1}",

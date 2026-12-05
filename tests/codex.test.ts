@@ -223,14 +223,20 @@ describe("codexBinary", () => {
   });
 
   // The PATH shim Chris added on 2026-11-26 made every scan and triage fail with "cmd.exe special character".
-  it.if(process.platform === "win32")("never starts a .cmd or .bat, whatever the PATH holds", () => {
-    const saved = process.env["AUTO_APPLY_CODEX"];
-    delete process.env["AUTO_APPLY_CODEX"];
-    try {
-      const bin = codexBinary();
-      if (bin) expect(isBatchFile(bin[0] ?? "")).toBe(false);
-    } finally {
-      if (saved !== undefined) process.env["AUTO_APPLY_CODEX"] = saved;
-    }
-  });
+  // It searches this machine for the real app, which takes over 5 s here: the default timeout failed it
+  // on every run, and with it every commit.
+  it.if(process.platform === "win32")(
+    "never starts a .cmd or .bat, whatever the PATH holds",
+    () => {
+      const saved = process.env["AUTO_APPLY_CODEX"];
+      delete process.env["AUTO_APPLY_CODEX"];
+      try {
+        const bin = codexBinary();
+        if (bin) expect(isBatchFile(bin[0] ?? "")).toBe(false);
+      } finally {
+        if (saved !== undefined) process.env["AUTO_APPLY_CODEX"] = saved;
+      }
+    },
+    30_000,
+  );
 });

@@ -330,34 +330,57 @@ function prepare(j: Twinnable): Prepared {
 }
 const textOf = (p: Prepared) => (p.text ??= shingles(p.description ?? ""));
 
+// An employer's jobs without their descriptions, which are most of a row's bytes and which matching only
+// reads for the few titles close enough to compare bodies (descriptionOf). An employer with thousands of
+// postings made every new posting, and every duplicate sweep, read hundreds of megabytes.
+const light = new WeakSet<object>();
+let lightColumns: string | null = null;
+export function lightJobsOf(key: string): Job[] {
+  lightColumns ??= db
+    .query<{ name: string }, []>("PRAGMA table_info(jobs)")
+    .all()
+    .map(c => (c.name === "description" ? "NULL AS description" : c.name))
+    .join(", ");
+  const rows = db.query<Job, [string]>(`SELECT ${lightColumns} FROM jobs WHERE company_key = ? ORDER BY id`).all(key);
+  for (const r of rows) light.add(r);
+  return rows;
+}
+function descriptionOf(j: Twinnable): string | null {
+  if (!light.has(j) || !("id" in j) || typeof j.id !== "number") return j.description;
+  light.delete(j);
+  j.description = db.query<{ description: string | null }, [number]>("SELECT description FROM jobs WHERE id = ?").get(j.id)?.description ?? null;
+  return j.description;
+}
+
 // The existing job this posting duplicates, if any.
 // The title a posting added by hand without one gets. Two of them say nothing about being the same role.
 export const UNTITLED = "(untitled posting)";
 export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
   if (j.title === UNTITLED) return null;
   const term = termOf(j.title);
-  const pool = candidates ?? db.query<Job, [string]>("SELECT * FROM jobs WHERE company_key = ? ORDER BY id").all(companyKey(j.company));
+  const pool = candidates ?? lightJobsOf(companyKey(j.company));
   if (!pool.length) return null;
   const mine = prepare(j);
   const tokens = mine.tokens;
+  // A twin found in a pool read here comes back whole: the caller may use any of its columns.
+  const found = (c: Job) => (candidates ? c : (getJob(c.id) ?? c));
   for (const c of pool) {
     if (c.title === UNTITLED) continue;
     const theirTerm = term && termOf(c.title);
     if (theirTerm && theirTerm !== term) continue;
-    const other = prepare(c);
-    const theirs = other.tokens;
-    if (other.key === mine.key) return c;
+    const theirs = prepare(c).tokens;
+    if (prepare(c).key === mine.key) return found(c);
     const overlap = jaccard(tokens, theirs);
     if (overlap < 0.5) continue;
     const differing = [...tokens].filter(t => !theirs.has(t)).concat([...theirs].filter(t => !tokens.has(t)));
     if (differing.some(t => LEVEL.has(t))) continue; // "Engineer 1" and "Engineer 2" are different jobs
     // Close titles: accept unless both bodies are there to compare and they disagree.
     // Related titles: only when the body text is nearly identical.
-    if ((j.description ?? "").length <= 400 || (c.description ?? "").length <= 400) {
-      if (overlap >= 0.8) return c;
+    if ((descriptionOf(j) ?? "").length <= 400 || (descriptionOf(c) ?? "").length <= 400) {
+      if (overlap >= 0.8) return found(c);
       continue;
     }
-    if (similarAtLeast(textOf(mine), textOf(other), overlap >= 0.8 ? 0.6 : 0.85)) return c;
+    if (similarAtLeast(textOf(prepare(j)), textOf(prepare(c)), overlap >= 0.8 ? 0.6 : 0.85)) return found(c);
   }
   return null;
 }
@@ -487,47 +510,83 @@ export function relocateJob(job: Job, rawUrl: string, description: string | null
 // Re-keys rows and folds duplicates saved before the current matching rules. Safe to run on every start.
 const DEDUPE_VERSION = "3";
 export function dedupeExisting() {
+  for (const _ of dedupeSweep());
+}
+// The same sweep for the running app: it lets requests through between employers, so a large database
+// does not hold up the start or the API (the sweep took minutes on 300,000 jobs).
+export async function dedupeInBackground() {
+  for (const _ of dedupeSweep()) await Bun.sleep(0);
+}
+const SLICE_MS = 50;
+// Only rows nothing has acted on yet may be folded away; the most advanced row of a set is kept.
+const foldRank = (st: Status) => (st === "skipped" ? 0 : st === "found" ? 1 : st === "held" ? 2 : UNASSESSED.includes(st) ? 3 : 9);
+function* dedupeSweep(): Generator<void> {
   const stale = kvGet("dedupe.version") !== DEDUPE_VERSION;
   const swept = stale ? null : (JSON.parse(kvGet("dedupe.swept") ?? "null") as { id: number; at: string } | null);
   const now = db.query<{ id: number; at: string }, []>("SELECT coalesce(max(id), 0) AS id, datetime('now') AS at FROM jobs").get() ?? { id: 0, at: "" };
-  const unkeyed = stale ? db.query<Job, []>("SELECT * FROM jobs").all() : db.query<Job, []>("SELECT * FROM jobs WHERE company_key IS NULL").all();
-  const rekeyed = new Set<string>();
+  type Keyed = Pick<Job, "id" | "company" | "title">;
+  const unkeyed = (
+    stale ? db.query<Keyed, []>("SELECT id, company, title FROM jobs") : db.query<Keyed, []>("SELECT id, company, title FROM jobs WHERE company_key IS NULL")
+  ).all();
+  // Rows that may have become a twin since the last sweep: new, changed or newly keyed ones. Two rows that
+  // were both there and unchanged at the last sweep were compared then (matching reads only the company,
+  // title and description, and any change to a row stamps updated_at), so only pairs with a changed row
+  // need comparing; a full pass runs when the matching rules change.
+  const changed = new Set<number>();
+  const keys = new Set<string>();
   for (const j of unkeyed) {
     const key = companyKey(j.company);
-    rekeyed.add(key);
+    keys.add(key);
+    changed.add(j.id);
     db.query("UPDATE jobs SET dedupe_key = ?, company_key = ? WHERE id = ?").run(dedupeKey(j.company, j.title), key, j.id);
   }
   kvSet("dedupe.version", DEDUPE_VERSION);
-  // insertJob folds a posting as it arrives, so only employers with a new, changed or newly keyed job since
-  // the last sweep can hold a duplicate; a full pass runs when the matching rules change.
+  if (swept)
+    for (const r of db
+      .query<{ id: number; company_key: string }, [number, string]>("SELECT id, company_key FROM jobs WHERE id > ? OR updated_at >= ?")
+      .all(swept.id, swept.at)) {
+      changed.add(r.id);
+      keys.add(r.company_key);
+    }
   const groups = swept
-    ? db
-        .query<{ company_key: string }, [number, string, string]>(
-          `SELECT company_key FROM jobs WHERE company_key IN (
-             SELECT company_key FROM jobs WHERE id > ? OR updated_at >= ? UNION SELECT value FROM json_each(?)
-           ) GROUP BY company_key HAVING count(*) > 1`,
-        )
-        .all(swept.id, swept.at, JSON.stringify([...rekeyed]))
-    : db.query<{ company_key: string }, []>("SELECT company_key FROM jobs GROUP BY company_key HAVING count(*) > 1").all();
-  // Only rows nothing has acted on yet may be folded away; the most advanced row of a set is kept.
-  const rank = (st: Status) => (st === "skipped" ? 0 : st === "found" ? 1 : st === "held" ? 2 : UNASSESSED.includes(st) ? 3 : 9);
+    ? [...keys]
+    : db
+        .query<{ company_key: string }, []>("SELECT company_key FROM jobs GROUP BY company_key HAVING count(*) > 1")
+        .all()
+        .map(g => g.company_key);
+  const isChanged = (r: Job) => !swept || changed.has(r.id);
+  const statusOf = db.query<{ status: Status }, [number]>("SELECT status FROM jobs WHERE id = ?");
   let merged = 0;
-  for (const g of groups) {
-    const rows = db
-      .query<Job, [string]>("SELECT * FROM jobs WHERE company_key = ?")
-      .all(g.company_key)
-      .sort((a, b) => rank(b.status) - rank(a.status) || a.id - b.id);
+  // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
+  let since = performance.now();
+  const due = () => performance.now() - since > SLICE_MS;
+  for (const key of groups) {
+    if (due()) {
+      yield;
+      since = performance.now();
+    }
+    const rows = lightJobsOf(key).sort((a, b) => foldRank(b.status) - foldRank(a.status) || a.id - b.id);
+    if (rows.length < 2) continue;
     const kept: Job[] = [];
+    const keptChanged: Job[] = [];
     for (const r of rows) {
-      const twin = rank(r.status) === 9 ? null : findTwin(r, kept);
-      if (!twin) {
+      if (due()) {
+        yield;
+        since = performance.now();
+      }
+      const twin = foldRank(r.status) === 9 ? null : findTwin(r, isChanged(r) ? kept : keptChanged);
+      // Between employers the app keeps working, so a row may have moved on since it was read.
+      const current = twin && statusOf.get(r.id)?.status;
+      if (!twin || !current || foldRank(current) === 9 || !statusOf.get(twin.id)) {
         kept.push(r);
+        if (isChanged(r)) keptChanged.push(r);
         continue;
       }
+      const description = descriptionOf(r);
       // Gone before the fold, which may make its URL the one the twin applies through.
       moveSources(r.id, twin.id);
       deleteJob(r.id);
-      fold(twin, r.url, r.source, r.location, r.description);
+      fold(twin, r.url, r.source, r.location, description);
       merged++;
     }
   }
@@ -646,7 +705,9 @@ export const releaseTargetHolds = () =>
     "UPDATE jobs SET status = ?, note = NULL, hold_reason = NULL, updated_at = datetime('now') WHERE status = ? AND hold_reason IN ('triage', 'target') RETURNING id",
   );
 
-export const deferredJobs = () => db.query<Job, []>("SELECT * FROM jobs WHERE deferred_at IS NOT NULL").all();
+// Only a job awaiting approval waits on a deferral (reconsiderDeferred). Reading it by status uses the
+// status index: deferred_at has none, and this runs on every scheduler pump.
+export const deferredJobs = () => db.query<Job, []>("SELECT * FROM jobs WHERE status = 'awaiting_approval' AND deferred_at IS NOT NULL").all();
 
 // ---- status history: written by triggers on jobs (schema.ts), only read here
 
