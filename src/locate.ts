@@ -15,6 +15,9 @@ export const locateSteps = () => config.limits.locateSteps ?? 0;
 // Whether a batch of `jobs` that has taken `steps` has spent its allowance.
 export const overLocateCap = (steps: number, jobs: number, perJob = locateSteps()) => perJob > 0 && steps >= perJob * jobs;
 
+// What is logged when the owner held, submitted or otherwise acted on a job while its posting was being found.
+const ignoredPosting = (url: string) => `Ignored the employer's posting ${url}: the job is no longer being located`;
+
 export async function locateEmployerPostings(run: RunWorker) {
   for (const job of jobsByStatus("locating")) {
     if (!isBoardUrl(job.url)) {
@@ -23,8 +26,11 @@ export async function locateEmployerPostings(run: RunWorker) {
     }
     const hit = await probeEmployer(job);
     if (!hit) continue;
+    if (relocateJob(job, hit.posting.url, hit.posting.description ?? (await fetchDescription(hit.posting.url))) === "stale") {
+      logEvent("system", ignoredPosting(hit.posting.url), job.id, "locate");
+      continue;
+    }
     addCompany(hit.company);
-    relocateJob(job, hit.posting.url, hit.posting.description ?? (await fetchDescription(hit.posting.url)));
     logEvent("system", `Found on the employer's board: ${hit.company.ats}/${hit.company.slug}`, job.id, "locate");
   }
   const cap = locatePerDay();
@@ -74,12 +80,16 @@ export async function locateEmployerPostings(run: RunWorker) {
             if (status === 404 || status === 410) return `ERROR: that URL answers ${status}. Check it, or call no_posting.`;
             open.delete(job_id);
             const text = (arg.optStr(args, "description") ?? "").trim();
-            const merged =
-              relocateJob(
-                job,
-                url,
-                text.length >= 300 ? text : ((await fetchDescription(url)) ?? job.description ?? (await linkedinDescription(job.url)) ?? text),
-              ) === "merged";
+            const result = relocateJob(
+              job,
+              url,
+              text.length >= 300 ? text : ((await fetchDescription(url)) ?? job.description ?? (await linkedinDescription(job.url)) ?? text),
+            );
+            if (result === "stale") {
+              logEvent("system", ignoredPosting(url), job_id, "locate");
+              return "Ignored: this job is no longer being located (the owner acted on it meanwhile), so that result is out of date and nothing was recorded. Go on to the next job.";
+            }
+            const merged = result === "merged";
             logEvent("system", `Found the employer's posting: ${url}`, merged ? null : job_id, "locate");
             const board = await watchBoardOf(url, job.company);
             if (board) logEvent("system", `Watching ${board.name}'s board (${board.ats}/${board.slug}), found through a posting`, null, "locate");
