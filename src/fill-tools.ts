@@ -2,7 +2,7 @@
 // nothing else: once that session no longer owns the application, every tool refuses.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { newPassword, normalizeTenantDomain, resolveAccount, saveResetPassword } from "./accounts";
+import { finishPasswordReset, newPassword, normalizeTenantDomain, resolveAccount, startPasswordReset } from "./accounts";
 import { config, jobDir, sendsOwnLetter } from "./config";
 import { CAUSE_GUIDE, recordBlocker, WORKER_CAUSES } from "./blockers";
 import { connectTab } from "./cdp-tab";
@@ -174,7 +174,6 @@ const askUserFields = {
 export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, HostTool> {
   const { job, session, mailbox, isVerification, jobBrowser } = ctx;
   const { slot } = session;
-  const resets = new Map<string, string>();
   // Mail opened while applying (codes, verification links), archived once the application is in.
   const opened = new Set<string>();
   const tools: Record<string, HostTool> = {
@@ -217,7 +216,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     },
     reset_password: {
       description:
-        "Get a new password for this site's own password reset form, once its reset link or code has come by email. Nothing is saved until you call password_reset_done.",
+        "Get a new password for this site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done.",
       parameters: schema(
         {
           domain: S.str("Site domain, exactly as for get_account"),
@@ -232,7 +231,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
         const password = newPassword({ ...(min ? { min } : {}), ...(max ? { max } : {}) });
-        resets.set(domain, password);
+        startPasswordReset(domain, password);
         logEvent("auto", `Password reset started for ${domain}`, job.id, "fill");
         return JSON.stringify({ email: mailbox, password, saved: false });
       },
@@ -244,11 +243,10 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
       handler: args => {
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
-        const password = resets.get(domain);
-        if (!password) return "ERROR: call reset_password for this domain first, and enter its password in the site's reset form.";
-        resets.delete(domain);
+        const saved = finishPasswordReset(domain, mailbox);
+        if (!saved) return "ERROR: call reset_password for this domain first, and enter its password in the site's reset form.";
         logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
-        return saveResetPassword(domain, mailbox, password);
+        return saved;
       },
     },
     ask_user: {

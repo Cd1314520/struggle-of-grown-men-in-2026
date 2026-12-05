@@ -1299,11 +1299,16 @@ ${letter}`),
   assert.ok(password.length >= 20);
   assert.notEqual(password, "old-pass");
   assert.equal(stored(), "old-pass", "nothing is saved until the site confirms the reset");
+  const pending = await json("get_account", { domain: "acme.wd5.myworkdayjobs.com" });
+  assert.equal(pending["password"], "old-pass");
+  assert.equal(pending["pending_password"], password, "the reset password is kept, in case the site already took it");
   assert.match(await call(first, "password_reset_done", { domain: "other.wd1.myworkdayjobs.com" }), /call reset_password/);
   const saved = await json("password_reset_done", { domain: "acme.wd5.myworkdayjobs.com" });
   assert.deepEqual(saved, { saved: true, domain: "acme.wd5.myworkdayjobs.com", email: "me@example.com" });
   assert.equal(stored(), password);
-  assert.equal((await json("get_account", { domain: "acme.wd5.myworkdayjobs.com" }))["password"], password);
+  const after = await json("get_account", { domain: "acme.wd5.myworkdayjobs.com" });
+  assert.equal(after["password"], password);
+  assert.equal(after["pending_password"], undefined);
   assert.match(await call(first, "password_reset_done", { domain: "acme.wd5.myworkdayjobs.com" }), /call reset_password/, "a reset is saved once");
   assert.match(await call(first, "reset_password", { domain: "ftp://acme.example" }), /invalid_domain/);
 } else {

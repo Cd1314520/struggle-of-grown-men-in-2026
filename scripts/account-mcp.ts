@@ -5,7 +5,7 @@
 // stdout is the MCP channel, so nothing else writes to it, and passwords appear only in tool results.
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { newPassword, researchAccountStore, resolveAccount, saveResetPassword } from "../src/accounts";
+import { finishPasswordReset, newPassword, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
 import * as research from "./research-gmail";
@@ -15,7 +15,6 @@ import { arg, S, schema, type HostTool, type ToolArgs } from "../src/worker";
 const mailbox = research.RESEARCH_MAILBOX;
 const store = researchAccountStore(join(DATA, "research-accounts.db"));
 const SITES: Record<string, string> = { "instagram.com": "instagram.com", "reddit.com": "reddit.com", "x.com": "x.com", "twitter.com": "x.com" };
-const resets = new Map<string, string>(); // passwords handed out by reset_password, until password_reset_done
 const ruleOf = (args: ToolArgs) => {
   const min = arg.optInt(args, "password_min"),
     max = arg.optInt(args, "password_max");
@@ -52,7 +51,7 @@ const tools: Record<string, HostTool> = {
   },
   reset_password: {
     description:
-      "Get a new password for the site's own password reset form, once its reset link or code has come by email. Nothing is saved until you call password_reset_done.",
+      "Get a new password for the site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done.",
     parameters: schema(
       {
         domain: S.str("Site domain, exactly as for get_account"),
@@ -64,7 +63,7 @@ const tools: Record<string, HostTool> = {
     handler: args => {
       const domain = tenantOf(args);
       const password = newPassword(ruleOf(args));
-      resets.set(domain, password);
+      startPasswordReset(domain, password, store);
       return JSON.stringify({ email: mailbox, password, saved: false });
     },
   },
@@ -73,10 +72,9 @@ const tools: Record<string, HostTool> = {
     parameters: schema({ domain: S.str("Site domain, exactly as given to reset_password") }),
     handler: args => {
       const domain = tenantOf(args);
-      const password = resets.get(domain);
-      if (!password) return "ERROR: call reset_password for this domain first, and enter its password in the site's reset form.";
-      resets.delete(domain);
-      return saveResetPassword(domain, mailbox, password, store);
+      return (
+        finishPasswordReset(domain, mailbox, store) ?? "ERROR: call reset_password for this domain first, and enter its password in the site's reset form."
+      );
     },
   },
   gmail_search: {

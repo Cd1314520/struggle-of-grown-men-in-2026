@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { db } from "./db";
-import { connectDatabase } from "./schema";
+import { connectDatabase, PASSWORD_RESETS_TABLE } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
   "boards.greenhouse.io": true,
@@ -128,6 +128,44 @@ export function saveResetPassword(domain: string, mailbox: string, password: str
   return JSON.stringify({ saved: true, domain, email });
 }
 
+// A password handed out by reset_password is kept in `password_resets` until password_reset_done: the site
+// may already have taken it when the process restarts, and then it is the only way back into the account.
+export function startPasswordReset(domain: string, password: string, store: Database = db) {
+  store
+    .query(
+      "INSERT INTO password_resets (domain, password) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password, started_at = datetime('now')",
+    )
+    .run(domain, password);
+}
+
+const pendingReset = (domain: string, store: Database) =>
+  store.query<{ password: string; started_at: string }, [string]>("SELECT password, started_at FROM password_resets WHERE domain = ?").get(domain);
+
+// Makes the pending reset password the site's login; null when no reset was started for the domain.
+export function finishPasswordReset(domain: string, mailbox: string, store: Database = db): string | null {
+  return store
+    .transaction(() => {
+      const pending = pendingReset(domain, store);
+      if (!pending) return null;
+      const result = saveResetPassword(domain, mailbox, pending.password, store);
+      if ((JSON.parse(result) as { saved: boolean }).saved) store.query("DELETE FROM password_resets WHERE domain = ?").run(domain);
+      return result;
+    })
+    .immediate();
+}
+
+const withPending = (domain: string, store: Database, result: Record<string, unknown>) => {
+  const pending = pendingReset(domain, store);
+  if (!pending) return JSON.stringify(result);
+  return JSON.stringify({
+    ...result,
+    pending_password: pending.password,
+    pending_since: pending.started_at,
+    pending_note:
+      "A password reset was started but never confirmed with password_reset_done. It may have taken effect: if the stored password is refused, sign in with pending_password, and once that works call password_reset_done.",
+  });
+};
+
 export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule = {}, store: Database = db): string {
   let key: string;
   try {
@@ -155,7 +193,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   }
 
   if (existingRow) {
-    return JSON.stringify({
+    return withPending(key, store, {
       email: existingRow.email,
       password: existingRow.password,
       existing: true,
@@ -163,7 +201,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   }
 
   if (!allowCreate) {
-    return JSON.stringify({
+    return withPending(key, store, {
       existing: false,
       error: "no_account_found",
       message: "No stored credentials for this tenant. Check the existing login or registration state; this does not prove no account exists.",
@@ -185,11 +223,12 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
 }
 
 // Chris's research logins (Instagram, Reddit, X; scripts/account-mcp.ts) live in a database of their own,
-// never in the job accounts table. Same shape, so resolveAccount and saveResetPassword work on either.
+// never in the job accounts table. Same shape, so the functions above work on either.
 export function researchAccountStore(path: string): Database {
   const store = connectDatabase(path, "create");
   store.run(
     "CREATE TABLE IF NOT EXISTS accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
   );
+  store.run(PASSWORD_RESETS_TABLE);
   return store;
 }

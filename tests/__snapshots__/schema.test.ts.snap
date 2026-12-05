@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`schema migrations produces exactly the recorded schema 1`] = `
-"version 15
+"version 16
 
 CREATE TRIGGER jobs_blockers_forgotten AFTER DELETE ON jobs
 BEGIN
@@ -200,6 +200,12 @@ followed_up_on TEXT,
 replied_on TEXT,
 updated_at TEXT NOT NULL DEFAULT (datetime('now')),
 UNIQUE (lead_id, email)
+);
+
+CREATE TABLE password_resets (
+domain TEXT PRIMARY KEY,
+password TEXT NOT NULL,
+started_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE "question_digest_deliveries" (

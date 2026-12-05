@@ -643,6 +643,14 @@ function outreachApplied(db: Database) {
   ]);
 }
 
+// A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
+// The research accounts database (accounts.ts researchAccountStore) creates the same table.
+export const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
+  domain TEXT PRIMARY KEY,
+  password TEXT NOT NULL,
+  started_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`;
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
   { version: 2, name: "status history", up: statusHistory },
@@ -659,6 +667,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 13, name: "early outreach", up: earlyOutreach },
   { version: 14, name: "outreach startups", up: outreachStartups },
   { version: 15, name: "outreach applied", up: outreachApplied },
+  { version: 16, name: "password resets", up: db => db.run(PASSWORD_RESETS_TABLE) },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

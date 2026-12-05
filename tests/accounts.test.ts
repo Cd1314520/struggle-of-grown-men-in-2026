@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,20 +6,23 @@ import { join } from "node:path";
 const prelude = `
 import assert from "node:assert/strict";
 import { db } from ${JSON.stringify(join(import.meta.dir, "../src/db.ts"))};
-import { resolveAccount } from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
+import { finishPasswordReset, resolveAccount, startPasswordReset } from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
 `;
 
-function scenario(body: string) {
+// Each body runs in a process of its own on the same data folder, so a later one sees only what was saved.
+function scenario(...bodies: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "auto-apply-accounts-"));
   try {
-    const child = Bun.spawnSync([process.execPath, "--eval", prelude + body + "\ndb.close();"], {
-      cwd: join(import.meta.dir, ".."),
-      env: { ...process.env, AUTO_APPLY_DATA: dir },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (child.exitCode !== 0) {
-      throw new Error(`Scenario failed (${child.exitCode}):\n${child.stdout.toString()}\n${child.stderr.toString()}`);
+    for (const body of bodies) {
+      const child = Bun.spawnSync([process.execPath, "--eval", prelude + body + "\ndb.close();"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, AUTO_APPLY_DATA: dir },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (child.exitCode !== 0) {
+        throw new Error(`Scenario failed (${child.exitCode}):\n${child.stdout.toString()}\n${child.stderr.toString()}`);
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -179,5 +182,85 @@ describe("tenants named in the path or query of shared ATS hosts", () => {
     create("https://www1.jobdiva.com/portal/?a=abc");
     assert.equal(look("https://www1.jobdiva.com/portal/?a=xyz").error, "no_account_found");
   `);
+  });
+});
+
+describe("password resets survive a restart", () => {
+  it("keeps the reset password in the database, shows it with get_account, and saves it after a restart", () => {
+    scenario(
+      `
+    const created = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "app@example.com", true));
+    startPasswordReset("acme.wd5.myworkdayjobs.com", "Reset-pass-1aA1!");
+    startPasswordReset("other.wd1.myworkdayjobs.com", "Reset-pass-2aA1!");
+    assert.equal(JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false)).password, created.password, "the login is unchanged until confirmed");
+  `,
+      `
+    const before = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false));
+    assert.equal(before.existing, true);
+    assert.notEqual(before.password, "Reset-pass-1aA1!");
+    assert.equal(before.pending_password, "Reset-pass-1aA1!");
+    assert.match(before.pending_note, /password_reset_done/);
+
+    const unknown = JSON.parse(resolveAccount("other.wd1.myworkdayjobs.com", "", false));
+    assert.equal(unknown.error, "no_account_found");
+    assert.equal(unknown.pending_password, "Reset-pass-2aA1!", "a reset on a site with no stored login is shown too");
+
+    assert.deepEqual(JSON.parse(finishPasswordReset("acme.wd5.myworkdayjobs.com", "app@example.com")), {
+      saved: true,
+      domain: "acme.wd5.myworkdayjobs.com",
+      email: "app@example.com",
+    });
+    const after = JSON.parse(resolveAccount("acme.wd5.myworkdayjobs.com", "", false));
+    assert.equal(after.password, "Reset-pass-1aA1!");
+    assert.equal(after.pending_password, undefined);
+    assert.equal(finishPasswordReset("acme.wd5.myworkdayjobs.com", "app@example.com"), null, "a reset is saved once");
+    assert.equal(finishPasswordReset("nothing.wd1.myworkdayjobs.com", "app@example.com"), null);
+  `,
+    );
+  });
+
+  it("does the same for the research accounts through the MCP server, across two server processes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-research-accounts-"));
+    // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
+    const session = async (calls: [string, Record<string, unknown>][]) => {
+      const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
+      const child = Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, AUTO_APPLY_DATA: dir, RESEARCH_ACCOUNT_EMAIL: "research@example.com" },
+        stdin: new Blob([input.join("\n") + "\n"]),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const out = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      return out
+        .trim()
+        .split("\n")
+        .map(line => (JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "");
+    };
+    try {
+      const [created, reset] = await session([
+        ["get_account", { domain: "reddit.com", register: true }],
+        ["reset_password", { domain: "www.reddit.com" }],
+      ]);
+      const oldPassword = (JSON.parse(created ?? "") as { password: string }).password;
+      const newPassword = (JSON.parse(reset ?? "") as { password: string }).password;
+      expect(newPassword).not.toBe(oldPassword);
+
+      const [before, done, after, again] = await session([
+        ["get_account", { domain: "reddit.com" }],
+        ["password_reset_done", { domain: "reddit.com" }],
+        ["get_account", { domain: "reddit.com" }],
+        ["password_reset_done", { domain: "reddit.com" }],
+      ]);
+      expect(JSON.parse(before ?? "")).toMatchObject({ password: oldPassword, pending_password: newPassword });
+      expect(JSON.parse(done ?? "")).toEqual({ saved: true, domain: "reddit.com", email: "research@example.com" });
+      const saved = JSON.parse(after ?? "") as Record<string, unknown>;
+      expect(saved["password"]).toBe(newPassword);
+      expect(saved["pending_password"]).toBeUndefined();
+      expect(again).toMatch(/call reset_password/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
