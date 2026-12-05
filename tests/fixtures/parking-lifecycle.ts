@@ -162,6 +162,8 @@ await mock.module("../../src/gmail", () => ({
 }));
 await mock.module("../../src/digest", () => ({
   tickQuestionDigest: async () => {},
+  digestStatus: () => null,
+  sendQuestionDigest: async () => {},
 }));
 const { db, getJob, kvGet, kvSet, moveJob, updateJob } = await import("../../src/db");
 const { to } = await import("../../src/status");
@@ -269,6 +271,49 @@ if (scenario === "restart-resume") {
   assert.equal(isSubmitting(3), true);
   assert.equal(jobRow(4).status, "approved");
   assert.equal(core.respond(3, "approve"), false);
+  process.exit(0);
+}
+
+// The final click is authorized and the worker has not reported: hold and reject must not turn the
+// application into an ordinary held or rejected one, or the possible submission is never shown.
+if (scenario === "hold-submitting-setup") {
+  addJob(1);
+  const frozen = resume.freezeResume(1);
+  moveJob(1, "approved", to.filling());
+  updateJob(1, { resume_sha: frozen.sha, resume_frozen_at: new Date().toISOString() });
+  core.recordCheckpoint(1, {
+    version: 1,
+    slot: 0,
+    tabId: "draft-tab",
+    url: navigation.url,
+    step: "Requisition 1",
+    notes: "Existing draft",
+    resumeSha: frozen.sha,
+    savedAt: new Date().toISOString(),
+  });
+  authorizeSubmit(1);
+  const { createHandler } = await import("../../src/server");
+  const handle = createHandler(scheduler);
+  for (const action of ["hold", "reject"]) {
+    const res = await handle(
+      new Request(`http://127.0.0.1:${config.port}/api/jobs/1/action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, text: "" }),
+      }),
+    );
+    assert.equal(res.status, 409, `${action} while the final submission is under way`);
+    assert.match(((await res.json()) as { error?: string }).error ?? "", /submi/);
+    assert.equal(jobRow(1).status, "filling");
+    assert.equal(fillPhase(1), "submitting");
+  }
+  process.exit(0);
+}
+if (scenario === "hold-submitting-resume") {
+  scheduler.start();
+  assert.notEqual(jobRow(1).status, "held");
+  assert.equal(fillPhase(1), "ambiguous");
+  assert.equal(openGate(1).kind, "submission_ambiguous");
   process.exit(0);
 }
 
