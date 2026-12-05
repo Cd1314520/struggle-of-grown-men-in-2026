@@ -3,7 +3,7 @@
 import { config } from "./config";
 import { applicationsAwaitingOutcome, kvGet, kvSet, logEvent, type Job } from "./db";
 import * as gmail from "./gmail";
-import { confirmSubmittedByMail, unconfirmedSubmissions } from "./questions";
+import { confirmSubmittedByMail, readCheckpoint, unconfirmedSubmissions } from "./questions";
 import { arg, S, schema, type RunWorker } from "./worker";
 import { addStep, changeStep, getStep, openSteps, recordOutcome, STEP_KINDS, stepMs, type Step } from "./steps";
 import { gmailTools, render, workDir } from "./worker-tools";
@@ -11,6 +11,14 @@ import { gmailTools, render, workDir } from "./worker-tools";
 const MAIL_STEP_STATES = ["done", "scheduled", "closed", "expired", "cancelled"] as const;
 const ENDINGS = ["offer", "rejected_by_company"] as const;
 const day = (s: string | null | undefined) => s?.slice(0, 10) ?? "?";
+// The requisition id the page showed before the final click, so a receipt can be matched to it.
+const requisitionOf = (jobId: number) => {
+  try {
+    return readCheckpoint(jobId)?.requisitionId;
+  } catch {
+    return undefined;
+  }
+};
 
 // One step as the agent reads it: what it is, and whose move it is.
 function stepLine(s: Step, company: string, now: number) {
@@ -64,26 +72,34 @@ export async function trackMailbox(run: RunWorker) {
       since,
       sinceDate: since.slice(0, 10).replaceAll("-", "/"),
       applications: applicationList(open, openSteps(open.map(j => j.id))) || "(none)",
-      unconfirmed: unconfirmed.map(j => `${j.id} | ${j.company} | ${j.title}`).join("\n") || "(none)",
+      unconfirmed: unconfirmed.map(j => `${j.id} | ${j.company} | ${j.title} | ${requisitionOf(j.id) ?? "-"}`).join("\n") || "(none)",
     }),
     tools: {
       ...gmailTools(),
       confirm_received: {
-        description: "Record that the employer's receipt arrived for an application listed under 'Sent, not yet confirmed': it was submitted.",
+        description:
+          "Record that the employer's receipt arrived for an application listed under 'Sent, not yet confirmed': it was submitted. The receipt must name this exact posting.",
         parameters: schema(
           {
             job_id: S.int("Application id from the 'Sent, not yet confirmed' list"),
             message_id: S.str("Gmail message id of the receipt"),
+            job_title: S.str("The role's title exactly as the receipt names it"),
+            requisition_id: S.str("The job or requisition id as the receipt names it; empty if it names none"),
             note: S.str("One line: who sent it and what it says"),
           },
-          ["job_id", "message_id", "note"],
+          ["job_id", "message_id", "job_title", "note"],
         ),
         handler: args =>
           attempt(() => {
             const id = arg.int(args, "job_id");
             if (!unconfirmedIds.has(id)) return "ERROR: that id is not in the 'Sent, not yet confirmed' list.";
             const note = arg.str(args, "note");
-            confirmSubmittedByMail(id, arg.str(args, "message_id"), note);
+            const receipt = {
+              messageId: arg.str(args, "message_id"),
+              jobTitle: arg.optStr(args, "job_title") ?? "",
+              requisitionId: arg.optStr(args, "requisition_id") ?? "",
+            };
+            confirmSubmittedByMail(id, receipt, note);
             unconfirmedIds.delete(id);
             logEvent("mail", `Receipt arrived: ${note}`, id, "track");
             return "Recorded as submitted.";

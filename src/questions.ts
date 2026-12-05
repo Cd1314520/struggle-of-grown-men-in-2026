@@ -225,17 +225,27 @@ function validateCheckpoint(value: unknown, job: Job): asserts value is FillChec
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
+// The requisition id kept with the stored checkpoint, read without validating the rest of it.
+function storedRequisitionId(job: Job): string | undefined {
+  try {
+    const id: unknown = job.fill_checkpoint ? (JSON.parse(job.fill_checkpoint) as { requisitionId?: unknown }).requisitionId : undefined;
+    return typeof id === "string" && id.trim() ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+// Every checkpoint write goes through here. A later checkpoint keeps the requisition id recorded
+// before the final click unless it names one itself, so parking or verifying never erases it.
 function writeCheckpoint(job: Job, checkpoint: FillCheckpoint) {
   validateCheckpoint(checkpoint, job);
   // Select declared fields only; never persist arbitrary worker tool arguments.
-  const { version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId } = checkpoint;
+  const { version, slot, tabId, url, step, notes, resumeSha, savedAt } = checkpoint;
+  const requisitionId = checkpoint.requisitionId?.trim() ? checkpoint.requisitionId : storedRequisitionId(job);
   writeJob(job.id, { fill_checkpoint: JSON.stringify({ version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId }) });
 }
 export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): void {
   db.transaction(() => {
-    // Later checkpoints keep the requisition id recorded before the final click.
-    const requisitionId = checkpoint.requisitionId ?? readCheckpoint(jobId)?.requisitionId;
-    writeCheckpoint(requireJob(jobId), { ...checkpoint, ...(requisitionId ? { requisitionId } : {}) });
+    writeCheckpoint(requireJob(jobId), checkpoint);
   }).immediate();
   notifyJobChange(jobId);
 }
@@ -660,8 +670,10 @@ export const unconfirmedSubmissions = () =>
     )
     .all();
 
-// The employer's receipt for an application in unconfirmedSubmissions: it was sent after all.
-export function confirmSubmittedByMail(jobId: number, messageId: string, note: string): void {
+// The employer's receipt for an application in unconfirmedSubmissions: it was sent after all. It
+// must name this posting, checked the same way as the verification worker's evidence.
+export function confirmSubmittedByMail(jobId: number, receipt: { messageId: string; requisitionId: string; jobTitle: string }, note: string): void {
+  const messageId = receipt.messageId;
   db.transaction(() => {
     const job = requireJob(jobId);
     if (isSettled(job)) throw new Error("This application is already settled");
@@ -669,6 +681,8 @@ export function confirmSubmittedByMail(jobId: number, messageId: string, note: s
     const current = getOpenGate(jobId);
     if (current?.kind !== "submission_ambiguous") throw new Error("This application has no unclear submission to settle");
     if (!messageId.trim()) throw new Error("message_id of the receipt is required");
+    const mismatch = postingMismatch(job, receipt);
+    if (mismatch) throw new Error(`${mismatch} Leave it unconfirmed unless the receipt names this exact posting.`);
     closeGate(current.id);
     clearManualLease(jobId);
     invalidateApproval(jobId);
@@ -713,6 +727,8 @@ export function evidenceProblem(outcome: "submitted" | "not_submitted", evidence
 export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "requisitionId" | "jobTitle">): string | null {
   const recorded = readCheckpoint(job.id)?.requisitionId?.trim();
   const reqId = evidence.requisitionId.trim();
+  if (recorded && !reqId)
+    return `the evidence names no requisition id, but this application is requisition '${recorded}'; only evidence naming it can settle this application.`;
   if (recorded && recorded.toLowerCase() !== reqId.toLowerCase())
     return `the evidence names requisition '${reqId}', but this application is requisition '${recorded}', so it is about another posting.`;
   const title = evidence.jobTitle.trim();
@@ -743,14 +759,13 @@ export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted"
     if (problem) throw new Error(problem);
     const mismatch = postingMismatch(job, evidence);
     if (mismatch) throw new Error(mismatch);
-    const requisitionId = readCheckpoint(jobId)?.requisitionId ?? evidence.checkpoint.requisitionId;
 
     const durableNote = [
       evidence.notes.trim(),
       `[verification: req=${evidence.requisitionId.trim()} source=${evidence.source} status=${evidence.status}${evidence.messageId ? ` msg=${evidence.messageId.trim()}` : ""}]`,
     ].join(" ");
 
-    writeCheckpoint(job, { ...evidence.checkpoint, ...(requisitionId ? { requisitionId } : {}) });
+    writeCheckpoint(job, evidence.checkpoint);
     invalidateApproval(jobId);
 
     if (outcome === "submitted") {

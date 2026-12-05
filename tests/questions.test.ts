@@ -508,17 +508,86 @@ describe("durable questions", () => {
     authorizeSubmit(1);
     parkGate(2, { kind: "manual", text: "Sign in by hand" }, checkpoint);
     assert.deepEqual(unconfirmedSubmissions().map(j => j.id), [1]);
-    assert.throws(() => confirmSubmittedByMail(2, "m2", "receipt"), /no unclear submission/);
-    assert.throws(() => confirmSubmittedByMail(3, "m3", "receipt"), /being worked on/);
-    assert.throws(() => confirmSubmittedByMail(1, " ", "receipt"), /message_id/);
-    confirmSubmittedByMail(1, "m1", "Lever receipt from Shield AI");
+    const receipt = (messageId, jobTitle = "EE Intern") => ({ messageId, requisitionId: "", jobTitle });
+    assert.throws(() => confirmSubmittedByMail(2, receipt("m2"), "receipt"), /no unclear submission/);
+    assert.throws(() => confirmSubmittedByMail(3, receipt("m3"), "receipt"), /being worked on/);
+    assert.throws(() => confirmSubmittedByMail(1, receipt(" "), "receipt"), /message_id/);
+    confirmSubmittedByMail(1, receipt("m1"), "Lever receipt from Shield AI");
     const done = getJob(1);
     assert.equal(done.status, "submitted");
     assert.match(done.note, /Lever receipt from Shield AI \\[confirmation email msg=m1\\]/);
     assert.equal(getOpenGate(1), null);
     assert.equal(isSubmitting(1), false);
     assert.deepEqual(unconfirmedSubmissions(), []);
-    assert.throws(() => confirmSubmittedByMail(1, "m1", "again"), /already settled/);
+    assert.throws(() => confirmSubmittedByMail(1, receipt("m1"), "again"), /already settled/);
+  `);
+  });
+
+  it("never settles an unclear submission with a receipt for another posting at the same company", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    job(2, "Acme, Inc.", "Data Science Intern");
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "REQ-200", jobTitle: "Data Science Intern" }, "Acme receipt"), /another posting/);
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "REQ-100", jobTitle: "Data Science Intern" }, "Acme receipt"), /another posting/);
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "", jobTitle: "Software Engineer Intern" }, "Acme receipt"), /requisition/);
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-1", requisitionId: "REQ-100", jobTitle: "" }, "Acme receipt"), /job_title/);
+    assert.equal(getOpenGate(1).kind, "submission_ambiguous", "still waiting for a person to confirm");
+    assert.equal(isSubmitting(1), true);
+    assert.notEqual(getJob(1).status, "submitted");
+
+    confirmSubmittedByMail(1, { messageId: "msg-1", requisitionId: "req-100", jobTitle: "Software Engineer Intern (Remote)" }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
+  it("lets the mailbox tracker settle an unclear submission only with a receipt naming this posting", () => {
+    scenario(`
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    job(2, "Acme, Inc.", "Data Science Intern");
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    const replies = [];
+    let shown = "";
+    await trackMailbox(opts => {
+      shown = opts.prompt;
+      const confirm = args => replies.push(opts.tools.confirm_received.handler({ job_id: 1, note: "Acme receipt", ...args }));
+      // The receipt for the other Acme posting, with its own non-empty message id.
+      confirm({ message_id: "msg-2", job_title: "Data Science Intern", requisition_id: "REQ-200" });
+      confirm({ message_id: "msg-2", job_title: "Software Engineer Intern" });
+      confirm({ message_id: "msg-1", job_title: "Software Engineer Intern", requisition_id: "REQ-100" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.ok(shown.includes("1 | Acme, Inc. | Software Engineer Intern | REQ-100"), "the tracker is shown the requisition id to match");
+    assert.match(replies[0], /^ERROR: .*another posting/);
+    assert.match(replies[1], /^ERROR: .*requisition/);
+    assert.equal(replies[2], "Recorded as submitted.");
+    assert.equal(getJob(1).status, "submitted");
+    assert.match(getJob(1).note, /msg=msg-1/);
+  `);
+  });
+
+  it("keeps the requisition id recorded before the final click when a later hand-off parks the application", () => {
+    scenario(`
+    job(1);
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    authorizeSubmit(1);
+    // need_manual after the final authorization parks with a fresh checkpoint that carries no id.
+    parkGate(1, { kind: "submission_ambiguous", text: "Final submission was authorized; inspect" }, { ...checkpoint, step: "after submit" });
+    assert.equal(readCheckpoint(1).step, "after submit");
+    assert.equal(readCheckpoint(1).requisitionId, "REQ-100");
+    job(2);
+    recordCheckpoint(2, { ...checkpoint, requisitionId: "REQ-200" });
+    parkGate(2, { kind: "manual", text: "Sign in by hand" }, { ...checkpoint, step: "login" });
+    assert.equal(readCheckpoint(2).requisitionId, "REQ-200");
   `);
   });
 
