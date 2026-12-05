@@ -42,6 +42,8 @@ async function act(id: number, action: string, text = "", headers: Record<string
   return { status: res.status, body: (await res.json()) as { ok?: boolean; error?: string } };
 }
 const statusOf = (id: number) => getJob(id)?.status;
+// Approve the version the page shows now, as the review page does.
+const approve = (id: number, headers: Record<string, string> = {}, base = BASE) => act(id, "approve", "", headers, base, { seen: getJob(id)?.updated_at });
 
 if (scenario === "action-guards") {
   const fresh = job("awaiting_approval");
@@ -87,7 +89,7 @@ if (scenario === "action-guards") {
   }
 
   const review = job("awaiting_approval");
-  assert.equal((await act(review, "approve")).status, 200);
+  assert.equal((await approve(review)).status, 200);
   assert.equal(statusOf(review), "approved");
   assert.equal(getJob(review)?.approved_by, "user");
   const failed = job("failed");
@@ -135,7 +137,7 @@ if (scenario === "action-guards") {
 
   const allowed = async (headers: Record<string, string>, base = BASE) => {
     const id = job("awaiting_approval");
-    assert.equal((await act(id, "approve", "", headers, base)).status, 200, JSON.stringify({ headers, base }));
+    assert.equal((await approve(id, headers, base)).status, 200, JSON.stringify({ headers, base }));
     assert.equal(statusOf(id), "approved");
     db.run("UPDATE jobs SET status = 'rejected' WHERE id = ?", [id]);
   };
@@ -155,10 +157,34 @@ if (scenario === "action-guards") {
   assert.match(stale.body.error ?? "", /resume has changed/);
   assert.equal(statusOf(id), "awaiting_approval", "a refused approve changes nothing");
   assert.equal(getJob(id)?.approved_by ?? null, null);
+  // A page from before this check sends no version at all: it cannot say what it approves.
+  for (const extra of [{}, { seen: "" }, { seen: null }, { seen: 42 }]) {
+    const unversioned = await act(id, "approve", "", {}, BASE, extra);
+    assert.equal(unversioned.status, 409, `an approval without a version is refused: ${JSON.stringify(extra)}`);
+    assert.match(unversioned.body.error ?? "", /out of date; reload/);
+    assert.equal(statusOf(id), "awaiting_approval", "a refused approve changes nothing");
+    assert.equal(getJob(id)?.approved_by ?? null, null);
+  }
+  assert.equal(getJob(id)?.updated_at, "2026-12-01 10:05:00", "refusals leave the row untouched");
   const seenNow = getJob(id)?.updated_at;
   assert.equal((await act(id, "approve", "", {}, BASE, { seen: seenNow })).status, 200, "approving the version on screen works");
   assert.equal(statusOf(id), "approved");
   assert.equal(getJob(id)?.approved_by, "user");
+} else if (scenario === "stale-submit-approval") {
+  // The final submission waits for the owner's approval; a page that names no gate cannot give it.
+  const { parkGate, getOpenGate } = await import("../../src/questions");
+  const id = job("filling");
+  const gate = parkGate(id, { kind: "confirm_submit", text: "Exact final submission summary" }, null);
+  const before = getJob(id);
+  const unnamed = await act(id, "respond", "approve");
+  assert.equal(unnamed.status, 409, "a submit approval without its gate is refused");
+  assert.match(unnamed.body.error ?? "", /out of date; reload/);
+  assert.equal(getOpenGate(id)?.id, gate.id, "the gate stays open");
+  assert.equal(db.query("SELECT COUNT(*) AS n FROM submit_approvals WHERE job_id = ?").get(id)?.["n" as never], 0, "no approval is stored");
+  assert.deepEqual(getJob(id), before, "a refused approval changes nothing");
+  const named = await act(id, "respond", "approve", {}, BASE, { gateId: gate.id });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.equal(getOpenGate(id), null, "approving the gate on screen works");
 } else if (scenario === "add-posting") {
   const add = async (url: string) => {
     const res = await handle(

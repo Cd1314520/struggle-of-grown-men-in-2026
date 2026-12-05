@@ -237,6 +237,8 @@ function jobDetail(scheduler: Scheduler, job: Job): JobDetail {
 
 const CHANGED = "the job changed; reload and try again";
 const RESUME_CHANGED = "the resume has changed since this review was opened; reload and review it again";
+// An approval that names no version comes from a page older than this check (or from a script): it cannot say what it approves.
+const PAGE_EXPIRED = "this page is out of date; reload it and review the current version before approving";
 const UNSENT_TO_REJECTED: readonly Status[] = [
   "found",
   "locating",
@@ -269,8 +271,8 @@ const UNSENT_TO_HELD: readonly Status[] = [
 const UNSENT_TO_SUBMITTED: readonly Status[] = [...UNSENT_TO_REJECTED, "rejected"];
 
 // `seen`: the job's updated_at as the approving page showed it, so an approval from a stale tab
-// cannot approve a resume its owner never saw.
-function jobAction(scheduler: Scheduler, job: Job, action: string, text: string, seen?: string) {
+// cannot approve a resume its owner never saw. An approval without it is refused.
+function jobAction(scheduler: Scheduler, job: Job, action: string, text: string, seen: string | undefined) {
   const ambiguous = isAmbiguous(job.id);
   if (ambiguous && !["reject", "mark_submitted", "confirmed_not_submitted"].includes(action))
     return "submission may already have occurred; inspect it, then mark submitted, confirm not submitted, or reject";
@@ -280,8 +282,9 @@ function jobAction(scheduler: Scheduler, job: Job, action: string, text: string,
   switch (action) {
     case "approve": {
       if (job.status !== "awaiting_approval") return "not awaiting approval";
+      if (!seen) return PAGE_EXPIRED;
       const err = db.transaction(() => {
-        if (seen !== undefined && getJob(job.id)?.updated_at !== seen) return RESUME_CHANGED;
+        if (getJob(job.id)?.updated_at !== seen) return RESUME_CHANGED;
         return moveJob(job.id, "awaiting_approval", to.approved("user")) ? null : CHANGED;
       })();
       if (err) return err;
@@ -551,6 +554,8 @@ export function createHandler(scheduler: Scheduler) {
       }
       if (sub === "/action" && req.method === "POST") {
         const { action, text, gateId, seen } = await body();
+        // Approving a submission or a manual step must name the gate on screen, like an approval names its resume.
+        if (action === "respond" && gateId === undefined && typeof text === "string" && text.trim() === "approve") return fail(PAGE_EXPIRED, 409);
         if (action === "respond" && gateId !== undefined && (typeof gateId !== "string" || getOpenGate(job.id)?.id !== gateId))
           return fail("this gate is no longer open; reload the application", 409);
         if (
