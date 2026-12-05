@@ -12,8 +12,11 @@
 // apart. A claim another run left behind is an email whose outcome never reached the database: it is
 // looked for in the Sent folder by its token and, when not found there, marked unsure, for the owner to
 // check in Gmail and confirm on the page (src/outreach-leads-api.ts), which shows it from the moment the
-// app restarts. A person with an open claim or an unsure email is not deleted (leads.ts), and a claim
-// names its person by id, lead and address, so it is never settled on someone else.
+// app restarts. A person with an open claim or an unsure email is not deleted (leads.ts), and is not marked
+// sent by hand until the owner answers for it. A claim names its person by id, lead and address, and a
+// person's id is never handed to another (schema.ts), so neither a claim nor what the kv table keeps under
+// an id ever lands on someone else. A left-behind claim, once settled, paces the next send from then, since
+// Gmail may have taken the email long after it was claimed.
 import { db, kvOn, logEvent } from "./db";
 import * as gmail from "./gmail";
 import type { OutreachStore, Person } from "./leads";
@@ -40,7 +43,8 @@ export interface SendDeps {
   send: typeof gmail.sendOutreach;
   run: string;
   // Taking a claim fails while any claim is open, within SEND_GAP_MS of the last claim or send, or when
-  // its person is gone. `drop` with the time a send ended paces the next one from then.
+  // its person is gone. `drop` with the time a send ended paces the next one from then, unless a later
+  // time paces it already.
   claims: { take(c: SendClaim): boolean; open(): SendClaim[]; last(): string | null; drop(c: SendClaim, ended?: Date): void };
   // The email a claim sent, when the Sent folder holds it.
   findSent(c: SendClaim): Promise<SentRecord | null>;
@@ -94,7 +98,8 @@ const claimsOn = (database: Database): SendDeps["claims"] => {
     drop: (c, ended) => {
       database.transaction(() => {
         drop(`outreach.sending.${c.delivery}`);
-        if (ended) set("outreach.lastSend", ended.toISOString());
+        const last = get("outreach.lastSend");
+        if (ended && !(last && Date.parse(last) > ended.getTime())) set("outreach.lastSend", ended.toISOString());
       })();
     },
   };
@@ -117,6 +122,8 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
     drop: (id: number) => kv.drop(key(id)),
     // When an email to this person was claimed whose outcome is not known, or null.
     pending: (p: Person) => get(p.id)?.at ?? openFor(p)?.at ?? null,
+    // Whether this run is sending an email to this person right now.
+    sending: (p: Person) => !get(p.id) && openFor(p)?.run === run,
     // Takes the owner's word for an unsure send, or for a claim another run left open, which the app
     // then never sends on its own. The send's claim, or why there is none to answer for.
     answer(p: Person): SendClaim | string {
@@ -226,11 +233,11 @@ export function nextToSend(
 // marked unsure for the owner to confirm. Never sends it again. A claim whose person is gone is only
 // logged. One settling at a time: a call while one runs gets its result.
 let settling: Promise<string[]> | null = null;
-export function settleClaims(store: OutreachStore = leadsStore, deps: SendDeps = storedDeps()): Promise<string[]> {
-  settling ??= settle(store, deps).finally(() => (settling = null));
+export function settleClaims(store: OutreachStore = leadsStore, deps: SendDeps = storedDeps(), clock = () => new Date()): Promise<string[]> {
+  settling ??= settle(store, deps, clock).finally(() => (settling = null));
   return settling;
 }
-async function settle(store: OutreachStore, deps: SendDeps): Promise<string[]> {
+async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): Promise<string[]> {
   const done: string[] = [];
   for (const claim of deps.claims.open()) {
     if (claim.run === deps.run) continue;
@@ -261,7 +268,8 @@ async function settle(store: OutreachStore, deps: SendDeps): Promise<string[]> {
     }
     logEvent(person && sent ? "system" : "error", line);
     done.push(line);
-    deps.claims.drop(claim);
+    // Gmail may have taken it any time up to now: the next send waits SEND_GAP_MS from here.
+    deps.claims.drop(claim, clock());
   }
   return done;
 }
@@ -272,7 +280,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   // The time as the call goes on, counted from `now`.
   const started = performance.now();
   const clock = () => new Date(now.getTime() + Math.round(performance.now() - started));
-  const settled = await settleClaims(store, deps);
+  const settled = await settleClaims(store, deps, clock);
   if (settled.length) return settled.join("\n");
   if (!outreachSettings().autoSend || !sendingHours(now, outreachTimeZone())) return null;
   const last = deps.claims.last();

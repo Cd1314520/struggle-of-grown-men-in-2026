@@ -34,7 +34,9 @@ const age = (iso: string) => {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 };
 
-function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
+// One person's email, opened. While the app is sending it, or may have sent it, it cannot be copied or
+// marked sent by hand (the server refuses that too), so it never goes out twice.
+export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
   const { person: p, lead } = item;
   const change = async (body: Record<string, unknown>) => {
     await api.changeOutreachPerson(p.id, body);
@@ -43,7 +45,12 @@ function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
   const text = followUp && p.followup_body ? p.followup_body : `Subject: ${p.subject}\n\n${p.body}`;
   return (
     <div className="space-y-3 pb-4">
-      {item.unsure && (
+      {item.sending && (
+        <Callout tone="accent" title="The app is sending this email">
+          It started at {new Date(item.unsure ?? "").toLocaleString()}. Wait a minute for it to finish before you do anything with it.
+        </Callout>
+      )}
+      {item.unsure && !item.sending && (
         <Callout tone="warning" title="This email may have gone out already">
           The app stopped while sending it ({new Date(item.unsure).toLocaleString()}). Look for it in Gmail&apos;s Sent folder before you send it, then say what
           you found; the app will not send it again either way.
@@ -68,7 +75,12 @@ function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
           <Button size="sm" icon={<Copy />} onClick={() => void copy(p.email, "Address")}>
             Copy address
           </Button>
-          <Button size="sm" icon={<Copy />} onClick={() => void copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email")}>
+          <Button
+            size="sm"
+            icon={<Copy />}
+            disabled={!!item.unsure}
+            onClick={() => void copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email")}
+          >
             Copy email
           </Button>
         </div>
@@ -78,12 +90,12 @@ function Panel({ item, followUp }: { item: OutreachItem; followUp: boolean }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {p.stage === "drafted" && (
-          <Button size="sm" variant="primary" icon={<Check />} onClick={() => void change({ stage: "sent" })}>
+          <Button size="sm" variant="primary" icon={<Check />} disabled={!!item.unsure} onClick={() => void change({ stage: "sent" })}>
             Mark sent
           </Button>
         )}
         {followUp && (
-          <Button size="sm" variant="primary" icon={<Check />} onClick={() => void change({ stage: "followed_up" })}>
+          <Button size="sm" variant="primary" icon={<Check />} disabled={!!item.unsure} onClick={() => void change({ stage: "followed_up" })}>
             Mark follow-up sent
           </Button>
         )}
@@ -150,7 +162,7 @@ function Row({ item, open, onToggle, followUp = false }: { item: OutreachItem; o
         title={`${p.name}, ${p.role}`}
         secondary={<span>{`${lead.company} · ${KIND[lead.kind]}, ${age(lead.posted_at)}${likes}`}</span>}
         gist={address}
-        fact={item.unsure ? "Check Sent" : stageLabel(p.stage)}
+        fact={item.sending ? "Sending" : item.unsure ? "Check Sent" : stageLabel(p.stage)}
       />
       {open && (
         <div className="border-b border-border px-(--list-x) pt-3">

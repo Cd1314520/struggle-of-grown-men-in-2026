@@ -21,7 +21,7 @@ export function outreachState(store: OutreachStore = leadsStore, now = new Date(
   const item = (person: Person): OutreachItem[] => {
     const lead = byId.get(person.lead_id);
     const maybe = unsure.pending(person);
-    return lead ? [{ person, lead, ...(maybe ? { unsure: maybe } : {}) }] : [];
+    return lead ? [{ person, lead, ...(maybe ? { unsure: maybe } : {}), ...(maybe && unsure.sending(person) ? { sending: true as const } : {}) }] : [];
   };
   const today = todayList(people, leads, s.perDay, now, tz, s.resuggestDays);
   const todayIds = new Set(today.map(p => p.id));
@@ -59,6 +59,13 @@ export function changePerson(
 ): string | null {
   const person = store.person(id);
   if (!person) return "no such person";
+  // An email that may be on its way, or may have gone out, is not marked sent by hand: the owner answers
+  // for it (unsure) once the app is done with it.
+  if (b["unsure"] === undefined && (b["stage"] === "sent" || b["stage"] === "followed_up") && unsure.pending(person)) {
+    return unsure.sending(person)
+      ? "this email is being sent right now; wait a minute"
+      : "this email may have gone out already: check Gmail's Sent folder and say whether it was sent";
+  }
   if (b["unsure"] !== undefined) {
     if (b["unsure"] !== "sent" && b["unsure"] !== "not_sent") return "unsure must be sent or not_sent";
     const claim = unsure.answer(person);

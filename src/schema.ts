@@ -645,6 +645,57 @@ function outreachApplied(db: Database) {
   ]);
 }
 
+// Early outreach keeps what it did for each person in the kv table under the person's id (outreach.sent.<id>,
+// .refused.<id>, .unsure.<id>, .bounced.<id>, and the send claims in outreach.sending.*), and a stale draft
+// may be deleted. SQLite hands the id of a deleted top row to the next one, so a new draft could inherit a
+// deleted one's refusal or claim. AUTOINCREMENT never reuses an id; the table is rebuilt with it (SQLite
+// cannot add it in place), and its sequence starts above every id the kv table names.
+function outreachPersonIds(db: Database) {
+  runEach(db, [
+    `CREATE TABLE outreach_people_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES outreach_leads(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT '',
+      profile_url TEXT,
+      email TEXT NOT NULL,              -- lowercased
+      email_source TEXT NOT NULL CHECK (email_source IN ('public', 'hunter', 'guess')),
+      email_confidence TEXT NOT NULL CHECK (email_confidence IN ('high', 'medium', 'low')),
+      promoted INTEGER NOT NULL DEFAULT 0 CHECK (promoted IN (0, 1)),   -- the owner checked a low-confidence address
+      subject TEXT NOT NULL DEFAULT '',
+      body TEXT NOT NULL,
+      followup_body TEXT,
+      stage TEXT NOT NULL DEFAULT 'drafted' CHECK (stage IN ('drafted', 'sent', 'followed_up', 'replied', 'no_response', 'closed')),
+      drafted_on TEXT NOT NULL,         -- days, YYYY-MM-DD, in the owner's time zone
+      sent_on TEXT,
+      followed_up_on TEXT,
+      replied_on TEXT,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (lead_id, email)
+    )`,
+    "INSERT INTO outreach_people_new SELECT * FROM outreach_people",
+    "DROP TABLE outreach_people",
+    "ALTER TABLE outreach_people_new RENAME TO outreach_people",
+    "CREATE INDEX outreach_people_lead ON outreach_people(lead_id)",
+  ]);
+  const ids = [db.query<{ n: number | null }, []>("SELECT max(id) AS n FROM outreach_people").get()?.n ?? 0];
+  for (const { key, value } of db.query<{ key: string; value: string }, []>("SELECT key, value FROM kv WHERE key GLOB 'outreach.*'").all()) {
+    const named = /^outreach\.(?:sent|refused|unsure|bounced)\.(\d+)$/.exec(key)?.[1];
+    if (named) ids.push(Number(named));
+    if (key.startsWith("outreach.sending.")) {
+      try {
+        const person: unknown = (JSON.parse(value) as { person?: unknown } | null)?.person;
+        if (typeof person === "number") ids.push(person);
+      } catch {
+        // Not a claim the app wrote: it names nobody.
+      }
+    }
+  }
+  const top = Math.max(...ids);
+  db.run("DELETE FROM sqlite_sequence WHERE name = 'outreach_people'");
+  if (top > 0) db.query("INSERT INTO sqlite_sequence (name, seq) VALUES ('outreach_people', ?)").run(top);
+}
+
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
 // The research accounts database (RESEARCH_ACCOUNTS_MIGRATIONS below) has the same table.
 const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
@@ -691,6 +742,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 15, name: "outreach applied", up: outreachApplied },
   { version: 16, name: "password resets", up: db => db.run(PASSWORD_RESETS_TABLE) },
   { version: 17, name: "encrypt passwords", up: encryptStoredPasswords },
+  { version: 18, name: "outreach person ids", up: outreachPersonIds },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these
