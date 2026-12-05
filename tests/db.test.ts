@@ -781,6 +781,48 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("never folds away a held job whose application was started", () => {
+    scenario(`
+    job(1, { company: "Acme", title: "Data Engineer", status: "found" });
+    db.run("UPDATE jobs SET status = 'held', resume_frozen_at = datetime('now'), fill_checkpoint = '{}' WHERE id = 1");
+    store.logEvent("step", "filled page 1", 1);
+    job(2, { company: "Acme", title: "Data Engineer", status: "triaged" });
+    const history = store.statusHistory(1);
+    assert.equal(history.length, 1);
+
+    store.dedupeExisting();
+
+    assert.deepEqual(ids(db.query("SELECT id FROM jobs ORDER BY id").all()), [1, 2]);
+    assert.equal(store.getJob(1).status, "held");
+    assert.equal(store.getJob(1).fill_checkpoint, "{}");
+    assert.deepEqual(store.statusHistory(1), history);
+    assert.ok(store.jobEvents(1).some(e => e.message === "filled page 1"));
+    assert.ok(store.jobEvents(1).some(e => e.message.includes("#2")));
+  `);
+  });
+
+  it("never folds away a job whose application starts while the sweep is paused", () => {
+    scenario(`
+    job(1, { company: "Acme", title: "Data Engineer", status: "found" });
+    job(2, { company: "Acme", title: "Data Engineer", status: "triaged" });
+
+    // A negative slice pauses before the employer and before each row: the second pause comes after the rows
+    // were read, when the app saves a checkpoint and holds job 1.
+    const sweep = store.dedupeSweep(-1);
+    sweep.next();
+    sweep.next();
+    db.run("UPDATE jobs SET status = 'held', fill_checkpoint = '{}' WHERE id = 1");
+    store.logEvent("step", "filled page 1", 1);
+    for (const _ of sweep);
+
+    assert.deepEqual(ids(db.query("SELECT id FROM jobs ORDER BY id").all()), [1, 2]);
+    assert.equal(store.getJob(1).status, "held");
+    assert.equal(store.getJob(1).fill_checkpoint, "{}");
+    assert.ok(store.jobEvents(1).some(e => e.message === "filled page 1"));
+    assert.ok(store.jobEvents(1).some(e => e.message.includes("#2")));
+  `);
+  });
+
   it("folds a duplicate whose listing is the better one to apply through", () => {
     scenario(`
     job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", status: "triaged" });
