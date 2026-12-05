@@ -491,9 +491,17 @@ export function relocateJob(job: Job, rawUrl: string, description: string | null
   const url = normalizeUrl(rawUrl);
   const other = jobIdForUrl(url);
   if (other !== null && other !== job.id) {
-    addSource(other, job.url, job.source, job.location);
-    moveSources(job.id, other);
-    deleteJob(job.id);
+    // The owner may have held or submitted the job while its page was being fetched: fold it away only
+    // while it is still being located.
+    const merged = db.transaction(() => {
+      const now = db.query<{ status: Status }, [number]>("SELECT status FROM jobs WHERE id = ?").get(job.id);
+      if (now?.status !== "locating") return false;
+      addSource(other, job.url, job.source, job.location);
+      moveSources(job.id, other);
+      deleteJob(job.id);
+      return true;
+    })();
+    if (!merged) return "stale";
     emit({ type: "job", jobId: other });
     return "merged";
   }
