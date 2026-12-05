@@ -4,12 +4,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { finishPasswordReset, newPassword, normalizeTenantDomain, resolveAccount, startPasswordReset } from "./accounts";
 import { config, jobDir, sendsOwnLetter } from "./config";
-import { CAUSE_GUIDE, recordBlocker, WORKER_CAUSES } from "./blockers";
+import { CAUSE_GUIDE, jobBlockers, recordBlocker, WORKER_CAUSES } from "./blockers";
 import { connectTab } from "./cdp-tab";
-import type { JobBrowser } from "./chrome";
+import type { JobBrowser, SubmitPostRecord } from "./chrome";
 import { db, logEvent, moveJob, notifyJobChange, type Job } from "./db";
 import { errorMessage } from "./errors";
-import { fillPhase, isSubmitting, refuseSubmit, resetFillPhase } from "./fill-state";
+import { fillPhase, isAmbiguous, isSubmitting, refuseSubmit, resetFillPhase } from "./fill-state";
 import {
   checkpointFrom,
   confirmSubmission,
@@ -31,6 +31,7 @@ import {
   queueQuestion,
   QUESTION_REASONS,
   postingMismatch,
+  recordCheckpoint,
   resolveAmbiguityWithEvidence,
   type AmbiguityEvidence,
   approvedCoverLetter,
@@ -95,8 +96,9 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
   const messageId = (arg.optStr(args, "message_id") ?? "").trim();
   const jobTitle = (arg.optStr(args, "job_title") ?? "").trim();
   if (!reqId) return "ERROR: exact non-empty requisition_id is required for verified resolution.";
-  if (outcome !== "submitted" && outcome !== "not_submitted") return "ERROR: invalid outcome.";
-  const problem = evidenceProblem(outcome, { source, status, messageId }) ?? postingMismatch(job, { requisitionId: reqId, jobTitle });
+  if (outcome !== "submitted" && outcome !== "not_submitted" && outcome !== "closed") return "ERROR: invalid outcome.";
+  const problem =
+    evidenceProblem(outcome, { source, status, messageId }) ?? (outcome === "closed" ? null : postingMismatch(job, { requisitionId: reqId, jobTitle }));
   if (problem) return `ERROR: ${problem} Leave this application for a person (outcome unresolved) unless the evidence names this exact posting.`;
   const cp = await checkpointFrom(rt, session, args);
 
@@ -113,6 +115,20 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
     endSession(session, "verified as submitted");
     await session.handle?.done;
     return "Recorded: Application verified as submitted. Worker exiting.";
+  }
+
+  if (outcome === "closed") {
+    resolveAmbiguityWithEvidence(job.id, "closed", {
+      notes: `Verified posting closed with no submission: ${evidence}`,
+      requisitionId: reqId,
+      jobTitle,
+      source,
+      status,
+      checkpoint: cp,
+    });
+    endSession(session, "verified as closed");
+    await session.handle?.done;
+    return "Recorded: Posting verified closed with no submission. Worker exiting.";
   }
 
   resolveAmbiguityWithEvidence(job.id, "not_submitted", {
@@ -137,6 +153,10 @@ const SKIPPED_FOR = {
   phone_code: "a code sent to the candidate's phone",
   personal_login: "a personal account the candidate must sign in to",
   hcaptcha: "an hCaptcha this machine cannot pass",
+  employer_limit: "an employer application rate limit",
+  posting_changed: "a posting whose role or requirements no longer match the approved job",
+  broken_form: "a broken employer form that cannot be submitted",
+  direct_only: "direct manual submission by the applicant",
   coursework: "completed coursework the candidate does not have",
 };
 const SKIP_GUIDE =
@@ -146,8 +166,96 @@ const SKIP_GUIDE =
   "phone_code: a code texted or phoned to the candidate, or an authenticator app, with no email alternative. " +
   "personal_login: signing in to a personal account you have no credentials for (Google, LinkedIn, Microsoft, Apple). " +
   "hcaptcha: a form on jobs.lever.co, whose hCaptcha rejects every submit from this machine. Lever only: a CAPTCHA anywhere else that rejects every honest attempt goes to need_manual with cause blocked. " +
+  "employer_limit: the employer rejected submission because of an application frequency limit (e.g. 'may not apply more than N times in 30 days'). " +
+  "posting_changed: the exact URL now shows a materially different job title or seniority/requirements than the approved job. " +
+  "broken_form: the employer's own form is broken (e.g. required dropdown has invalid/unrelated options that make valid submission impossible). " +
+  "direct_only: the posting explicitly forbids third-party/automated submission (for practice auto-approved jobs; for user-approved jobs park needs_you instead). " +
   "coursework: completed coursework the form makes a condition of applying and the answer bank says the candidate lacks.";
-const SKIPPED_AFTER_SUBMIT = ["own_work", "phone_code", "hcaptcha"];
+const SKIPPED_AFTER_SUBMIT = ["own_work", "phone_code", "hcaptcha", "employer_limit", "broken_form"];
+
+const SUBMIT_DOM_INSPECT = String.raw`(() => {
+  const clean = s => (s || "").replace(/\s+/g, " ").trim();
+  const visible = el => {
+    if (!el) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const errors = [];
+  const seenErr = new Set();
+  const pushErr = t => {
+    const c = clean(t).slice(0, 180);
+    if (c && !seenErr.has(c) && errors.length < 8) { seenErr.add(c); errors.push(c); }
+  };
+  for (const el of document.querySelectorAll('[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i]')) {
+    if (!visible(el) || el.querySelector("input, textarea, select")) continue;
+    const txt = clean(el.innerText || el.textContent);
+    if (txt && txt.length <= 240) pushErr(txt);
+  }
+  for (const el of document.querySelectorAll('input:invalid, textarea:invalid, select:invalid, [aria-invalid="true"]')) {
+    if (!visible(el)) continue;
+    const lbl = clean((el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute("aria-label") || el.name || el.id || el.placeholder);
+    const msg = el.validationMessage || "invalid";
+    pushErr((lbl ? lbl + ": " : "") + msg);
+  }
+  const submitButtons = [];
+  for (const btn of document.querySelectorAll('button, input[type="submit"], [role="button"]')) {
+    if (!visible(btn)) continue;
+    const label = clean(btn.innerText || btn.value || btn.getAttribute("aria-label"));
+    if (!/\b(submit|apply|send application|complete application)\b/i.test(label) || label.length > 60) continue;
+    const r = btn.getBoundingClientRect();
+    const cx = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1);
+    const cy = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+    const hit = document.elementFromPoint(cx, cy);
+    const obscured = !!(hit && hit !== btn && !btn.contains(hit) && !hit.contains(btn));
+    submitButtons.push({
+      label,
+      disabled: !!btn.disabled || btn.getAttribute("aria-disabled") === "true",
+      in_viewport: r.top >= 0 && r.bottom <= innerHeight,
+      obscured_by: obscured ? clean((hit.tagName || "") + " " + String(hit.className || "").slice(0, 40) + " " + (hit.innerText || "").slice(0, 80)) : null,
+    });
+    if (submitButtons.length >= 4) break;
+  }
+  const captchaFrames = [];
+  for (const f of document.querySelectorAll("iframe")) {
+    const src = f.getAttribute("src") || "";
+    const title = f.getAttribute("title") || "";
+    if (!/recaptcha|hcaptcha|turnstile|cloudflare|arkose|funcaptcha|captcha/i.test(src + " " + title)) continue;
+    let host = "";
+    try { host = new URL(src, location.href).host; } catch {}
+    captchaFrames.push({ host, title: clean(title).slice(0, 80), visible: visible(f) });
+  }
+  const cookieBanners = [];
+  for (const el of document.querySelectorAll('[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [id*="onetrust" i], [class*="onetrust" i]')) {
+    if (!visible(el)) continue;
+    const st = getComputedStyle(el);
+    if (!["fixed", "sticky"].includes(st.position)) continue;
+    const accept = [...el.querySelectorAll('button, a, [role="button"]')].find(b => visible(b) && /\b(accept|agree|allow|ok|close|got it|continue)\b/i.test(clean(b.innerText)));
+    cookieBanners.push({
+      text: clean(el.innerText).slice(0, 120),
+      dismiss_button: accept ? clean(accept.innerText).slice(0, 40) : null,
+    });
+    if (cookieBanners.length >= 2) break;
+  }
+  return {
+    url: location.origin + location.pathname,
+    validation_errors: errors,
+    submit_buttons: submitButtons,
+    captcha_frames: captchaFrames,
+    cookie_banners: cookieBanners,
+  };
+})()`;
+
+function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
+  if (!posts.length) return null;
+  const succeeded = posts.some(p => p.status !== null && p.status >= 200 && p.status < 300 && !p.bodyError);
+  if (succeeded) return null;
+  const failed = posts.find(p => (p.status !== null && p.status >= 400) || p.errorText !== null || p.bodyError !== null);
+  if (!failed) return null;
+  const why = failed.status !== null ? `HTTP ${failed.status}` : (failed.errorText ?? "network error");
+  return `${failed.method} ${failed.url} returned ${why}${failed.bodyError ? `: ${failed.bodyError}` : ""}`;
+}
 
 // Why a cover letter draft cannot go to the candidate as it is, or null.
 export function coverLetterProblem(draft: string): string | null {
@@ -194,7 +302,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     return tabs.filter(tab => jobBrowser.ownsTarget(tab.id)).map(tab => tab.url);
   };
   const tools: Record<string, HostTool> = {
-    ...gmailTools(id => opened.add(id)),
+    ...gmailTools({ onRead: id => opened.add(id), shouldContinue: () => ownsFill(rt, session) }),
     application_tabs: {
       description: "Get actual CDP tab IDs and sanitized navigation URLs owned by this application. Other parked/manual drafts are inaccessible.",
       parameters: schema({}),
@@ -207,6 +315,77 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
               return ["http:", "https:"].includes(url.protocol) ? [{ tab_id: tab.id, title: tab.title, url: `${url.origin}${url.pathname}` }] : [];
             }),
         ),
+    },
+    reopen_tab: {
+      description:
+        "Open a fresh blank tab inside this application's browser scope if the assigned tab closed unexpectedly before final submit (e.g. after clicking Apply Now or a popup link). Forbidden after final submit or during verification.",
+      parameters: schema({}),
+      handler: async () => {
+        if (isVerification || isSubmitting(job.id)) return "ERROR: cannot reopen tab during verification or after final submission was authorized.";
+        if (!rt.browser.openTab) return "ERROR: browser tab creation is unavailable in this environment.";
+        const newTabId = await rt.browser.openTab(slot);
+        if (!ownsFill(rt, session)) return STALE_WORKER;
+        jobBrowser.admitTarget?.(newTabId);
+        session.checkpoint = { ...session.checkpoint, tabId: newTabId, url: null, savedAt: new Date().toISOString() };
+        recordCheckpoint(job.id, session.checkpoint);
+        logEvent("auto", `Reopened lost application tab (${newTabId})`, job.id, "fill");
+        return JSON.stringify({
+          tab_id: newTabId,
+          message: "Fresh application tab opened and admitted to scope. Attach/open it and resume from the posting or portal.",
+        });
+      },
+    },
+    clear_origin_session: {
+      description:
+        "Clear cookies and browser storage ONLY for the exact origin currently open in `tab_id`. Use when a portal gets stuck in a sign-in or unexpected sign-out loop. Forbidden after final submit or during verification.",
+      parameters: schema({ tab_id: S.str("Exact CDP tab id from application_tabs") }),
+      handler: async args => {
+        if (isVerification || isSubmitting(job.id)) return "ERROR: cannot clear site session during verification or after final submission was authorized.";
+        const tabId = arg.str(args, "tab_id");
+        if (!jobBrowser.ownsTarget(tabId)) return "ERROR: tab is outside this application's browser scope.";
+        if (!rt.browser.clearOriginSession) return "ERROR: clearing site session is unavailable in this environment.";
+        const { origin } = await rt.browser.clearOriginSession(slot, tabId);
+        logEvent("auto", `Cleared stale site session for ${origin}`, job.id, "fill");
+        return JSON.stringify({
+          cleared: true,
+          origin,
+          message: "Cleared cookies and storage for this origin only. Reload or navigate back to sign in fresh.",
+        });
+      },
+    },
+    inspect_submit: {
+      description:
+        "Inspect what happened after clicking Submit: returns every non-GET network request recorded since confirm_submit (sanitized URL, HTTP status, scrubbed error), plus visible validation errors, obscured submit buttons (e.g. cookie banners), and CAPTCHA frames on the page.",
+      parameters: schema({ tab_id: S.str("Exact CDP tab id from application_tabs") }),
+      handler: async args => {
+        const tabId = arg.str(args, "tab_id");
+        if (!jobBrowser.ownsTarget(tabId)) return "ERROR: tab is outside this application's browser scope.";
+        const posts = session.submitWatch?.posts() ?? [];
+        const rejection = definiteSubmitRejection(posts);
+        let dom: unknown = null;
+        let domError: string | null = null;
+        try {
+          const tab = await connectTab(jobBrowser.port, tabId);
+          try {
+            dom = await tab.evaluate(SUBMIT_DOM_INSPECT);
+          } finally {
+            tab.close();
+          }
+        } catch (err) {
+          domError = errorMessage(err);
+        }
+        return JSON.stringify(
+          {
+            post_count: posts.length,
+            observed_submit_rejection: rejection,
+            submit_posts: posts,
+            dom,
+            ...(domError ? { dom_error: domError } : {}),
+          },
+          null,
+          1,
+        );
+      },
     },
     checkpoint: {
       description: "Record navigation/draft identity after each page. This is NOT proof the ATS saved fields.",
@@ -239,7 +418,15 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
             error: "domain_mismatch",
             message: `${tenant} is not the site of this application: give the domain of the page this application's tab is on.`,
           });
-        const allowCreate = args["register"] === true && !isVerification && !isSubmitting(job.id);
+        const wantsRegister = args["register"] === true;
+        if (wantsRegister && (isVerification || isAmbiguous(job.id))) {
+          return JSON.stringify({
+            existing: false,
+            error: "registration_forbidden",
+            message: "Account registration is forbidden in verification mode or while submission status is ambiguous.",
+          });
+        }
+        const allowCreate = wantsRegister;
         const min = arg.optInt(args, "password_min"),
           max = arg.optInt(args, "password_max");
         return resolveAccount(domain, mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
@@ -428,8 +615,13 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
       ),
       handler: async args => {
         const cause = arg.oneOf(args, "cause", WORKER_CAUSES);
-        const refusal = arg.optStr(args, "not_submitted")?.trim();
-        if (refusal && refusal.length >= 5 && !isVerification && ownsFill(rt, session) && refuseSubmit(job.id))
+        if (cause === "no_form" && !isSubmitting(job.id)) {
+          return "ERROR: do not park no_form for the candidate. If the posting is closed/404/gone, call report_result with outcome 'closed'; if it is live with no online form (email/mail only), call report_result with outcome 'failed' and cause 'no_form'.";
+        }
+        const explicitRefusal = arg.optStr(args, "not_submitted")?.trim();
+        const observedRejection = !explicitRefusal && !isVerification ? definiteSubmitRejection(session.submitWatch?.posts() ?? []) : null;
+        const refusal = explicitRefusal && explicitRefusal.length >= 5 ? explicitRefusal : observedRejection;
+        if (refusal && !isVerification && ownsFill(rt, session) && refuseSubmit(job.id))
           logEvent("auto", `The site refused the submission, so this stop can be retried: ${refusal}`, job.id, "fill");
         let checkpoint = session.checkpoint;
         let reason = arg.str(args, "reason");
@@ -469,6 +661,13 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           stopFailedFill(rt, session, note, cause ?? "no_response");
           return "Submission ambiguity recorded; automatic retry forbidden.";
         }
+        if (outcome === "failed" && (cause === "browser" || cause === "site_down")) {
+          const retryBudget = cause === "browser" ? 3 : 4;
+          const prior = jobBlockers(job.id).filter(b => b.cause === cause).length;
+          if (prior < retryBudget) {
+            return parkFill(rt, session, { kind: "manual", text: note }, session.checkpoint, { cause, detail: note });
+          }
+        }
         const move =
           outcome === "submitted" || outcome === "already_applied"
             ? to.submitted(note)
@@ -495,8 +694,8 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         {
           outcome: {
             type: "string",
-            enum: ["submitted", "not_submitted", "unresolved"],
-            description: "Verified status of the exact application",
+            enum: ["submitted", "not_submitted", "closed", "unresolved"],
+            description: "Verified status of the exact application (use 'closed' if the posting is filled/gone and no account or confirmation email exists)",
           },
           evidence: S.str("Verbatim observed text/evidence from portal, form validation, or confirmation message"),
           source: {
@@ -506,7 +705,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           },
           status: {
             type: "string",
-            enum: ["submitted", "not_submitted", "draft", "incomplete", "rejected"],
+            enum: ["submitted", "not_submitted", "draft", "incomplete", "rejected", "closed"],
             description: "Observed status category",
           },
           requisition_id: { type: "string", description: "Exact job or requisition ID verified on page or email" },

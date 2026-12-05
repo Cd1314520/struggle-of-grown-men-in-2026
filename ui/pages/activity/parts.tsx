@@ -10,19 +10,19 @@ import { href } from "../../lib/router";
 import type { FeedJob } from "./feed";
 
 export interface ActivityHead {
-  tabs: ReactNode;
+  view: ReactNode;
   run: ReactNode;
   summary: Summary | undefined;
 }
 
-export function activityBar(head: ActivityHead, own: Omit<WorkspaceBarProps, "title" | "tabs"> = {}): WorkspaceBarProps {
+export function activityBar(head: ActivityHead, filters?: ReactNode, own: Omit<WorkspaceBarProps, "title" | "tabs" | "actions"> = {}): WorkspaceBarProps {
   return {
     title: "Activity",
-    tabs: head.tabs,
+    tabs: head.view,
     ...own,
     actions: (
       <>
-        {own.actions}
+        {filters}
         {head.run}
       </>
     ),
@@ -42,9 +42,19 @@ export function Clock({ at, className }: { at: string; className?: string }) {
 
 export function JobLink({ job, className }: { job: FeedJob; className?: string }) {
   return (
-    <a href={href("job", job.id)} className={cn("group/job flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-sm touch:-my-2 touch:py-2", className)}>
-      <span className="max-w-full truncate font-medium text-fg-muted group-hover/job:text-fg">{job.company ?? `Job ${job.id}`}</span>
-      {job.title && <span className="truncate text-fg-muted group-hover/job:text-fg">{job.title}</span>}
+    <a
+      href={href("job", job.id)}
+      className={cn("group/job flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-sm touch:-my-1.5 touch:py-1.5", className)}
+    >
+      <span className="font-medium text-fg group-hover/job:underline [overflow-wrap:anywhere]">{job.company ?? `Job ${job.id}`}</span>
+      {job.title && (
+        <span className="text-fg-muted group-hover/job:text-fg [overflow-wrap:anywhere]">
+          <span aria-hidden className="mr-1.5 text-fg-subtle">
+            ·
+          </span>
+          {job.title}
+        </span>
+      )}
     </a>
   );
 }
@@ -59,7 +69,7 @@ export function Fold({ label, children }: { label: string; children: ReactNode }
         onClick={() => {
           setOpen(!open);
         }}
-        className="inline-flex items-center gap-1 text-sm font-medium text-fg-muted hover:text-fg touch:-my-2 touch:py-2"
+        className="pane-caption inline-flex items-center gap-1 font-medium text-fg-muted hover:text-fg touch:min-h-9"
       >
         {label}
         <ChevronRight className={cn("size-3.5 transition-transform", open && "rotate-90")} />
@@ -78,16 +88,12 @@ export function useActivityPages(feed: "highlights" | "all", kinds: readonly str
   });
 }
 
-export function LoadOlder({ more, loading, onLoad }: { more: boolean; loading: boolean; onLoad: () => void }) {
+export function LoadOlder({ loading, onLoad }: { loading: boolean; onLoad: () => void }) {
   return (
     <ListFooter center>
-      {more ? (
-        <Button size="sm" loading={loading} onClick={onLoad}>
-          Load older
-        </Button>
-      ) : (
-        <span>That's everything in the log.</span>
-      )}
+      <Button size="sm" loading={loading} onClick={onLoad}>
+        Load older
+      </Button>
     </ListFooter>
   );
 }

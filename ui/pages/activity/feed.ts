@@ -97,7 +97,12 @@ function said(e: Pick<ActivityItem, "kind" | "message">): Said | null {
     if (m) return f(m);
   }
   const text = plain(e);
-  return text === null ? null : { text };
+  if (text === null) return null;
+  if (e.kind === "gate" && text.startsWith("Got stuck: ")) {
+    const detail = text.slice("Got stuck: ".length).trim();
+    if (detail.length > 90 || detail.includes("\n")) return { text: "Paused for your hand-off.", detail };
+  }
+  return { text };
 }
 
 const IDS = /\s*\(Claude Code session [\w-]+\)|\s*\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -342,7 +347,7 @@ export function feed(items: readonly ActivityItem[]): FeedRow[] {
     const s = said(e);
     if (s === null) continue;
     const text = e.kind === "error" ? shorten(s.text) : s.text;
-    const same = e.kind === "error" ? text.toLowerCase().replace(/\d+/g, "#") : text,
+    const same = e.kind === "error" ? e.message.toLowerCase().replace(/\d+/g, "#") : text,
       key = `${day}|${e.kind}|${same}|${s.detail ?? ""}`,
       twin = twins.get(key);
     if (twin) {
@@ -355,7 +360,7 @@ export function feed(items: readonly ActivityItem[]): FeedRow[] {
       continue;
     }
     const r = row(e, day, text);
-    r.detail = s.detail ?? null;
+    r.detail = e.kind === "error" ? e.message : (s.detail ?? null);
     r.url = s.url ?? null;
     if (e.message.startsWith("Track: ")) r.weight = "normal";
     if (e.kind === "mail") {

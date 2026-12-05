@@ -3,6 +3,67 @@ import { cn } from "../../lib/cn";
 import { ago, agoShort, dateTime, parseAt } from "../../lib/format";
 import { Tooltip } from "./tooltip";
 
+export function scoreTone(value: number, threshold?: number | null) {
+  return threshold != null && value < threshold ? "text-fg-subtle" : value >= 80 ? "text-success-text" : "text-fg";
+}
+
+export function ScoreBar({ value, threshold, className }: { value: number; threshold?: number | null | undefined; className?: string | undefined }) {
+  const clamped = Math.max(0, Math.min(100, value));
+  return (
+    <div className={cn("relative h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-muted", className)} aria-hidden>
+      <div
+        className={cn(
+          "absolute inset-y-0 left-0 rounded-full transition-[width]",
+          clamped >= 80 ? "bg-success" : clamped >= (threshold ?? 0) ? "bg-accent" : "bg-fg-subtle",
+        )}
+        style={{ width: `${clamped}%` }}
+      />
+      {threshold != null && (
+        <div
+          className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg/60 ring-1 ring-surface/75"
+          style={{ left: `${Math.max(0, Math.min(100, threshold))}%` }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ScoreBadge({
+  value,
+  threshold,
+  size = "sm",
+  label = "Fit",
+  className,
+}: {
+  value: number | null;
+  threshold?: number | null | undefined;
+  size?: "sm" | "md";
+  label?: string;
+  className?: string | undefined;
+}) {
+  const strong = value != null && value >= 80;
+  const below = value != null && threshold != null && value < threshold;
+  const pillTone =
+    value == null || below
+      ? "border-border/70 bg-subtle text-fg-muted"
+      : strong
+        ? "border-success/25 bg-success-soft text-success-text"
+        : "border-border bg-subtle text-fg";
+  return (
+    <span
+      className={cn(
+        "tabular inline-flex shrink-0 items-center justify-center gap-1 rounded-md border leading-none whitespace-nowrap",
+        size === "md" ? "h-6 px-2 text-xs" : "h-5 px-1.5 text-xs",
+        pillTone,
+        className,
+      )}
+    >
+      {label && <span className={cn("font-normal", !strong && value != null && !below && "text-fg-muted")}>{label}</span>}
+      <span className="font-semibold">{value ?? "–"}</span>
+    </span>
+  );
+}
+
 export function Score({
   value,
   threshold,
@@ -14,19 +75,16 @@ export function Score({
   size?: "sm" | "lg";
   className?: string;
 }) {
-  if (value == null) return <span className={cn("text-sm text-fg-subtle", className)}>–</span>;
-  const tone = threshold != null && value < threshold ? "text-fg-subtle" : value >= 80 ? "text-success-text" : "text-fg";
-  if (size === "sm") return <span className={cn("tabular inline-block min-w-[3ch] text-right text-sm font-semibold", tone, className)}>{value}</span>;
+  if (value == null) return <span className={cn("pane-caption", className)}>–</span>;
+  const tone = scoreTone(value, threshold);
+  if (size === "sm") return <span className={cn("pane-body tabular font-semibold", tone, className)}>{value}</span>;
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <span className={cn("tabular text-2xl font-semibold", tone)}>{value}</span>
-      <div className="relative h-1 w-16 overflow-hidden rounded-full bg-muted">
-        <div
-          className={cn("absolute inset-y-0 left-0 rounded-full", value >= 80 ? "bg-success" : value >= (threshold ?? 0) ? "bg-accent" : "bg-fg-subtle")}
-          style={{ width: `${value}%` }}
-        />
-        {threshold != null && <div className="absolute inset-y-0 w-px bg-fg-muted" style={{ left: `${threshold}%` }} />}
+      <div className="tabular flex items-baseline gap-0.5 leading-none">
+        <span className={cn("text-xl font-semibold", tone)}>{value}</span>
+        <span className="text-xs font-normal text-fg-subtle">/100</span>
       </div>
+      <ScoreBar value={value} threshold={threshold} className="w-20" />
     </div>
   );
 }
@@ -41,10 +99,11 @@ const TINTS = [
 ];
 export function CompanyMark({ name, size = "md", className }: { name: string; size?: "sm" | "md" | "lg"; className?: string }) {
   const words = name
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
     .split(/\s+/)
     .filter(Boolean);
-  const initials = (words.length > 1 ? (words[0]?.[0] ?? "") + (words[1]?.[0] ?? "") : name.slice(0, 2)).toUpperCase();
+  const initials = (words.length > 1 ? (words[0]?.[0] ?? "") + (words[1]?.[0] ?? "") : (words[0] ?? name).slice(0, 2)).toUpperCase();
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) | 0;
   return (
@@ -67,7 +126,7 @@ export function Time({ at, short, className, prefix = "" }: { at: string | numbe
   const ms = typeof at === "number" ? at : parseAt(at);
   return (
     <Tooltip content={dateTime(ms)}>
-      <time dateTime={new Date(ms).toISOString()} className={cn("tabular whitespace-nowrap", className)}>
+      <time dateTime={new Date(ms).toISOString()} title={dateTime(ms)} className={cn("tabular whitespace-nowrap", className)}>
         {prefix}
         {short ? agoShort(ms) : ago(ms)}
       </time>
@@ -84,13 +143,13 @@ export function Properties({
 }) {
   return (
     <div className={cn("@container", className)}>
-      <dl className="grid gap-y-3 text-sm @md:grid-cols-[minmax(96px,160px)_1fr] @md:gap-x-6 @md:gap-y-2.5">
+      <dl className="pane-body grid gap-y-3 @md:grid-cols-[minmax(96px,160px)_minmax(0,1fr)] @md:gap-x-6 @md:gap-y-2">
         {items.filter(Boolean).map((item, i) => {
           const [k, v] = item as readonly [ReactNode, ReactNode];
           return (
             <div key={i} className="flex min-w-0 flex-col gap-0.5 @md:contents">
-              <dt className="text-fg-muted">{k}</dt>
-              <dd className="min-w-0 break-words text-fg">{v}</dd>
+              <dt className="pane-caption">{k}</dt>
+              <dd className="pane-body text-fg">{v}</dd>
             </div>
           );
         })}

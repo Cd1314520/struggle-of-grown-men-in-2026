@@ -82,6 +82,8 @@ interface SimulatedWorker {
   exit: () => void;
   fail: (error: string) => void;
 }
+const closedApplicationTabs: string[] = [];
+const { promise: closeWait, resolve: releaseCloseWait } = Promise.withResolvers<undefined>();
 const workers: SimulatedWorker[] = [];
 const runWorker = (options: WorkerOptions): WorkerHandle => {
   const { promise: done, resolve } = Promise.withResolvers<Awaited<WorkerHandle["done"]>>();
@@ -115,6 +117,12 @@ const windowMoves: string[] = [];
 if (scenario?.startsWith("restart-")) for (const id of [1, 2, 3, 4]) simulatedTabs.add(id === 1 ? "draft-tab" : `draft-tab-${id}`);
 const browser: Browser = {
   ensureChrome: async () => {},
+  closeApplicationTab: async (_slot: number, tabId: string, stillOwned: () => boolean) => {
+    if (scenario === "cleanup-hung") await closeWait;
+    if (!stillOwned()) return;
+    closedApplicationTabs.push(tabId);
+    simulatedTabs.delete(tabId);
+  },
   pruneTabs: async () => {},
   screenshot: () => Promise.resolve(null),
   showWindows: (slot: number, visible: boolean) => {
@@ -136,11 +144,15 @@ const browser: Browser = {
     const id = saved !== null && reused ? saved : ++nextTab === 1 ? "draft-tab" : `draft-tab-${nextTab}`;
     simulatedTabs.add(id);
     let revoked = false;
+    const owned = new Set([id]);
     const b: JobBrowser = {
       tabId: id,
       reused,
       port: config.chrome.proxyPort,
-      ownsTarget: target => !revoked && target === id,
+      ownsTarget: target => !revoked && owned.has(target),
+      admitTarget: target => {
+        if (!revoked) owned.add(target);
+      },
       revoke: () => {
         revoked = true;
       },
@@ -484,8 +496,8 @@ if (scenario === "freshest-first") {
   process.exit(0);
 }
 
-if (scenario === "cover-letter" || scenario === "cover-letter-sent") {
-  config.coverLetters = "draft";
+if (scenario === "cover-letter" || scenario === "cover-letter-sent" || scenario === "owner-prose") {
+  config.coverLetters = scenario === "owner-prose" ? "skip" : "draft";
   config.ownWritingAbove = 80;
 }
 if (scenario === "paced") {
@@ -495,6 +507,7 @@ if (scenario === "paced") {
 addJob(1);
 // The owner writes for a job scoring above `ownWritingAbove`; the worker's own letter goes in at or below it.
 if (scenario === "cover-letter") db.query("UPDATE jobs SET score = 91 WHERE id = 1").run();
+if (scenario === "owner-prose") db.query("UPDATE jobs SET score = 91 WHERE id = 1").run();
 if (scenario === "cover-letter-sent") db.query("UPDATE jobs SET score = 80 WHERE id = 1").run();
 if (
   [
@@ -506,17 +519,68 @@ if (
     "confirm",
     "terminal-success",
     "terminal-closed",
+    "cleanup-settled",
+    "cleanup-shared",
+    "cleanup-evidence",
+    "cleanup-hung",
     "terminal-persistence-failure",
   ].includes(scenario ?? "")
 )
   addJob(2);
 if (scenario === "paced") db.query("UPDATE jobs SET posted_at = ? WHERE id = 2").run(new Date(Date.now() - 3 * 864e5).toISOString());
-if (["manual-same-employer", "terminal-success", "terminal-closed", "terminal-persistence-failure"].includes(scenario ?? ""))
+if (["manual-same-employer", "terminal-success", "terminal-closed", "terminal-persistence-failure", "cleanup-settled", "cleanup-hung"].includes(scenario ?? ""))
   updateJob(2, { company: jobRow(1).company, company_key: jobRow(1).company_key });
 scheduler.pump();
 await until(() => workers.length === 1);
 const first = workerAt(0);
 const initialSha = must(jobRow(1).resume_sha, "resume SHA for job 1");
+if (scenario === "cleanup-settled" || scenario === "cleanup-shared" || scenario === "cleanup-evidence" || scenario === "cleanup-hung") {
+  if (scenario === "cleanup-shared") {
+    const frozen = resume.freezeResume(2);
+    updateJob(2, { resume_sha: frozen.sha, resume_frozen_at: new Date().toISOString() });
+    core.recordCheckpoint(2, {
+      version: 1,
+      slot: 0,
+      tabId: "draft-tab",
+      url: navigation.url,
+      step: "Shared checkpoint",
+      notes: "Must preserve shared target",
+      resumeSha: frozen.sha,
+      savedAt: new Date().toISOString(),
+    });
+  }
+  await call(first, "report_result", { outcome: "closed", note: "Posting expired" });
+  if (scenario === "cleanup-evidence") authorizeSubmit(1);
+  assert.deepEqual(closedApplicationTabs, [], "tab remains open until the worker process exits");
+  first.exit();
+  if (scenario === "cleanup-hung") {
+    await until(() => workers.length === 2);
+    releaseCloseWait(undefined);
+    await Bun.sleep(10);
+    assert.deepEqual(closedApplicationTabs, [], "late cleanup cannot close after scheduler ownership transfers");
+    process.exit(0);
+  }
+  await until(() => !scheduler.activeFillSession(1));
+  assert.deepEqual(
+    closedApplicationTabs,
+    scenario === "cleanup-settled" ? ["draft-tab"] : [],
+    "cleanup closes only a settled, unshared checkpoint without submission evidence",
+  );
+  if (scenario === "cleanup-shared") assert.equal(simulatedTabs.has("draft-tab"), true);
+  if (scenario === "cleanup-settled") {
+    await until(() => workers.length === 2);
+    assert.equal(workerAt(1).options.jobId, 2, "slot and same-employer ownership release only after tab cleanup");
+  }
+  process.exit(0);
+}
+if (scenario === "owner-prose") {
+  assert.doesNotMatch(first.options.prompt, /Editing a free-text answer|humanizer|edit it as .* below says/i);
+  assert.match(first.options.prompt, /candidate writes the prose of this application themselves/);
+  assert.match(first.options.prompt, /takes precedence over the low-stakes icebreakers and words the posting asks for below/);
+  assert.match(first.options.prompt, /never write a cover letter/);
+  assert.match(first.options.prompt, /Before final submit:.*re-observe and verify all fields/);
+  process.exit(0);
+}
 
 if (scenario === "release" || scenario === "quick-answer") {
   const parking = call(first, "ask_user", question);
@@ -573,6 +637,7 @@ if (scenario === "release" || scenario === "quick-answer") {
   assert.match(first.options.prompt, /Ask in the same way for an answer the employer says must be written without AI/);
   assert.match(first.options.prompt, /written without AI and the candidate has not written it/);
   assert.match(first.options.prompt, /the application parks while the candidate reads and edits your draft/);
+  assert.match(first.options.prompt, /Editing a free-text answer[\s\S]*# Humanizer: remove AI writing patterns/);
   assert.equal(gate.kind, "cover_letter");
   assert.deepEqual(gate.options, [letter], "the draft travels on the gate for the owner to edit");
   assert.equal(jobRow(1).status, "needs_input", "a letter waits for the owner even though nothing else would");
@@ -1101,8 +1166,10 @@ ${letter}`),
   scheduler.pump();
   await until(() => workers.length === 3);
   const third = workerAt(2);
-  assert.equal(third.options.jobId, 1);
-
+  assert.match(third.options.prompt, /VERIFICATION-ONLY MODE/);
+  assert.match(third.options.prompt, /verify one job application's submission status/);
+  assert.match(third.options.prompt, /Verification-only workers must NEVER complete pending challenges/);
+  assert.doesNotMatch(third.options.prompt, /Editing a free-text answer|humanizer|edit it as .* below says/i);
   const submitAttempt = await call(third, "confirm_submit", { ...navigation, summary });
   assert.match(submitAttempt, /ERROR: verification workers are strictly forbidden/);
 
@@ -1258,6 +1325,7 @@ ${letter}`),
 
   scheduler.pump();
   assert.equal(workers.length, 2, "slot remains occupied until handle.done / process exit");
+  assert.equal(simulatedTabs.has("draft-tab"), true, "a terminal report cannot close the tab before worker exit");
   assert.equal(scheduler.activeFillSession(1), true, "session remains until process exit");
   assert.equal(scheduler.fillSlot(1), null, "slot ownership revoked for inactive session");
   assert.equal(jobRow(2).status, "approved", "same-employer job cannot start while previous worker runs");
@@ -1281,7 +1349,7 @@ ${letter}`),
   assert.equal(jobRow(1).status, "submitted");
   assert.equal(jobRow(2).status, "filling");
 
-  assert.equal(simulatedTabs.has("draft-tab"), true, "tabs preserved");
+  assert.equal(simulatedTabs.has("draft-tab"), false, "the finished application's tab is released after exit");
   assert.equal(jobRow(1).resume_sha, initialSha, "frozen resume preserved");
   assert.equal(resume.frozenResume(1, initialSha).sha, initialSha);
   third.exit();

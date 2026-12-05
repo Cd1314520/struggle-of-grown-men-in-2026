@@ -4,8 +4,7 @@ import { CompanyMark, ListGroup, ListRow, Time } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { href } from "../../lib/router";
-import { whyLabel } from "../../lib/why";
-import { contextText, queuedAfter, questionText, sections, shape, stale } from "./model";
+import { queuedAfter, questionText, sections, shape, stale } from "./model";
 
 function QueueRow({ group, selected, desktopOnly }: { group: QuestionGroup; selected: boolean; desktopOnly: boolean }) {
   const company = group.jobs[0]?.company ?? "";
@@ -13,14 +12,13 @@ function QueueRow({ group, selected, desktopOnly }: { group: QuestionGroup; sele
     others = new Set(group.jobs.map(j => j.company)).size - 1,
     after = queuedAfter(group),
     title = questionText(group.text);
-  const gist = [
-    many > 1 ? plural(many, "application") : null,
-    shape(group),
-    group.why === "free_text" || group.why === "other" ? null : whyLabel(group.why),
-    after > 0 ? `+${after} to follow` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const gist = (
+    <div className="flex flex-col gap-0.5">
+      <span>{shape(group)}</span>
+      {many > 1 && <span>{plural(many, "application")}</span>}
+      {after > 0 && <span>{plural(after, "more question")} after this</span>}
+    </div>
+  );
   return (
     <ListRow
       href={href("questions", group.key)}
@@ -31,11 +29,9 @@ function QueueRow({ group, selected, desktopOnly }: { group: QuestionGroup; sele
       className={cn(desktopOnly && "max-lg:bg-transparent max-lg:before:hidden")}
       lead={<CompanyMark name={company} />}
       title={title}
-      titleLines={3}
-      titleClassName="lg:line-clamp-2! lg:whitespace-normal! touch:line-clamp-3!"
-      secondary={others > 0 ? `${company} +${others}` : company}
+      titleClassName="line-clamp-2 whitespace-pre-line [overflow-wrap:anywhere]"
+      secondary={<span className="whitespace-pre-line [overflow-wrap:anywhere]">{others > 0 ? `${company} +${others}` : company}</span>}
       gist={gist}
-      snippet={title.length < 30 ? contextText(group) || null : null}
       fact={<Time at={group.createdAt} short className={cn(stale(group) && "text-warning-text")} />}
     />
   );

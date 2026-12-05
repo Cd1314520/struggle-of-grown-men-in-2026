@@ -36,7 +36,7 @@ export interface Blocker {
   at: string;
   gate_id: string | null;
 }
-export type ListedBlocker = Blocker & Pick<Job, "company" | "title" | "url" | "status">;
+export type ListedBlocker = Blocker & Pick<Job, "company" | "title" | "url" | "status" | "score">;
 
 export function recordBlocker(jobId: number, cause: BlockerCause, detail: string, gateId: string | null) {
   db.query("INSERT INTO blockers (job_id, cause, detail, gate_id) VALUES (?, ?, ?, ?)").run(jobId, cause, detail.trim(), gateId);
@@ -59,5 +59,7 @@ export const siteBlockedJobs = () =>
 
 export const listBlockers = () =>
   db
-    .query<ListedBlocker, []>("SELECT b.*, j.company, j.title, j.url, j.status FROM blockers b JOIN jobs j ON j.id = b.job_id ORDER BY b.at DESC, b.id DESC")
+    .query<ListedBlocker, []>(
+      "SELECT b.*, j.company, j.title, j.url, j.status, j.score FROM blockers b JOIN jobs j ON j.id = b.job_id ORDER BY b.at DESC, b.id DESC",
+    )
     .all();

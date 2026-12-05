@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import type { JobDetail } from "../../../src/api-types";
-import { Clamp, Disclosure, Section, StatusDot } from "../../components/ui";
+import { Clamp, Disclosure, Linkified, Section, StatusDot } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { cap, clock, dayLabel, plain, plural } from "../../lib/format";
+import { cap, clock, dayLabel, plural } from "../../lib/format";
 import { CAUSE, STATUS, type Tone } from "../../lib/labels";
 import { timelineOf, workerName, type Entry } from "./model";
 
@@ -21,8 +21,8 @@ const clean = (text: string) => text.replace(SESSION, "");
 function Detail({ text }: { text: string }) {
   if (!text) return null;
   return (
-    <Clamp lines={2} touchLines={3} className="mt-0.5 text-sm text-fg-muted">
-      {cap(plain(clean(text)))}
+    <Clamp lines={3} className="pane-body mt-1 whitespace-pre-line [overflow-wrap:anywhere] text-fg-muted">
+      <Linkified fullUrl text={cap(clean(text))} />
     </Clamp>
   );
 }
@@ -85,10 +85,8 @@ function Line({ tone, title, time, last, quiet, children }: { tone: Tone; title:
       {!last && <span aria-hidden className="absolute top-4 bottom-0 left-[3.5px] w-px bg-border" />}
       <StatusDot tone={tone} className="mt-1.5" />
       <div className="min-w-0 flex-1">
-        <p className={cn("text-sm", quiet ? "text-fg-muted" : "font-medium text-fg")}>
-          {title}
-          <span className="tabular ml-2 font-normal whitespace-nowrap text-fg-muted">{time}</span>
-        </p>
+        <p className={cn("pane-body [overflow-wrap:anywhere]", quiet ? "text-fg-muted" : "font-medium text-fg")}>{title}</p>
+        <p className="pane-caption tabular">{time}</p>
         {children}
       </div>
     </li>
@@ -99,10 +97,10 @@ const span = (from: number, at: number) => (clock(from) !== clock(at) ? `${clock
 
 function Steps({ steps }: { steps: string[] }) {
   return (
-    <ol className="flex flex-col divide-y divide-border font-mono text-xs leading-5">
+    <ol className="flex flex-col divide-y divide-border pane-body">
       {[...steps].reverse().map((s, i) => (
-        <li key={i} className="line-clamp-3 py-1.5 break-all first:pt-0 last:pb-0" title={s}>
-          {s}
+        <li key={i} className="py-1.5 whitespace-pre-wrap break-words first:pt-0 last:pb-0" title={s}>
+          <Linkified fullUrl text={s} />
         </li>
       ))}
     </ol>
@@ -110,30 +108,24 @@ function Steps({ steps }: { steps: string[] }) {
 }
 
 function Agent({ item, last }: { item: Extract<Item, { kind: "agent" }>; last: boolean }) {
-  const said = item.parts.filter(p => p.type === "event");
-  const steps = item.parts.reduce((n, p) => n + (p.type === "run" ? p.steps.length : 0), 0);
-  const lead = said[0]?.detail ?? "";
-  const summary = [said.length > 1 && plural(said.length, "update"), steps > 0 && plural(steps, "step")].filter(Boolean).join(", ");
-  const more = said.length > 1 || steps > 0;
   return (
     <Line tone="neutral" title={item.who} time={span(item.from, item.at)} last={last} quiet>
-      <Detail text={lead} />
-      {more && (
-        <Disclosure summary={`Show ${summary}`} className="mt-1">
-          <ol className="flex flex-col gap-3">
-            {item.parts.map((p, i) => (
-              <li key={i}>
-                <p className="tabular text-xs text-fg-muted">{p.type === "run" ? `${span(p.from, p.at)}, ${plural(p.steps.length, "step")}` : clock(p.at)}</p>
-                {p.type === "run" ? (
-                  <Steps steps={p.steps} />
-                ) : (
-                  <p className="mt-0.5 text-sm break-words whitespace-pre-line text-fg">{cap(plain(clean(p.detail)))}</p>
-                )}
-              </li>
-            ))}
-          </ol>
-        </Disclosure>
-      )}
+      <Disclosure summary="Show work details" className="mt-1">
+        <ol className="flex flex-col gap-3">
+          {item.parts.map((p, i) => (
+            <li key={i}>
+              <p className="tabular pane-caption">{p.type === "run" ? span(p.from, p.at) : clock(p.at)}</p>
+              {p.type === "run" ? (
+                <Steps steps={p.steps} />
+              ) : (
+                <p className="mt-1 pane-body whitespace-pre-line [overflow-wrap:anywhere] text-fg">
+                  <Linkified fullUrl text={cap(clean(p.detail))} />
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+      </Disclosure>
     </Line>
   );
 }
@@ -143,11 +135,6 @@ function Row({ e, last }: { e: Entry; last: boolean }) {
   return (
     <Line tone={d.tone} title={d.title} time={e.type === "run" ? span(e.from, e.at) : clock(e.at)} last={last}>
       <Detail text={d.detail} />
-      {e.type === "run" && (
-        <Disclosure summary="Show steps" className="mt-1">
-          <Steps steps={e.steps} />
-        </Disclosure>
-      )}
     </Line>
   );
 }

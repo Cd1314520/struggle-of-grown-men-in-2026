@@ -5,19 +5,7 @@ import { Check, Copy, ExternalLink, Mail, Search, Trash2, X } from "lucide-react
 import { useState } from "react";
 import { toast } from "sonner";
 import type { OutreachItem, OutreachState } from "../../../src/api-types";
-import {
-  Button,
-  Callout,
-  CompanyMark,
-  EmptyState,
-  ListBody,
-  ListRow,
-  Select,
-  SkeletonRows,
-  Workspace,
-  WorkspaceSection,
-  WorkspaceStrip,
-} from "../../components/ui";
+import { Button, Callout, CompanyMark, EmptyState, ListBody, ListRow, Select, SkeletonRows, Workspace, WorkspaceSection } from "../../components/ui";
 import { api, refreshAll, useOutreach } from "../../lib/api";
 
 const STAGES = [
@@ -275,23 +263,24 @@ export function OutreachPage() {
           </>
         ),
       }}
-      strip={
-        state && (
-          <WorkspaceStrip
-            items={[
-              { label: "Sent today", value: `${state.sentToday} of ${state.perDay}` },
-              { label: "Follow-ups due", value: state.followUps.length },
-              { label: "Replied", value: state.replied.length },
-              { label: "Send from", value: state.sendFrom ?? "not set" },
-            ]}
-          />
-        )
-      }
     >
       {!state ? (
         <SkeletonRows />
       ) : (
         <>
+          <dl className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-8 gap-y-1 border-b border-border px-(--list-x) py-2">
+            {[
+              { label: "Sent today", value: `${state.sentToday} of ${state.perDay}` },
+              { label: "Follow-ups due", value: state.followUps.length },
+              { label: "Replied", value: state.replied.length },
+              { label: "Send from", value: state.sendFrom ?? "not set" },
+            ].map(s => (
+              <div key={s.label} className="flex items-baseline gap-2">
+                <dt className="text-sm text-fg-muted">{s.label}</dt>
+                <dd className="tabular text-sm font-semibold text-fg">{s.value}</dd>
+              </div>
+            ))}
+          </dl>
           <Notes state={state} />
           <Section title="Today's emails" items={state.today} empty="No drafts waiting" />
           <Section title="Follow-ups due" items={state.followUps} followUp />

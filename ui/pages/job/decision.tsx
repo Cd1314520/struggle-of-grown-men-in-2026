@@ -25,7 +25,6 @@ import type { JobDetail } from "../../../src/api-types";
 import { RETRYABLE } from "../../../src/status";
 import {
   Button,
-  Clamp,
   ConfirmDialog,
   Dialog,
   DialogContent,
@@ -36,7 +35,6 @@ import {
   MenuItem,
   MenuSeparator,
   MenuTrigger,
-  Properties,
   Spinner,
   StatusDot,
   Textarea,
@@ -44,7 +42,7 @@ import {
 } from "../../components/ui";
 import { useQuestions, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
-import { ago, cap, plain } from "../../lib/format";
+import { cap, plain } from "../../lib/format";
 import { combo, useHotkeys } from "../../lib/hotkeys";
 import type { Tone } from "../../lib/labels";
 import { href } from "../../lib/router";
@@ -78,8 +76,8 @@ export interface Decision {
   running?: boolean;
 }
 
-const CHECK_ROW = "flex flex-col gap-2 py-3 @md:flex-row @md:items-center @md:gap-4";
-const CHECK_LABEL = "text-sm text-fg-muted @md:w-36 @md:shrink-0";
+const CHECK_ROW = "flex flex-col gap-2 py-3";
+const CHECK_LABEL = "pane-caption";
 
 const RUNNING_TITLE: Partial<Record<JobDetail["status"], string>> = {
   approved: "Queued to apply",
@@ -89,26 +87,33 @@ const RUNNING_TITLE: Partial<Record<JobDetail["status"], string>> = {
   locating: "Finding the posting",
 };
 
-function Asked({ text, context }: { text: string; context?: string | undefined }) {
-  const long = text.length > 220 || text.split("\n").length > 3;
+function Asked({
+  text,
+  context,
+  promptLabel = "Employer asks",
+  contextLabel = "Form context",
+}: {
+  text: string;
+  context?: string | undefined;
+  promptLabel?: string;
+  contextLabel?: string;
+}) {
   const extra = context?.trim() && context.trim() !== text.trim() ? context.trim() : "";
   return (
-    <div className="flex flex-col gap-2">
-      {long ? (
-        <blockquote className="border-l-2 border-border-strong pl-3">
-          <Clamp lines={5} className="text-sm text-fg">
-            <Linkified text={text} />
-          </Clamp>
-        </blockquote>
-      ) : (
-        <p className="text-base font-medium text-fg">
-          <Linkified text={text} />
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="min-w-0">
+        <div className="pane-caption">{promptLabel}</div>
+        <p className="pane-body [overflow-wrap:anywhere]">
+          <Linkified fullUrl text={text} />
         </p>
-      )}
+      </div>
       {extra && (
-        <Clamp lines={3} className="text-sm text-fg-muted">
-          <Linkified text={extra} />
-        </Clamp>
+        <div className="min-w-0">
+          <div className="pane-caption">{contextLabel}</div>
+          <p className="pane-body [overflow-wrap:anywhere]">
+            <Linkified fullUrl text={extra} />
+          </p>
+        </div>
       )}
     </div>
   );
@@ -118,17 +123,22 @@ function WhyAsked({ gate }: { gate: NonNullable<JobDetail["gate"]> }) {
   const label = whyLabel(gate.why);
   if (!label && !gate.missing) return null;
   return (
-    <p className="text-sm break-words text-fg-muted" title={label && gate.missing ? `Missing: ${gate.missing}` : undefined}>
-      {label ? <span className="font-medium text-fg">{label}</span> : `Missing: ${gate.missing}`}
-    </p>
+    <div className="min-w-0">
+      {label && <p className="pane-body [overflow-wrap:anywhere]">{label}</p>}
+      {gate.missing && (
+        <div className="mt-1">
+          <div className="pane-caption">Missing information</div>
+          <p className="pane-body [overflow-wrap:anywhere]">{gate.missing}</p>
+        </div>
+      )}
+    </div>
   );
 }
 
 function Options({ options, value, onPick }: { options: readonly string[]; value?: string; onPick?: (o: string) => void }) {
   if (!options.length) return null;
-  const inline = options.length <= 4 && options.every(o => o.length <= 28);
   return (
-    <div className={cn("flex gap-1.5", inline ? "flex-wrap" : "flex-col")} role={onPick ? "radiogroup" : undefined} aria-label="Options">
+    <div className="flex min-w-0 flex-col divide-y divide-border border-y border-border" role={onPick ? "radiogroup" : undefined} aria-label="Options">
       {options.map(o =>
         onPick ? (
           <button
@@ -140,14 +150,13 @@ function Options({ options, value, onPick }: { options: readonly string[]; value
               onPick(o);
             }}
             className={cn(
-              "flex min-h-9 items-center gap-2.5 rounded-md border px-3 py-1.5 text-left text-sm transition-colors",
-              !inline && "w-full",
-              value === o ? "border-accent bg-accent-soft text-fg" : "border-border bg-surface text-fg hover:border-border-strong hover:bg-subtle",
+              "flex min-h-9 min-w-0 items-start gap-2.5 px-2 py-2 text-left pane-body [overflow-wrap:anywhere]",
+              value === o ? "bg-accent-soft text-fg" : "bg-surface text-fg hover:bg-subtle",
             )}
           >
             <span
               className={cn(
-                "flex size-4 shrink-0 items-center justify-center rounded-full border",
+                "mt-1 flex size-4 shrink-0 items-center justify-center rounded-full border",
                 value === o ? "border-accent bg-accent text-accent-fg" : "border-border-strong",
               )}
             >
@@ -156,10 +165,9 @@ function Options({ options, value, onPick }: { options: readonly string[]; value
             {o}
           </button>
         ) : (
-          <div key={o} className="flex items-center gap-2 text-sm text-fg-muted">
-            <span className="size-1 shrink-0 rounded-full bg-fg-subtle" />
+          <p key={o} className="min-w-0 py-2 pane-body [overflow-wrap:anywhere]">
             {o}
-          </div>
+          </p>
         ),
       )}
     </div>
@@ -169,8 +177,8 @@ function Options({ options, value, onPick }: { options: readonly string[]; value
 const PriorNote = ({ note }: { note: string | null }) =>
   note ? (
     <Disclosure id="prior-note" summary="Previous run note">
-      <p className="text-sm text-fg-muted">
-        <Linkified text={note} />
+      <p className="pane-body [overflow-wrap:anywhere]">
+        <Linkified fullUrl text={note} />
       </p>
     </Disclosure>
   ) : null;
@@ -179,26 +187,24 @@ function Entered({ text }: { text: string }) {
   const e = enteredOf(text);
   if ("text" in e)
     return (
-      <p className="text-base text-fg">
-        <Linkified text={e.text} />
-      </p>
+      <div className="min-w-0">
+        <p className="pane-caption">Submission summary — verify every field before authorizing</p>
+        <p className="pane-body [overflow-wrap:anywhere]">
+          <Linkified fullUrl text={e.text} />
+        </p>
+      </div>
     );
   return (
-    <div className="@container divide-y divide-border border-y border-border text-sm">
-      {e.rows.map(([k, v], i) =>
-        k ? (
-          <div key={i} className="grid gap-0.5 py-2.5 @md:grid-cols-[150px_minmax(0,1fr)] @md:gap-6">
-            <div className="text-fg-muted">{k}</div>
-            <div className="break-words whitespace-pre-line text-fg">
-              <Linkified text={v} />
-            </div>
-          </div>
-        ) : (
-          <p key={i} className="py-2.5 break-words whitespace-pre-line text-fg-muted">
-            <Linkified text={v} />
+    <div className="min-w-0 divide-y divide-border border-y border-border">
+      <p className="pane-caption py-2">Submission summary — verify every field before authorizing</p>
+      {e.rows.map(([k, v], i) => (
+        <div key={i} className="min-w-0 py-2">
+          {k && <div className="pane-caption [overflow-wrap:anywhere]">{k}</div>}
+          <p className="pane-body [overflow-wrap:anywhere]">
+            <Linkified fullUrl text={v} />
           </p>
-        ),
-      )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -222,7 +228,7 @@ function AnswerBox({
 }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium text-fg">{label}</span>
+      <span className="pane-body font-medium">{label}</span>
       <Textarea
         rows={rows}
         value={value}
@@ -237,17 +243,18 @@ function AnswerBox({
           }
         }}
       />
-      {hint && <span className="text-sm text-fg-muted">{hint}</span>}
+      {hint && <span className="pane-caption [overflow-wrap:anywhere]">{hint}</span>}
     </label>
   );
 }
 
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 
-export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobActions): { decision: Decision | null; dialogs: ReactNode } {
+export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobActions): { decision: Decision | null; dialogs: ReactNode; openRedo: () => void } {
   const { data: summary } = useSummary();
   const gate = job.gate;
   const [answer, setAnswer] = useDraft(`answer:${gate?.id ?? job.id}`);
+  const [letterEdited, setLetterEdited] = useState(false);
   const [change, setChange] = useDraft(`change:${gate?.id ?? job.id}`);
   const [feedback, setFeedback] = useDraft(`redo:${job.id}`);
   const feedbackBox = useRef<HTMLTextAreaElement>(null);
@@ -258,7 +265,6 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
   const ambiguous = job.submissionAmbiguous;
   const { data: questions } = useQuestions();
   const sharing = (gate && questions?.find(q => q.key === gate.groupKey)?.jobs.length) ?? 0;
-  const asked = gate?.createdAt ? `Asked ${ago(gate.createdAt)}` : "";
   const hold: Act[] = ambiguous ? [] : [{ key: "hold", label: "Hold for later", icon: <Pause />, shortcut: "H", run: () => void a.act("hold") }];
   const reject = (label = "Reject"): Act => ({ key: "reject", label, icon: <X />, danger: true, shortcut: "X", run: () => void a.act("reject") });
   const markSubmitted = (label: string): Act => ({
@@ -374,9 +380,6 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
   } else if (kind === "ambiguous") {
     const context = (gate?.context || parsePending(job.pending)?.context || "").trim();
     const reason = context && context !== gate?.text ? context : (gate?.text ?? job.note ?? "");
-    const cut = /^(.{1,240}?[.!?])\s+(?=\S)/s.exec(reason);
-    const read = cut ? cut[1] : reason;
-    const rest = cut ? reason.slice(cut[0].length).trim() : "";
     d = {
       ...base,
       placement: "card",
@@ -384,25 +387,18 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       icon: <ShieldAlert />,
       title: "Submission outcome unknown",
       lead: "The final submit may already have happened. Never start a new application to check.",
-      body: read ? (
-        <p className="text-base break-words text-fg">
-          <span className="text-fg-muted">Agent's read: </span>
-          <span className="font-medium">
-            <Linkified text={read} />
-          </span>
-        </p>
+      body: reason ? (
+        <div className="min-w-0">
+          <p className="pane-caption">What is known</p>
+          <p className="pane-body [overflow-wrap:anywhere]">
+            <Linkified fullUrl text={reason} />
+          </p>
+        </div>
       ) : undefined,
       after: (
-        <div className="@container flex flex-col gap-3">
-          {rest && (
-            <Disclosure id="agent-notes" summary="Agent's notes">
-              <p className="text-sm break-words text-fg-muted">
-                <Linkified text={rest} />
-              </p>
-            </Disclosure>
-          )}
+        <div className="@container flex min-w-0 flex-col gap-3">
           <div>
-            <p className="text-sm font-medium text-fg">Or check it yourself</p>
+            <p className="pane-heading">Or check it yourself</p>
             <div className="mt-1 divide-y divide-border border-y border-border">
               <div className={CHECK_ROW}>
                 <span className={CHECK_LABEL}>Look for yourself</span>
@@ -479,11 +475,12 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
     };
   } else if ((kind === "question" || kind === "cover_letter") && gate) {
     const letter = kind === "cover_letter";
-    // A letter gate carries the agent's draft as its one option: the box starts from it.
-    const text = answer || (letter ? (gate.options[0] ?? "") : "");
+    // A letter gate carries the agent's draft as its one option: seed once, then allow clearing.
+    const text = letter && !letterEdited && !answer ? (gate.options[0] ?? "") : answer;
     const save = () => {
       typed(text, () => {
         setAnswer("");
+        setLetterEdited(false);
       });
     };
     d = {
@@ -492,9 +489,8 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       tone: "warning",
       icon: letter ? <FileText /> : <CircleHelp />,
       title: letter ? (gate.options[0] ? "Check the cover letter the agent drafted" : "This application needs a cover letter") : "The agent needs an answer",
-      lead: asked,
       body: (
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-3">
           <Asked text={gate.text} context={gate.context} />
           {!letter && <WhyAsked gate={gate} />}
           {!letter && <Options options={gate.options} value={answer} onPick={setAnswer} />}
@@ -518,7 +514,10 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
             }
             rows={letter ? 12 : 3}
             value={text}
-            onChange={setAnswer}
+            onChange={v => {
+              if (letter) setLetterEdited(true);
+              setAnswer(v);
+            }}
             onSubmit={save}
             placeholder={letter ? "Dear hiring team," : "Type the answer the agent should enter"}
           />
@@ -535,7 +534,6 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       tone: "warning",
       icon: <FileCheck2 />,
       title: "Submit this application?",
-      lead: asked || undefined,
       body: (
         <div className="flex flex-col gap-4">
           <Entered text={gate.text} />
@@ -604,10 +602,10 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       tone: "warning",
       icon: <Hand />,
       title: "Browser hand-off",
-      lead: [reserved ? "Hand control back when you finish." : "Reserve the browser to take over.", asked].filter(Boolean).join(" "),
+      lead: reserved ? "Hand control back when you finish." : "Reserve the browser to take over.",
       body: (
-        <div className="flex flex-col gap-3">
-          <Asked text={gate.text} context={gate.context} />
+        <div className="flex min-w-0 flex-col gap-3">
+          <Asked text={gate.text} context={gate.context} promptLabel="Reason for hand-off" contextLabel="More context" />
           <Options options={gate.options} />
         </div>
       ),
@@ -624,8 +622,8 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       icon: <XCircle />,
       title: "This application failed",
       body: (
-        <p className="text-base text-fg-muted">
-          <Linkified text={cap(job.note ?? "No reason was recorded.")} />
+        <p className="pane-body [overflow-wrap:anywhere]">
+          <Linkified fullUrl text={cap(job.note ?? "No reason was recorded.")} />
         </p>
       ),
       primary: { key: "retry", label: "Retry", icon: <RotateCcw />, keyable: true, run: () => void a.act("retry") },
@@ -677,7 +675,13 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       evidence,
     };
   }
-  return { decision: d, dialogs };
+  return {
+    decision: d,
+    dialogs,
+    openRedo: () => {
+      setRedoOpen(true);
+    },
+  };
 }
 
 const toastTypeFirst = () => toast.error("Type something first.");
@@ -705,6 +709,7 @@ function ActButton({
         </a>
       </Button>
     );
+  const shortcut = variant === "primary" ? (act.keyable ? "A" : act.shortcut) : act.shortcut;
   return (
     <Button
       variant={act.danger && variant !== "primary" ? "danger-ghost" : variant}
@@ -713,7 +718,7 @@ function ActButton({
       icon={act.icon}
       loading={busy === act.key}
       disabled={!!busy && busy !== act.key}
-      {...(variant === "primary" && (act.keyable ? { shortcut: "A" } : act.shortcut && { shortcut: act.shortcut }))}
+      {...(shortcut && { shortcut })}
       onClick={act.run}
     >
       {act.label}
@@ -749,25 +754,31 @@ function MoreMenu({ acts, busy, label = "More actions", className }: { acts: Act
   );
 }
 
-export function useDecisionKeys(d: Decision | null, busy: string | null) {
+export function useDecisionKeys(d: Decision | null, busy: string | null, enabled = true) {
   const find = (key: string) => [...(d?.menu ?? []), ...(d?.secondary ?? [])].find(x => x.key === key);
   useHotkeys([
     {
       key: "a",
       run: () => {
-        if (!busy && d?.primary?.keyable) d.primary.run();
+        if (enabled && !busy && d?.primary?.keyable) d.primary.run();
+      },
+    },
+    {
+      key: "mod+Enter",
+      run: () => {
+        if (enabled && !busy && d?.primary?.shortcut === combo("↵")) d.primary.run();
       },
     },
     {
       key: "x",
       run: () => {
-        if (!busy) find("reject")?.run();
+        if (enabled && !busy) find("reject")?.run();
       },
     },
     {
       key: "h",
       run: () => {
-        if (!busy) find("hold")?.run();
+        if (enabled && !busy) find("hold")?.run();
       },
     },
   ]);
@@ -777,58 +788,86 @@ function Evidence({ job }: { job: JobDetail }) {
   const shot = job.gate?.shot,
     c = job.checkpoint;
   return (
-    <Disclosure id="gate-evidence" summary={shot ? (c ? "Saved page and checkpoint" : "Saved page") : "Saved checkpoint"}>
-      <div className="flex flex-col gap-4 pt-1">
-        {shot && (
+    <div className="flex min-w-0 flex-col gap-3">
+      {shot && (
+        <div className="flex flex-col gap-1">
+          <p className="pane-caption">Saved application page — click to open full size</p>
           <a
             href={`/api/jobs/${job.id}/gate.png?v=${shot}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="block overflow-hidden rounded-lg border border-border shadow-xs"
+            className="block overflow-hidden rounded-lg border border-border bg-surface shadow-xs transition-shadow hover:shadow-md"
             title="Open full size"
           >
-            <img src={`/api/jobs/${job.id}/gate.png?v=${shot}`} alt="Saved application page, not a live browser" className="w-full" />
+            <img
+              src={`/api/jobs/${job.id}/gate.png?v=${shot}`}
+              alt="Saved application page, not a live browser"
+              className="max-h-72 w-full object-cover object-top"
+            />
           </a>
-        )}
-        {c && (
-          <Properties
-            items={[
-              ["Saved", <Time key="t" at={c.savedAt} />],
-              ["Step", c.step],
-              c.url ? ["Page", <Linkified key="p" text={c.url} />] : null,
-              c.notes ? ["Notes", <Linkified key="n" text={c.notes} />] : null,
-            ]}
-          />
-        )}
-      </div>
-    </Disclosure>
+        </div>
+      )}
+      {c && (
+        <Disclosure id="gate-evidence" summary="Saved checkpoint details" inset={false}>
+          <div className="flex min-w-0 flex-col gap-2 pt-1">
+            <p className="pane-caption">Saved checkpoint — not a live browser</p>
+            <div>
+              <div className="pane-caption">Saved</div>
+              <p className="pane-body">
+                <Time at={c.savedAt} />
+              </p>
+            </div>
+            <div>
+              <div className="pane-caption">Step</div>
+              <p className="pane-body [overflow-wrap:anywhere]">{c.step}</p>
+            </div>
+            {c.url && (
+              <div>
+                <div className="pane-caption">Page</div>
+                <p className="pane-body [overflow-wrap:anywhere]">
+                  <Linkified fullUrl text={c.url} />
+                </p>
+              </div>
+            )}
+            {c.notes && (
+              <div>
+                <div className="pane-caption">Notes</div>
+                <p className="pane-body [overflow-wrap:anywhere]">
+                  <Linkified fullUrl text={c.notes} />
+                </p>
+              </div>
+            )}
+          </div>
+        </Disclosure>
+      )}
+    </div>
   );
 }
 
 export function DecisionCard({ d, job, busy }: { d: Decision; job: JobDetail; busy: string | null }) {
   const hasActions = !!d.primary || d.secondary.length > 0;
   return (
-    <section data-decision={d.title}>
-      <div className="flex items-center gap-3">
-        <h3 className="flex min-w-0 flex-1 items-center gap-2 text-lg font-semibold text-fg">
-          {d.title}
+    <section className="flex min-w-0 flex-col gap-3" data-decision={d.title}>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="pane-heading flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
+          <span>{d.title}</span>
           {d.running && <StatusDot tone="info" pulse />}
         </h3>
-        <MoreMenu acts={d.menu} busy={busy} className="-mr-2 touch:-mr-3" />
+        <MoreMenu acts={d.menu} busy={busy} className="-mt-1.5 -mr-2 touch:-mr-3" />
       </div>
-      {d.lead && <p className="mt-2 text-sm text-fg-muted">{d.lead}</p>}
-      {d.body && <div className="pt-4">{d.body}</div>}
+      {d.lead && <p className="pane-body [overflow-wrap:anywhere]">{d.lead}</p>}
+      {d.body}
       {hasActions && (
-        <div className="flex flex-wrap items-center gap-2 pt-5">
+        <div className="flex flex-wrap items-center gap-2">
           {d.primary && <ActButton act={d.primary} busy={busy} variant="primary" />}
           {d.secondary.map(x => (
             <ActButton key={x.key + x.label} act={x} busy={busy} />
           ))}
         </div>
       )}
-      {d.after && <div className="pt-5">{d.after}</div>}
+      {d.after}
       {d.evidence && (
-        <div className="mt-4 border-t border-border pt-3">
+        <div>
           <Evidence job={job} />
         </div>
       )}
@@ -836,42 +875,27 @@ export function DecisionCard({ d, job, busy }: { d: Decision; job: JobDetail; bu
   );
 }
 
-const FILL = "max-sm:h-9 @max-lg:flex-1 max-sm:[&_kbd]:hidden";
-
 export function DecisionBar({ d, busy, docked }: { d: Decision; busy: string | null; docked: boolean }) {
   return (
     <div
       className={cn(
         "border-t border-border bg-surface/95 backdrop-blur",
-        docked
-          ? "sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 animate-slide-up px-(--list-x) py-3 lg:bottom-0"
-          : "flex min-h-11 items-center px-4 py-1 sm:px-6",
+        docked ? "sticky bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] z-10 animate-slide-up px-(--list-x) py-3 lg:bottom-0" : "px-4 py-2.5 sm:px-6",
       )}
       data-decision={d.title}
     >
-      <div className="@container flex flex-1 items-center gap-3 lg:max-w-3xl">
-        <div
-          className={cn(
-            "min-w-0 flex-1",
-            !docked && "flex items-baseline gap-2",
-            (d.primary ?? d.secondary.length) && (docked ? "hidden @lg:block" : "hidden @lg:flex"),
-          )}
-        >
-          <p className={cn("truncate text-sm font-medium text-fg", !docked && "shrink-0")}>{d.title}</p>
-          {d.lead && (
-            <div
-              className={cn("text-sm text-fg-muted", docked ? "line-clamp-2" : "hidden min-w-0 truncate @3xl:block")}
-              title={typeof d.lead === "string" ? d.lead : undefined}
-            >
-              {d.lead}
-            </div>
-          )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:max-w-3xl">
+        <div className="min-w-0 flex-1 basis-44 [overflow-wrap:anywhere]">
+          <p className="pane-heading">{d.title}</p>
+          {d.lead && <p className="pane-caption">{d.lead}</p>}
         </div>
-        <MoreMenu acts={d.menu} busy={busy} />
-        {d.secondary.map(x => (
-          <ActButton key={x.key + x.label} act={x} busy={busy} className={FILL} />
-        ))}
-        {d.primary && <ActButton act={d.primary} busy={busy} variant="primary" className={FILL} />}
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
+          <MoreMenu acts={d.menu} busy={busy} />
+          {d.secondary.map(x => (
+            <ActButton key={x.key + x.label} act={x} busy={busy} className="max-sm:[&_kbd]:hidden" />
+          ))}
+          {d.primary && <ActButton act={d.primary} busy={busy} variant="primary" className="max-sm:[&_kbd]:hidden" />}
+        </div>
       </div>
     </div>
   );

@@ -27,7 +27,9 @@ const cdp = (slot: number) => `http://127.0.0.1:${browserSlot(slot).cdpPort}`;
 
 async function cdpAlive(slot: number) {
   try {
-    return (await fetch(`${cdp(slot)}/json/version`, { signal: AbortSignal.timeout(1500) })).ok;
+    const res = await fetch(`${cdp(slot)}/json/version`, { signal: AbortSignal.timeout(2500) });
+    if (!res.ok) return false;
+    return true;
   } catch {
     return false;
   }
@@ -105,6 +107,7 @@ export async function ensureChrome(slot = 0) {
     [
       chrome,
       `--user-data-dir=${profile}`,
+      "--disk-cache-size=268435456", // 256 MiB HTTP disk cache budget, not a profile quota.
       `--remote-debugging-port=${cdpPort}`,
       "--remote-debugging-address=127.0.0.1",
       `--window-size=${window[0]},${window[1]}`,
@@ -143,8 +146,205 @@ export async function ensureChrome(slot = 0) {
 
 export async function tabs(slot = 0): Promise<{ id: string; title: string; url: string; ws: string }[]> {
   if (!(await cdpAlive(slot))) return [];
-  const list = (await (await fetch(`${cdp(slot)}/json/list`)).json()) as CdpTab[];
+  const res = await fetch(`${cdp(slot)}/json/list`, { signal: AbortSignal.timeout(3000) });
+  if (!res.ok) return [];
+  const list = (await res.json()) as CdpTab[];
   return list.filter(t => t.type === "page").map(t => ({ id: t.id, title: t.title, url: t.url, ws: t.webSocketDebuggerUrl }));
+}
+
+export async function openTab(slot = 0): Promise<string> {
+  const res = await fetch(`${cdp(slot)}/json/new?about:blank`, { method: "PUT", signal: AbortSignal.timeout(3000) });
+  if (!res.ok) throw new Error(`Could not create application tab (${res.status})`);
+  const created: unknown = await res.json();
+  if (!created || typeof created !== "object" || !("id" in created) || typeof created.id !== "string" || !created.id)
+    throw new Error("CDP did not return a valid new tab id");
+  return created.id;
+}
+
+// Close one exact application page only when its caller's durable ownership check still passes.
+// Never close the final page: Chromium may otherwise exit with the browser.
+export async function closeApplicationTab(slot: number, tabId: string, stillOwned: () => boolean): Promise<void> {
+  if (!tabId) return;
+  const listed = await fetch(`${cdp(slot)}/json/list`, { signal: AbortSignal.timeout(250) }).catch(() => null);
+  if (!listed?.ok) return;
+  const pages = (await listed.json().catch(() => null)) as CdpTab[] | null;
+  if (!Array.isArray(pages) || pages.filter(tab => tab.type === "page").length <= 1) return;
+  if (!pages.some(tab => tab.type === "page" && tab.id === tabId) || !stillOwned()) return;
+  await fetch(`${cdp(slot)}/json/close/${encodeURIComponent(tabId)}`, { signal: AbortSignal.timeout(250) }).catch(() => {
+    // Best effort: the page may already have closed, or CDP may be unavailable.
+  });
+}
+
+// Clears cookies and site storage ONLY for the exact origin currently loaded in `tabId`, via the
+// trusted host CDP connection (workers cannot call Storage.clearDataForOrigin through the proxy).
+export async function clearOriginSession(slot: number, tabId: string): Promise<{ origin: string }> {
+  const tab = (await tabs(slot)).find(t => t.id === tabId);
+  if (!tab?.ws) throw new Error("Application tab not found");
+  const parsed = new URL(tab.url);
+  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Current tab is not an HTTP(S) page");
+  const origin = parsed.origin;
+  await new Promise<void>((resolve, reject) => {
+    const ws = new WebSocket(tab.ws);
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error("Timed out clearing site session"));
+    }, 8000);
+    ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          id: 1,
+          method: "Storage.clearDataForOrigin",
+          params: { origin, storageTypes: "cookies,local_storage,indexeddb,cache_storage,websql" },
+        }),
+      );
+    };
+    ws.onmessage = ev => {
+      const msg = JSON.parse(String(ev.data)) as { id?: number; error?: { message?: string } };
+      if (msg.id !== 1) return;
+      clearTimeout(timer);
+      ws.close();
+      if (msg.error) reject(new Error(msg.error.message ?? "Could not clear site storage"));
+      else resolve();
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error("Could not connect to tab to clear site session"));
+    };
+  });
+  return { origin };
+}
+
+export interface SubmitPostRecord {
+  method: string;
+  url: string;
+  status: number | null;
+  errorText: string | null;
+  bodyError: string | null;
+  at: string;
+}
+export interface SubmitWatcher {
+  posts: () => SubmitPostRecord[];
+  close: () => void;
+}
+
+// Extracts top-level error messages from a JSON API/GraphQL error body without echoing form answers.
+function extractBodyError(body: string, status: number | null): string | null {
+  const trimmed = body.trim();
+  if (!trimmed) return status !== null && status >= 400 ? "(empty response body)" : null;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      if (Array.isArray(obj["errors"]) && obj["errors"].length > 0) {
+        const msgs = obj["errors"]
+          .slice(0, 3)
+          .map(e =>
+            e && typeof e === "object" && typeof (e as Record<string, unknown>)["message"] === "string" ? (e as Record<string, unknown>)["message"] : String(e),
+          )
+          .join("; ");
+        return msgs.slice(0, 240);
+      }
+      for (const key of ["error", "message", "detail", "title"]) {
+        if (typeof obj[key] === "string" && obj[key].trim()) return obj[key].trim().slice(0, 240);
+      }
+    }
+  } catch {
+    if (status !== null && status >= 400)
+      return trimmed
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240);
+  }
+  return status !== null && status >= 400 ? trimmed.slice(0, 240) : null;
+}
+
+const MUTATION_METHODS = new Set(["POST", "PUT", "PATCH"]);
+const IGNORED_TELEMETRY_HOST =
+  /(?:google-analytics|googletagmanager|doubleclick|segment|sentry|datadoghq|fullstory|hotjar|mixpanel|amplitude|clarity\.ms|facebook\.com|linkedin\.com\/px)/i;
+
+// Passively records non-GET requests (status + sanitized URL + error snippet) on `tabId` after
+// final submit is approved so silent failures (no POST, HTTP 422/500, GraphQL errors) are visible.
+export async function watchSubmitNetwork(slot: number, tabId: string): Promise<SubmitWatcher> {
+  const tab = (await tabs(slot)).find(t => t.id === tabId);
+  if (!tab?.ws) return { posts: () => [], close: () => {} };
+  const records = new Map<string, SubmitPostRecord>();
+  const pendingBodies = new Map<number, string>();
+  let nextId = 10;
+  let closed = false;
+  const ws = new WebSocket(tab.ws);
+  const sanitize = (raw: string) => {
+    try {
+      const u = new URL(raw);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return raw.slice(0, 120);
+    }
+  };
+  ws.onopen = () => {
+    if (closed) return;
+    ws.send(JSON.stringify({ id: 1, method: "Network.enable", params: { maxPostDataSize: 0 } }));
+  };
+  ws.onmessage = ev => {
+    if (closed) return;
+    let msg: { id?: number; method?: string; params?: Record<string, unknown>; result?: { body?: string; base64Encoded?: boolean } };
+    try {
+      msg = JSON.parse(String(ev.data)) as typeof msg;
+    } catch {
+      return;
+    }
+    if (msg.id !== undefined && pendingBodies.has(msg.id)) {
+      const reqId = pendingBodies.get(msg.id);
+      pendingBodies.delete(msg.id);
+      const rec = reqId ? records.get(reqId) : undefined;
+      if (rec && typeof msg.result?.body === "string") {
+        const text = msg.result.base64Encoded ? Buffer.from(msg.result.body, "base64").toString("utf8") : msg.result.body;
+        rec.bodyError = extractBodyError(text, rec.status);
+      }
+      return;
+    }
+    const p = msg.params;
+    if (!msg.method || !p) return;
+    if (msg.method === "Network.requestWillBeSent") {
+      const req = p["request"] as { method?: string; url?: string } | undefined;
+      const reqId = typeof p["requestId"] === "string" ? p["requestId"] : "";
+      if (!reqId || !req?.method || !req.url || !MUTATION_METHODS.has(req.method.toUpperCase())) return;
+      if (IGNORED_TELEMETRY_HOST.test(req.url)) return;
+      records.set(reqId, {
+        method: req.method.toUpperCase(),
+        url: sanitize(req.url),
+        status: null,
+        errorText: null,
+        bodyError: null,
+        at: new Date().toISOString(),
+      });
+    } else if (msg.method === "Network.responseReceived") {
+      const reqId = typeof p["requestId"] === "string" ? p["requestId"] : "";
+      const rec = records.get(reqId);
+      const res = p["response"] as { status?: number; mimeType?: string } | undefined;
+      if (!rec || !res || typeof res.status !== "number") return;
+      rec.status = res.status;
+      const isJson = typeof res.mimeType === "string" && res.mimeType.includes("json");
+      if (res.status >= 400 || (isJson && /graphql|submit|apply|application/i.test(rec.url))) {
+        const id = ++nextId;
+        pendingBodies.set(id, reqId);
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id, method: "Network.getResponseBody", params: { requestId: reqId } }));
+      }
+    } else if (msg.method === "Network.loadingFailed") {
+      const reqId = typeof p["requestId"] === "string" ? p["requestId"] : "";
+      const rec = records.get(reqId);
+      if (rec && typeof p["errorText"] === "string") rec.errorText = p["errorText"];
+    }
+  };
+  return {
+    posts: () => [...records.values()].slice(-20),
+    close: () => {
+      closed = true;
+      try {
+        ws.close();
+      } catch {}
+    },
+  };
 }
 export async function activateApplicationTab(slot: number, tabId: string): Promise<void> {
   if (!tabId.trim()) throw new Error("Cannot activate a blank application tab ID");
@@ -187,7 +387,8 @@ export async function prepareJobBrowser(slot: number, checkpointTabId: string | 
       throw new Error("CDP did not create a distinct application target");
     tabId = created.id;
   }
-  return { ...startCdpProxy(slot, { targetId: tabId, excludedTargets }), tabId, reused: Boolean(saved) };
+  const preexistingTargets = new Set(existing.map(tab => tab.id).filter(id => id !== tabId));
+  return { ...startCdpProxy(slot, { targetId: tabId, excludedTargets, preexistingTargets }), tabId, reused: Boolean(saved) };
 }
 
 // Retain tabs referenced by durable draft checkpoints, even when their slot is reused. Tabs that

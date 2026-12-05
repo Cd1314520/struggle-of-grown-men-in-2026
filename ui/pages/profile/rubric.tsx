@@ -1,5 +1,4 @@
 import { isMap, isSeq, parseDocument } from "yaml";
-import { ListBody, ListGroup, ListRow } from "../../components/ui";
 
 interface Criterion {
   id: string;
@@ -64,39 +63,26 @@ const points = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n)}
 
 export function RubricView({ phases, fallback }: { phases: Phase[]; fallback: { practice: number; real: number } | null }) {
   return (
-    <ListBody label="Rubric criteria">
+    <div className="max-w-[56rem] space-y-6 px-(--list-x) py-4">
       {phases.map(p => {
-        const required = p.criteria.filter(c => c.required);
-        const weighted = p.criteria.filter(c => !c.required);
-        const total = weighted.reduce((sum, c) => sum + Math.max(0, c.weight), 0);
         const threshold = p.threshold ?? fallback?.[p.key];
-        return [
-          <ListGroup key={p.key} sticky={false} label={p.name} hint={threshold !== undefined ? `passes at ${threshold}` : undefined} />,
-          ...required.map(c => <Row key={`${p.key}:${c.id}:r`} c={c} />),
-          weighted.length > 0 && (
-            <ListGroup key={`${p.key}:w`} label="Weighted" hint={`${total} pts`} sticky={false} className="bg-surface font-normal text-fg-muted" />
-          ),
-          ...weighted.map(c => <Row key={`${p.key}:${c.id}:w`} c={c} />),
-        ];
+        return (
+          <section key={p.key} className="space-y-2">
+            <h3 className="pane-heading">{p.name}</h3>
+            {threshold !== undefined && <p className="pane-caption">Passing score: {threshold}</p>}
+            <ul className="divide-y divide-border">
+              {p.criteria.map(c => (
+                <li key={c.id} data-at={c.at} className="space-y-1 py-3 [overflow-wrap:anywhere]">
+                  <p className="pane-body font-medium">{c.label}</p>
+                  {c.statement && <p className="pane-body whitespace-pre-wrap">{c.statement}</p>}
+                  <p className="pane-caption">{c.required ? "Required" : points(c.weight)}</p>
+                  {!c.screen && <p className="pane-caption">Full assessment only</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
       })}
-    </ListBody>
-  );
-}
-
-function Row({ c }: { c: Criterion }) {
-  return (
-    <ListRow
-      data-at={c.at}
-      title={
-        <>
-          {c.label}
-          {!c.screen && <span className="ml-2 text-xs font-normal text-fg-subtle">full assessment only</span>}
-        </>
-      }
-      titleLines={1}
-      snippet={c.statement}
-      snippetLines={3}
-      fact={c.required ? <span className="text-sm text-fg">Required</span> : <span className="tabular text-sm text-fg-muted">{points(c.weight)}</span>}
-    />
+    </div>
   );
 }

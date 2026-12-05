@@ -87,7 +87,7 @@ describe("app database startup", () => {
     assert.equal(store.kvGet("last.scan"), "then");
     // Columns the old database lacked are usable straight away.
     store.updateJob(4, { company_key: "acme", fill_checkpoint: "{}", practice_assessment: "{}" });
-    assert.deepEqual(ids(store.jobsWithCheckpoint()), [4]);
+    assert.deepEqual(store.getJobCheckpoint(4), { fill_checkpoint: "{}", resume_sha: null });
   `,
       {
         before: dir => {
@@ -152,7 +152,8 @@ describe("job queries", () => {
 
     assert.deepEqual(ids(store.jobsByStatus("approved")), [1, 4]);
     assert.deepEqual(ids(store.jobsByStatus("approved", 1)), [1]);
-    assert.deepEqual(ids(store.jobsWithCheckpoint()).sort(), [2, 4]);
+    assert.deepEqual(store.getJobCheckpoint(2), { fill_checkpoint: "{}", resume_sha: null });
+    assert.deepEqual(store.getJobCheckpoint(4), { fill_checkpoint: "{}", resume_sha: null });
     assert.deepEqual(ids(store.applicationsAwaitingOutcome()), [7, 6, 8]);
     assert.deepEqual(ids(store.applicationsAwaitingOutcome(2)), [7, 6]);
   `);

@@ -70,10 +70,14 @@ export function yearsAsked(description: string | null | undefined): number | nul
   return asked;
 }
 
-// Application portals no application from here gets through, by host: only Lever, whose hCaptcha
-// rejects every submit. Every other site's CAPTCHA (Paycom's included) is attempted by the fill worker,
-// which stops with cause blocked when all its attempts are rejected.
-const DEAD_ENDS: [RegExp, string][] = [[/(^|\.)lever\.co$/, "Lever's hCaptcha rejects this machine's submissions"]];
+// Application portals no application from here gets through, by host: Lever, whose hCaptcha rejects
+// every submit, and Paradox, whose chat applications have no form submission to confirm. Every other
+// site's CAPTCHA (Paycom's included) is attempted by the fill worker, which stops with cause blocked
+// when all its attempts are rejected.
+const DEAD_ENDS: [RegExp, string][] = [
+  [/(^|\.)lever\.co$/, "Lever's hCaptcha rejects this machine's submissions"],
+  [/(^|\.)paradox\.ai$/, "Paradox/Olivia chat applications have no verifiable form submission"],
+];
 
 // Why an application at `url` cannot get through, or null.
 export function deadEnd(url: string): string | null {

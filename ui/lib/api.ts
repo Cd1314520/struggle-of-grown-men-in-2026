@@ -173,7 +173,7 @@ export function useJobList(p: ListParams) {
   const query = useQuery({ queryKey: ["jobs", p], queryFn: () => api.list(p), placeholderData: keepPreviousData });
   // The next page, fetched ahead, so Next (and J past the last row) turns the page at once.
   const d = query.isPlaceholderData ? undefined : query.data;
-  const next = d && d.offset + d.limit < d.total ? JSON.stringify({ ...p, offset: d.offset + d.limit }) : null;
+  const next = d && d.offset + d.limit < d.total ? JSON.stringify({ ...p, focus: undefined, offset: d.offset + d.limit }) : null;
   useEffect(() => {
     if (!next) return;
     const params = JSON.parse(next) as ListParams;

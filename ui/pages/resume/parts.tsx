@@ -1,6 +1,6 @@
 import { FileText, FileUp, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button, Field, Skeleton, Textarea } from "../../components/ui";
+import { Button, Disclosure, Field, Skeleton, Textarea } from "../../components/ui";
 import { cn } from "../../lib/cn";
 
 export function Sheets({ src, pages, version, pdf, label }: { src: string; pages: number | null; version: string; pdf: string; label: string }) {
@@ -100,11 +100,10 @@ export function Upload({
             <FileUp className="size-5" />
           </span>
         )}
-        <span className="text-sm font-medium text-fg touch:hidden">Drop files here, or choose them</span>
-        <span className="hidden text-sm font-medium text-fg touch:inline">Choose files</span>
-        <span className="max-w-sm text-sm text-fg-muted">
-          {!compact && "An old resume in any format, a LinkedIn PDF, a list of projects: anything that says what you have done. "}
-          Up to {limits.files} files, {size(limits.bytes)} total.
+        <span className="pane-heading touch:hidden">Drop files here, or choose them</span>
+        <span className="pane-heading hidden touch:inline">Choose files</span>
+        <span className="pane-caption">
+          Up to {limits.files} files ({size(limits.bytes)} total)
         </span>
         <input
           ref={input}
@@ -122,8 +121,10 @@ export function Upload({
           {files.map(f => (
             <li key={`${f.name}:${f.size}`} className="flex min-h-11 items-center gap-3 px-3">
               <FileText className="size-4 shrink-0 text-fg-subtle" />
-              <span className="min-w-0 flex-1 truncate text-sm text-fg">{f.name}</span>
-              <span className="text-sm text-fg-muted tabular">{size(f.size)}</span>
+              <div className="min-w-0 flex-1 py-2">
+                <div className="pane-body">{f.name}</div>
+                <div className="pane-caption tabular">{size(f.size)}</div>
+              </div>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -143,16 +144,18 @@ export function Upload({
           These come to {size(total)}; the limit is {size(limits.bytes)} together.
         </p>
       )}
-      <Field label="Note for the agent (optional)">
-        <Textarea
-          placeholder="Keep it to one page; lead with the backend work; leave out the 2019 internship."
-          value={note}
-          onChange={e => {
-            setNote(e.target.value);
-          }}
-          rows={compact ? 2 : 3}
-        />
-      </Field>
+      <Disclosure summary="Instructions for the agent (optional)" inset={false}>
+        <Field label="Instructions">
+          <Textarea
+            placeholder="Keep it to one page; lead with the backend work; leave out the 2019 internship."
+            value={note}
+            onChange={e => {
+              setNote(e.target.value);
+            }}
+            rows={compact ? 2 : 3}
+          />
+        </Field>
+      </Disclosure>
       <Button type="submit" variant="primary" icon={<FileUp />} loading={busy} disabled={!files.length || tooBig || busy} className="self-start">
         {submit}
       </Button>

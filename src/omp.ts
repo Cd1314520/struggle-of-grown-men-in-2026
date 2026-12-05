@@ -5,6 +5,7 @@ import { config, DATA, PROMPTS } from "./config";
 import { logEvent } from "./db";
 import { errorMessage } from "./errors";
 import { isStatus, type ToolArgs, type WorkerHandle, type WorkerOptions, type WorkerResult } from "./worker";
+import { drainWorkerStderr } from "./worker-stderr";
 
 interface Frame {
   type?: string;
@@ -135,9 +136,12 @@ export function runOmp(opts: WorkerOptions): WorkerHandle {
           });
         break;
       }
-      case "tool_execution_start":
-        if (typeof f.intent === "string" && f.intent) log("step", f.intent);
+      case "tool_execution_start": {
+        const intent = typeof f.intent === "string" ? f.intent.trim() : "";
+        if (intent) log("step", intent);
+        else if (f.toolName && !(f.toolName in opts.tools)) log("step", f.toolName);
         break;
+      }
       case "message_end":
         if (f.message?.role === "assistant") {
           const text = (f.message.content ?? [])
@@ -184,12 +188,12 @@ export function runOmp(opts: WorkerOptions): WorkerHandle {
   };
 
   const done = (async () => {
-    const stderr = new Response(proc.stderr).text();
+    const stderr = drainWorkerStderr(proc.stderr);
     await pump();
     const code = await proc.exited;
     active.delete(proc);
     if (!result) {
-      const tail = (await stderr).trim().split("\n").slice(-5).join("\n");
+      const tail = (await stderr).tail;
       result = { status: "error", error: `omp exited with code ${code} before finishing. ${tail}` };
     }
     if (result.status === "aborted" && abortReason !== null) log("system", `${opts.name} worker stopped: ${abortReason}`);

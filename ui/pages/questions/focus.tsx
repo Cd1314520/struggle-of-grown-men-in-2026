@@ -1,15 +1,14 @@
 import { ArrowLeft, ArrowUpRight, ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { AnswerScope, QuestionGroup } from "../../../src/questions";
 import type { Job } from "./model";
-import { Button, Checkbox, Kbd, Linkified, Select, Spinner, Subhead, Textarea, Time, Tooltip } from "../../components/ui";
+import { Button, Checkbox, Disclosure, Kbd, Linkified, ScoreBadge, Select, Spinner, Textarea, Time, Tooltip } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { plural } from "../../lib/format";
 import { combo, typing, useHotkeys } from "../../lib/hotkeys";
 import { WIDE } from "../../lib/media";
 import { href } from "../../lib/router";
-import { whyLabel } from "../../lib/why";
-import { addsToQuestion, bankByDefault, choices, contextText, drafts, employers, MAX_KEYED, queuedAfter, questionText } from "./model";
+import { addsToQuestion, bankByDefault, choices, contextText, drafts, MAX_KEYED, queuedAfter, questionText } from "./model";
 
 export interface Answer {
   gateId: string;
@@ -21,60 +20,40 @@ export interface Answer {
 const SAVE_KEY = combo("↵");
 
 function FormContext({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const [clipped, setClipped] = useState(false);
-  const quote = useRef<HTMLQuoteElement>(null);
-  useLayoutEffect(() => {
-    const el = quote.current;
-    if (!el || open) return;
-    const check = () => {
-      setClipped(el.scrollHeight > el.clientHeight + 1);
-    };
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-    };
-  }, [open, text]);
+  const context = (
+    <blockquote className="pane-caption border-l-2 border-border pl-3 [overflow-wrap:anywhere]">
+      <Linkified text={text} />
+    </blockquote>
+  );
+  if (text.length > 480 || text.split("\n").length > 6)
+    return (
+      <Disclosure summary={<span className="pane-heading">On the form</span>} inset={false}>
+        {context}
+      </Disclosure>
+    );
   return (
-    <div className="flex flex-col gap-2">
-      <Subhead>On the form</Subhead>
-      <blockquote
-        ref={quote}
-        className={cn(
-          "border-l-2 border-border pl-3 text-base break-words text-fg-muted",
-          open ? "max-h-[45vh] overflow-y-auto pr-2" : "line-clamp-5 lg:line-clamp-8",
-        )}
-      >
-        <Linkified text={open ? text : text.replace(/\n{2,}/g, "\n")} />
-      </blockquote>
-      {(open || clipped) && (
-        <button
-          type="button"
-          onClick={() => {
-            setOpen(!open);
-          }}
-          className="ml-3.5 self-start text-sm font-medium text-fg-muted hover:text-fg touch:-my-2 touch:py-2"
-        >
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
-    </div>
+    <section className="flex flex-col gap-2">
+      <h3 className="pane-heading">On the form</h3>
+      {context}
+    </section>
   );
 }
 
 function ForJob({ group, gateId, onGateId }: { group: QuestionGroup; gateId: string; onGateId: (id: string) => void }) {
-  const label = (j: Job) => `${j.company} — ${j.title}`;
+  const multiCompany = new Set(group.jobs.map(j => j.company)).size > 1;
+  const label = (j: Job) => {
+    const title = j.title || `Job ${j.id}`;
+    const base = multiCompany ? `${j.company} — ${title}` : title;
+    return j.score != null ? `${base} (Fit ${j.score})` : base;
+  };
   const job = group.jobs.find(j => j.gateId === gateId) ?? group.jobs[0];
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
       <Select
         aria-label="Answer for"
-        prefix="For"
         value={gateId}
         onValueChange={onGateId}
-        className="max-w-full min-w-0 [&_span[style]]:truncate"
+        className="pane-body max-w-full min-w-0"
         options={group.jobs.map(j => ({
           value: j.gateId,
           label: group.jobs.filter(o => label(o) === label(j)).length > 1 ? `${label(j)} (#${j.id})` : label(j),
@@ -115,13 +94,13 @@ function OptionCard({
       disabled={disabled}
       onClick={onPick}
       className={cn(
-        "group flex min-h-12 w-full items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-left text-base text-fg shadow-xs transition-[background-color,border-color,box-shadow] duration-100 outline-none",
+        "pane-body group flex min-h-12 w-full items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-left text-fg shadow-xs transition-[background-color,border-color,box-shadow] duration-100 outline-none",
         "hover:border-accent/40 hover:bg-accent-soft/50 focus-visible:border-accent focus-visible:ring-3 focus-visible:ring-accent/15 active:bg-accent-soft disabled:opacity-60",
         busy && "border-accent bg-accent-soft disabled:opacity-100",
       )}
     >
       {keyed && <Kbd className="group-hover:border-accent/30 group-hover:text-accent-text max-lg:hidden @max-xl/pane:hidden">{n}</Kbd>}
-      <span className="min-w-0 flex-1 break-words">{label}</span>
+      <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">{label}</span>
       {busy && <Spinner className="text-accent-text" />}
     </button>
   );
@@ -154,13 +133,20 @@ export function FocusPane({
   const [gateId, setGateId] = useState(group.jobs[0]?.gateId ?? "");
   const [keep, setKeep] = useState(() => bankByDefault(group));
   const box = useRef<HTMLTextAreaElement>(null);
+  const scopeHint = useId();
   const opts = choices(group),
     keyed = opts.length <= MAX_KEYED,
     job = group.jobs.find(j => j.gateId === gateId) ?? group.jobs[0],
     many = group.jobs.length > 1,
     context = contextText(group),
-    why = group.why === "other" || (group.why === "free_text" && !opts.length) ? null : whyLabel(group.why),
+    missing =
+      addsToQuestion(group) &&
+      group.missing &&
+      !context.split("\n").some(line => line.trim().replace(/\s+/g, " ").toLowerCase() === group.missing?.trim().replace(/\s+/g, " ").toLowerCase())
+        ? group.missing
+        : null,
     after = queuedAfter(group),
+    privateScope = group.why === "agreement" || group.why === "sensitive_id",
     busy = sending !== null;
 
   useEffect(() => {
@@ -210,93 +196,124 @@ export function FocusPane({
 
   return (
     <div className="@container/pane flex h-full min-h-0 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
-        <a
-          href={href("questions")}
-          aria-label="Back to all questions"
-          onClick={ev => {
-            ev.preventDefault();
-            onBack();
-          }}
-          className="mr-1 flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-fg lg:hidden"
-        >
-          <ArrowLeft className="size-4.5" />
-        </a>
-        <Tooltip content="Previous" shortcut="K">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Previous question"
-            disabled={index === 0}
-            onClick={() => {
-              onMove(-1);
+      {total > 1 && (
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
+          <a
+            href={href("questions")}
+            aria-label="Back to all questions"
+            onClick={ev => {
+              ev.preventDefault();
+              onBack();
             }}
+            className="mr-1 flex size-9 items-center justify-center rounded-md text-fg-muted hover:bg-subtle hover:text-fg lg:hidden"
           >
-            <ChevronUp />
-          </Button>
-        </Tooltip>
-        <Tooltip content="Next" shortcut="J">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Next question"
-            disabled={index >= total - 1}
-            onClick={() => {
-              onMove(1);
-            }}
-          >
-            <ChevronDown />
-          </Button>
-        </Tooltip>
-        <span className="tabular ml-1 text-sm whitespace-nowrap text-fg-muted">
-          {(index + 1).toLocaleString()} <span className="text-fg-subtle">of</span> {total.toLocaleString()}
-        </span>
-      </header>
+            <ArrowLeft className="size-4.5" />
+          </a>
+          <Tooltip content="Previous" shortcut="K">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Previous question"
+              disabled={index === 0}
+              onClick={() => {
+                onMove(-1);
+              }}
+            >
+              <ChevronUp />
+            </Button>
+          </Tooltip>
+          <Tooltip content="Next" shortcut="J">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Next question"
+              disabled={index >= total - 1}
+              onClick={() => {
+                onMove(1);
+              }}
+            >
+              <ChevronDown />
+            </Button>
+          </Tooltip>
+          <span className="pane-caption tabular ml-1 whitespace-nowrap">
+            {(index + 1).toLocaleString()} <span className="text-fg-subtle">of</span> {total.toLocaleString()}
+          </span>
+        </header>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div key={group.key} className="flex w-full max-w-3xl animate-in flex-col gap-7 px-4 pt-6 pb-8 sm:px-6 lg:pt-10">
+        <div key={group.key} className="flex w-full max-w-3xl animate-in flex-col gap-6 px-4 pt-6 pb-8 sm:px-6 lg:pt-8">
           <div className="flex flex-col gap-2">
-            <h2 className={cn("font-semibold tracking-[-0.01em] break-words text-fg", group.text.length > 180 ? "text-lg" : "text-xl")}>
-              {questionText(group.text)}
-            </h2>
-            {job &&
-              (many ? (
-                <ForJob group={group} gateId={gateId} onGateId={setGateId} />
-              ) : (
-                <p className="text-base break-words">
-                  <a href={href("pipeline", job.id)} className="group font-medium text-fg hover:underline">
-                    {job.company}
-                    <ArrowUpRight className="ml-0.5 inline size-3.5 align-[-0.125em] text-fg-subtle group-hover:text-fg" />
-                  </a>
-                  <span aria-hidden className="text-fg-subtle">
-                    {" —\u00a0"}
-                  </span>
-                  <span className="text-fg-muted">{job.title}</span>
-                </p>
-              ))}
-            <p className="text-sm text-fg-muted">
-              <Time at={group.createdAt} prefix="Asked " />
-              {why && <> · {why}</>}
-              {after > 0 && <> · {plural(after, "more question")} after this</>}
+            <h2 className="pane-title whitespace-pre-line [overflow-wrap:anywhere]">{questionText(group.text)}</h2>
+            {job && (
+              <div className="flex flex-col gap-0.5 [overflow-wrap:anywhere]">
+                {many ? (
+                  <>
+                    {new Set(group.jobs.map(j => j.company)).size === 1 && <p className="pane-caption">{job.company}</p>}
+                    <ForJob group={group} gateId={gateId} onGateId={setGateId} />
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <p className="pane-body font-medium">{job.title}</p>
+                      {job.score != null && <ScoreBadge value={job.score} />}
+                    </div>
+                    <a href={href("pipeline", job.id)} className="pane-caption group self-start underline-offset-2 hover:text-fg hover:underline touch:py-1">
+                      {job.company}
+                      <ArrowUpRight aria-hidden className="ml-0.5 inline size-3.5 align-[-0.125em]" />
+                    </a>
+                  </>
+                )}
+              </div>
+            )}
+            <p className="pane-caption">
+              Asked <Time at={group.createdAt} />
+              {after > 0 && ` · ${plural(after, "more question")} after this`}
             </p>
-            {addsToQuestion(group) && <p className="text-sm break-words text-fg-muted">Missing: {group.missing}</p>}
+            {missing && (
+              <p className="rounded-md border border-border bg-subtle px-3 py-2 text-sm whitespace-pre-line text-fg [overflow-wrap:anywhere]">
+                <span className="font-medium text-fg-muted">Missing: </span>
+                {missing}
+              </p>
+            )}
           </div>
 
           {context && <FormContext text={context} />}
 
           <div className="flex flex-col gap-3">
             {group.kind === "question" && (
-              <label className="flex cursor-pointer items-start gap-2.5 pb-1 text-sm text-fg" title="Also answers matching parked questions, at any employer">
-                <Checkbox
-                  className="mt-0.5"
-                  checked={keep}
-                  disabled={busy}
-                  onCheckedChange={v => {
-                    setKeep(v === true);
-                  }}
-                />
-                <span>{many ? `Answer all ${group.jobs.length} (${employers(group)}) and save to my answers` : "Save to my answers"}</span>
-              </label>
+              <div className="flex flex-col gap-1">
+                <label className="pane-body flex cursor-pointer items-start gap-2.5">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={keep}
+                    disabled={busy}
+                    aria-describedby={many || privateScope ? scopeHint : undefined}
+                    onCheckedChange={v => {
+                      setKeep(v === true);
+                    }}
+                  />
+                  <span>Save to my answers for reuse</span>
+                </label>
+                {(many || privateScope) && (
+                  <div id={scopeHint} className="pane-caption flex flex-col gap-1 pl-6.5">
+                    {many && (
+                      <p>
+                        {keep
+                          ? `Answers all ${plural(group.jobs.length, "application")}${new Set(group.jobs.map(j => j.company)).size === 1 ? " at this employer" : " that ask this"}.`
+                          : "Answers only the selected application."}
+                      </p>
+                    )}
+                    {privateScope && (
+                      <p>
+                        {group.why === "agreement"
+                          ? "Agreements stay with the application unless you opt in."
+                          : "ID answers stay with the application unless you opt in."}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
             {opts.length > 0 && (
               <div className="@container">
@@ -330,12 +347,14 @@ export function FocusPane({
                   if (e.target.value) drafts.set(group.key, e.target.value);
                   else drafts.delete(group.key);
                 }}
-                className="min-h-0 resize-none border-0 bg-transparent shadow-none hover:border-0 focus:ring-0"
+                className="pane-body min-h-0 resize-none border-0 bg-transparent shadow-none hover:border-0 focus:ring-0"
               />
               <div className="flex items-center justify-end gap-1.5 px-2 pb-2">
-                <Button variant="ghost" size="sm" disabled={busy || total < 2} onClick={onSkip}>
-                  Skip
-                </Button>
+                {total > 1 && (
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={onSkip}>
+                    Skip
+                  </Button>
+                )}
                 <Button
                   variant="primary"
                   size="sm"
@@ -347,7 +366,7 @@ export function FocusPane({
                   }}
                   className="max-lg:[&_kbd]:hidden @max-xl/pane:[&_kbd]:hidden"
                 >
-                  Save and next
+                  {total > 1 ? "Save and next" : "Save answer"}
                 </Button>
               </div>
             </div>

@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, moveJob, notifyJobChange, openedAt, termOf, titleTokens, writeJob, type Job } from "./db";
+import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, termOf, titleTokens, writeJob, type Job } from "./db";
 import {
   clearManualLease,
   confirmNotSubmitted,
   isAmbiguous,
   isSubmitting,
+  isSubmittingPhase,
   isVerifying,
   manualLeaseGate,
   markAmbiguous,
@@ -12,8 +13,9 @@ import {
   queueVerification,
   resetFillPhase,
   setManualLease,
+  type FillPhase,
 } from "./fill-state";
-import { FILL_STAGE, isSettled, PARKED, to, type ParkedStatus, type Status } from "./status";
+import { FILL_STAGE, isSettled, PARKED, to, wasSent, type ParkedStatus, type Status } from "./status";
 
 export type GateKind = "question" | "cover_letter" | "confirm_submit" | "manual" | "submission_ambiguous";
 // "bank": the candidate also keeps the answer for the answer bank, profile/answers.md (see answer-bank.ts).
@@ -69,7 +71,7 @@ export interface QuestionGroup {
   missing: string | null;
   // askedAt: when this application asked. queuedAfter: questions it found on the same page that are still
   // unanswered, so answering this one opens the next instead of resuming the application.
-  jobs: { id: number; company: string; title: string; gateId: string; askedAt: string; queuedAfter: number }[];
+  jobs: { id: number; company: string; title: string; score: number | null; gateId: string; askedAt: string; queuedAfter: number }[];
   createdAt: string;
   // When the most recently opened of those postings opened, in ms (see openedAt).
   openedAt: number;
@@ -137,7 +139,7 @@ function requireJob(jobId: number): Job {
   if (!job) throw new Error(`Job ${jobId} does not exist`);
   return job;
 }
-function pending(job: Job): Record<string, unknown> | null {
+function pending(job: Pick<Job, "pending">): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(job.pending ?? "null");
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -186,7 +188,7 @@ function gate(row: GateRow): Gate {
     missing: row.missing,
   };
 }
-function isCurrent(row: GateRow, job: Job): boolean {
+function isCurrent(row: Pick<GateRow, "id" | "kind" | "state">, job: Pick<Job, "status" | "pending">): boolean {
   const p = pending(job);
   return row.state === "open" && job.status === parkedStatus[row.kind] && p?.["version"] === 1 && p["gateId"] === row.id && p["state"] === "open";
 }
@@ -221,7 +223,7 @@ function isCheckpoint(value: unknown): value is FillCheckpoint {
     Number.isFinite(Date.parse(v.savedAt))
   );
 }
-function validateCheckpoint(value: unknown, job: Job): asserts value is FillCheckpoint {
+function validateCheckpoint(value: unknown, job: Pick<Job, "resume_sha">): asserts value is FillCheckpoint {
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
@@ -249,13 +251,72 @@ export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): voi
   }).immediate();
   notifyJobChange(jobId);
 }
-export function readCheckpoint(jobId: number): FillCheckpoint | null {
-  const job = requireJob(jobId);
+function parseCheckpoint(job: Pick<Job, "fill_checkpoint" | "resume_sha">): FillCheckpoint | null {
   if (!job.fill_checkpoint) return null;
   const checkpoint: unknown = JSON.parse(job.fill_checkpoint);
   validateCheckpoint(checkpoint, job);
   return checkpoint;
 }
+export function readCheckpoint(jobId: number): FillCheckpoint | null {
+  const job = getJobCheckpoint(jobId);
+  if (!job) throw new Error(`Job ${jobId} does not exist`);
+  return parseCheckpoint(job);
+}
+
+type TabCheckpointRow = Pick<Job, "id" | "status" | "submitted_at" | "fill_checkpoint" | "resume_sha" | "pending"> & {
+  phase: FillPhase | null;
+  gate_id: string | null;
+};
+
+export function canCloseCheckpointTab(jobId: number, slot: number, tabId: string): boolean {
+  try {
+    const row = db
+      .query<TabCheckpointRow & { shared_tab: number }, [string, number]>(
+        `SELECT j.id, j.status, j.submitted_at, j.fill_checkpoint, j.resume_sha, s.phase, g.id AS gate_id,
+                CASE WHEN g.id IS NOT NULL THEN j.pending END AS pending,
+                EXISTS (
+                  SELECT 1 FROM jobs other
+                  WHERE other.id <> j.id AND other.fill_checkpoint IS NOT NULL AND (
+                    NOT json_valid(other.fill_checkpoint) OR
+                    CASE WHEN json_valid(other.fill_checkpoint) THEN json_extract(other.fill_checkpoint, '$.tabId') END = ?
+                  )
+                ) AS shared_tab
+         FROM jobs j
+         LEFT JOIN fill_state s ON s.job_id = j.id
+         LEFT JOIN question_gates g ON g.job_id = j.id AND g.state = 'open' AND g.kind = 'submission_ambiguous'
+         WHERE j.id = ?`,
+      )
+      .get(tabId, jobId);
+    if (!row || row.shared_tab || !isSettled(row) || isSubmittingPhase(row.phase) || row.gate_id !== null) return false;
+    const checkpoint = parseCheckpoint(row);
+    return checkpoint?.slot === slot && checkpoint.tabId === tabId;
+  } catch {
+    return false;
+  }
+}
+
+export function* tabCheckpoints(slot: number) {
+  // One scan, with only the fields needed to validate the checkpoint and establish who still needs its tab.
+  for (const row of db
+    .query<TabCheckpointRow, []>(
+      `SELECT j.id, j.status, j.submitted_at, j.fill_checkpoint, j.resume_sha, s.phase, g.id AS gate_id,
+              CASE WHEN g.id IS NOT NULL THEN j.pending END AS pending
+       FROM jobs j
+       LEFT JOIN fill_state s ON s.job_id = j.id
+       LEFT JOIN question_gates g ON g.job_id = j.id AND g.state = 'open' AND g.kind = 'submission_ambiguous'
+       WHERE j.fill_checkpoint IS NOT NULL
+       ORDER BY j.id`,
+    )
+    .iterate()) {
+    const checkpoint = parseCheckpoint(row);
+    if (checkpoint?.slot !== slot || !checkpoint.tabId) continue;
+    const evidence =
+      !wasSent(row) &&
+      (isSubmittingPhase(row.phase) || (row.gate_id !== null && isCurrent({ id: row.gate_id, kind: "submission_ambiguous", state: "open" }, row)));
+    yield { jobId: row.id, tabId: checkpoint.tabId, savedAt: checkpoint.savedAt, evidence, settled: isSettled(row) };
+  }
+}
+
 export function getGate(gateId: string): Gate | null {
   const row = gateRow(gateId);
   return row ? gate(row) : null;
@@ -439,7 +500,15 @@ export function listQuestionGroups(): QuestionGroup[] {
       };
       groups.set(row.group_key, group);
     }
-    group.jobs.push({ id: job.id, company: job.company, title: job.title, gateId: row.id, askedAt: row.created_at, queuedAfter: queuedAfter(row) });
+    group.jobs.push({
+      id: job.id,
+      company: job.company,
+      title: job.title,
+      score: job.score,
+      gateId: row.id,
+      askedAt: row.created_at,
+      queuedAfter: queuedAfter(row),
+    });
     group.openedAt = Math.max(group.openedAt, openedAt(job));
   }
   return [...groups.values()].sort((a, b) => b.openedAt - a.openedAt);
@@ -699,19 +768,25 @@ export interface AmbiguityEvidence {
   // The role's title as the portal page or the confirmation email names it.
   jobTitle: string;
   source: "portal" | "confirmation_email" | "submission_error";
-  status: "submitted" | "not_submitted" | "draft" | "incomplete" | "rejected";
+  status: "submitted" | "not_submitted" | "draft" | "incomplete" | "rejected" | "closed";
   messageId?: string;
   checkpoint: FillCheckpoint;
 }
 
 // Why this evidence does not settle the outcome it is offered for, or null when it does. Worded for
 // the verification worker, which reads it as the reply to verify_status.
-export function evidenceProblem(outcome: "submitted" | "not_submitted", evidence: Pick<AmbiguityEvidence, "source" | "status" | "messageId">): string | null {
+export function evidenceProblem(
+  outcome: "submitted" | "not_submitted" | "closed",
+  evidence: Pick<AmbiguityEvidence, "source" | "status" | "messageId">,
+): string | null {
   if (outcome === "submitted") {
     if (evidence.source !== "portal" && evidence.source !== "confirmation_email") return "submitted outcome requires source 'portal' or 'confirmation_email'.";
     if (evidence.source === "confirmation_email" && !evidence.messageId?.trim()) return "confirmation_email requires message_id from gmail.";
     if (evidence.status !== "submitted") return "submitted outcome requires status 'submitted'.";
     return null;
+  }
+  if (outcome === "closed") {
+    return evidence.source === "portal" && evidence.status === "closed" ? null : "closed outcome requires source 'portal' with status 'closed'.";
   }
   const valid =
     (evidence.source === "portal" && ["not_submitted", "draft", "incomplete"].includes(evidence.status)) ||
@@ -739,7 +814,7 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
   return null;
 }
 
-export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted", evidence: AmbiguityEvidence): void {
+export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted" | "closed", evidence: AmbiguityEvidence): void {
   db.transaction(() => {
     const job = requireJob(jobId);
     if (isSettled(job)) throw new Error("Cannot resolve ambiguity on a terminal application");
@@ -757,7 +832,8 @@ export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted"
     }
     const problem = evidenceProblem(outcome, evidence);
     if (problem) throw new Error(problem);
-    const mismatch = postingMismatch(job, evidence);
+    // A closed posting may no longer show its title; closing needs the portal and the requisition id instead.
+    const mismatch = outcome === "closed" ? null : postingMismatch(job, evidence);
     if (mismatch) throw new Error(mismatch);
 
     const durableNote = [
@@ -771,6 +847,10 @@ export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted"
     if (outcome === "submitted") {
       resetFillPhase(jobId);
       if (!moveJob(jobId, "filling", to.submitted(durableNote), { quiet: true }))
+        throw new Error("Application must be in active filling status to resolve ambiguity");
+    } else if (outcome === "closed") {
+      resetFillPhase(jobId);
+      if (!moveJob(jobId, "filling", to.skipped(`posting closed: ${durableNote}`), { quiet: true }))
         throw new Error("Application must be in active filling status to resolve ambiguity");
     } else {
       if (!confirmNotSubmitted(jobId)) throw new Error("Application is not in verified ambiguous submission state");

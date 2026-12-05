@@ -49,8 +49,8 @@ export function DialogContent({
       >
         <div className={cn("flex items-start gap-4 px-5 pt-5", children ? "pb-4" : "pb-5")}>
           <div className="min-w-0 flex-1">
-            <D.Title className="text-lg font-semibold text-fg">{title}</D.Title>
-            <D.Description asChild className={cn(!description && "sr-only", "mt-1 text-sm text-fg-muted")}>
+            <D.Title className="pane-title text-fg">{title}</D.Title>
+            <D.Description asChild className={cn(!description && "sr-only", "pane-caption mt-1")}>
               <div>{description ?? title}</div>
             </D.Description>
           </div>
@@ -62,7 +62,7 @@ export function DialogContent({
           </D.Close>
         </div>
         {children && <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{children}</div>}
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-border bg-subtle/60 px-5 py-3">{footer}</div>}
+        {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border bg-subtle/60 px-5 py-3">{footer}</div>}
       </D.Content>
     </D.Portal>
   );

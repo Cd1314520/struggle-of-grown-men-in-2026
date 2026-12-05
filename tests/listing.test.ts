@@ -163,6 +163,8 @@ describe("job lists", () => {
       assert.deepEqual(listJobs({ view: "rejected" }).rows[0].reason, { label: "Turned down at review", detail: null });
       assert.equal(listJobs({ view: "review" }).rows[0].reason, null);
       assert.equal(listJobs({ view: "held", q: "triage" }).total, 1);
+      const target = job({ note: "tech company at scale (Suno): kept for the real search", hold_reason: "target" });
+      assert.deepEqual(listJobs({ view: "held", q: "scale suno" }).rows.map(j => j.id), [target]);
     `);
   });
 
@@ -220,6 +222,96 @@ describe("job lists", () => {
       assert.deepEqual(listJobs({ view: "applications", group: "waiting" }).rows.map(j => j.id), [fresh]);
       assert.deepEqual(listJobs({ view: "applications", group: "no_reply" }).rows.map(j => j.id), [bare]);
       assert.deepEqual(all.rows.map(j => j.id), [fresh, older, old, bare]);
+    `);
+  });
+
+  it("groups applications into composite action and in-progress tabs and sorts by fit score", () => {
+    scenario(`
+      config.quietDays = 10;
+      const DAY = 86400000;
+      const offer = job({ company: "Alpha", status: "offer", score: 82, submitted_at: "2026-09-01T00:00:00Z" });
+      const yourMove = job({ company: "Beta", status: "interview", score: 94, submitted_at: "2026-09-02T00:00:00Z" });
+      db.query("INSERT INTO application_steps (job_id, kind, title, state, source) VALUES (?, 'assessment', 'Take-home', 'todo', 'user')").run(yourMove);
+      const waiting = job({ company: "Gamma", status: "interview", score: 78, submitted_at: "2026-09-03T00:00:00Z" });
+      const quiet = job({ company: "Delta", status: "interview", score: 88, submitted_at: "2026-09-04T00:00:00Z" });
+      db.query("INSERT INTO application_steps (job_id, kind, title, state, source, done_at) VALUES (?, 'assessment', 'OA', 'done', 'user', ?)").run(quiet, new Date(Date.now() - 15 * DAY).toISOString());
+      const bare = job({ company: "Epsilon", status: "submitted", score: 91, submitted_at: "2026-09-05T00:00:00Z" });
+
+      assert.deepEqual(listJobs({ view: "applications", group: "action" }).rows.map(j => j.id), [offer, yourMove]);
+      assert.deepEqual(listJobs({ view: "applications", group: "in_progress" }).rows.map(j => j.id), [waiting, quiet]);
+      assert.deepEqual(listJobs({ view: "applications", sort: "score" }).rows.map(j => j.id), [yourMove, bare, quiet, offer, waiting]);
+    `);
+  });
+
+  it("searches every matching field before paging and returns only a short text excerpt", () => {
+    scenario(`
+      const secret = "opening " + "ordinary text ".repeat(12) + "distributed systems" + " closing".repeat(12);
+      const mixed = job({ title: "Backend Engineer", description: "<p>" + secret + "</p>", rationale: "assessmentmarker rationale" });
+      job({ title: "Backend Engineer", description: "unrelated posting", rationale: "assessmentmarker" });
+      for (let i = 0; i < 60; i++) job({ title: "Unrelated role " + i, found_at: "2026-10-20 15:00:00" });
+      const offPage = job({ description: "offpagemarker posting" });
+      const broad = listJobs({ view: "held", q: "backend distributed assessmentmarker" });
+      assert.equal(broad.total, 1);
+      assert.equal(broad.rows[0].id, mixed);
+      assert.equal(broad.rows[0].match.field, "posting");
+      assert.ok(broad.rows[0].match.text.includes("distributed systems"));
+      assert.ok(broad.rows[0].match.text.length <= 102);
+      assert.equal(JSON.stringify(broad).includes(secret), false);
+      assert.equal(listJobs({ view: "held", q: "backend assessmentmarker" }).total, 2);
+      const narrow = listJobs({ view: "held", q: "assessmentmarker" });
+      assert.equal(narrow.total, 2);
+      assert.deepEqual(narrow.rows.map(row => row.match.field), ["assessment", "assessment"]);
+      assert.equal(listJobs({ view: "held", limit: 50 }).rows.some(row => row.id === offPage), false);
+      const searchedOffPage = listJobs({ view: "held", q: "offpagemarker", limit: 50 });
+      assert.equal(searchedOffPage.total, 1);
+      assert.equal(searchedOffPage.rows[0].id, offPage);
+    `);
+  });
+
+  it("counts facets contextually and treats remote and hybrid as workplace alternatives", () => {
+    scenario(`
+      const DAY = 86400000;
+      const now = Date.now();
+      Date.now = () => now;
+      const at = days => new Date(now - days * DAY).toISOString();
+      config.boards = { ...config.boards, location: "Austin, TX" };
+      const hybrid = job({ location: "Austin, TX (Hybrid)", score: 90, found_at: at(7) });
+      job({ location: "Remote", score: null, found_at: at(3) });
+      job({ location: "Austin, TX", score: null, found_at: at(7 + 1 / DAY) });
+      job({ location: "Remote", score: 88, found_at: at(-1) });
+      job({ location: "Remote", score: 90, found_at: "" });
+      const newOnly = listJobs({ view: "held", filters: ["new"] });
+      assert.equal(newOnly.total, 2);
+      assert.deepEqual(newOnly.filters.find(f => f.key === "top"), { key: "top", label: "Fit 80+", count: 1 });
+      assert.equal(newOnly.filters.find(f => f.key === "remote").count, 1);
+      assert.equal(newOnly.filters.find(f => f.key === "hybrid").count, 1);
+      const workplaces = listJobs({ view: "held", filters: ["new", "remote", "hybrid", "top"] });
+      assert.equal(workplaces.total, 1);
+      assert.equal(workplaces.filters.find(f => f.key === "remote").count, 0);
+      assert.equal(workplaces.filters.find(f => f.key === "hybrid").count, 1);
+      assert.equal(workplaces.filters.find(f => f.key === "top").count, 1);
+      assert.ok(workplaces.rows.some(row => row.id === hybrid));
+      assert.equal(listJobs({ view: "held" }).filters.find(f => f.key === "top").count, 3);
+    `);
+  });
+
+  it("uses an inclusive seven-day opening window and excludes missing, future, and older dates", () => {
+    scenario(`
+      const DAY = 86400000;
+      const now = Date.now();
+      Date.now = () => now;
+      const at = days => new Date(now - days * DAY).toISOString();
+      const boundary = job({ found_at: at(7) });
+      const posted = job({ found_at: at(1), posted_at: at(2) });
+      job({ found_at: at(7 + 1 / DAY) });
+      job({ found_at: at(-1) });
+      job({ found_at: "" });
+      const recent = listJobs({ view: "held", filters: ["new"] });
+      assert.equal(recent.rows.length, 2);
+      assert.equal(recent.rows.find(row => row.id === posted).opened_at, now - 2 * DAY);
+      assert.ok(recent.rows.some(row => row.id === boundary));
+      assert.equal(recent.filters.find(f => f.key === "new").count, 2);
+      assert.equal(recent.filters.find(f => f.key === "remote").label, "Remote");
     `);
   });
 });

@@ -4,7 +4,6 @@ import type { Stats } from "../../../src/api-types";
 import { Skeleton, WorkspaceSection } from "../../components/ui";
 import { useStats } from "../../lib/api";
 import { num } from "../../lib/format";
-import { LABEL_HEAD } from "./rail";
 
 // Below this many sent, a band's rate is noise: it shows, marked.
 const MIN_SENT = 10;
@@ -24,16 +23,16 @@ function lead(bands: Stats["calibration"]) {
 export function Calibration() {
   const { data: st } = useStats();
   const bands = st?.calibration;
-  const most = Math.max(1, ...(bands ?? []).map(b => (b.sent ? b.advanced / b.sent : 0)));
+  const most = Math.max(0.01, ...(bands ?? []).map(b => (b.sent ? b.advanced / b.sent : 0)));
   return (
-    <WorkspaceSection className={LABEL_HEAD} title="Fit score and replies" description={bands ? lead(bands) : "Every application sent, by Fit score"}>
+    <WorkspaceSection title="Fit score and replies" description={bands ? lead(bands) : "Every application sent, by Fit score"}>
       {!bands ? (
         <Skeleton className="h-40" />
       ) : (
         <>
-          <div className="mb-2 grid grid-cols-[88px_minmax(0,1fr)_48px_56px_56px] gap-3 text-xs text-fg-muted sm:gap-4">
+          <div className="mb-2 grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,.8fr))] gap-2 text-sm text-fg-muted sm:grid-cols-[88px_minmax(0,1fr)_48px_56px_56px] sm:gap-4">
             <span>Fit score</span>
-            <span />
+            <span className="hidden sm:block" />
             <span className="text-right">Sent</span>
             <span className="text-right">Moved on</span>
             <span className="text-right">Turned down</span>
@@ -45,11 +44,11 @@ export function Calibration() {
               return (
                 <li
                   key={b.label}
-                  className="grid grid-cols-[88px_minmax(0,1fr)_48px_56px_56px] items-center gap-3 sm:gap-4"
+                  className="grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,.8fr))] items-center gap-2 sm:grid-cols-[88px_minmax(0,1fr)_48px_56px_56px] sm:gap-4"
                   title={thin ? `Only ${b.sent} sent: too few for the rate to mean much` : undefined}
                 >
-                  <span className="truncate text-sm text-fg">{b.label}</span>
-                  <span className="h-6 overflow-hidden rounded-sm bg-subtle">
+                  <span className="pane-body">{b.label}</span>
+                  <span className="hidden h-6 overflow-hidden rounded-sm bg-subtle sm:block">
                     <span className="block h-full rounded-sm bg-chart-1" style={{ width: b.advanced ? `max(2px, ${(share / most) * 100}%)` : 0 }} />
                   </span>
                   <span className="tabular text-right text-sm text-fg-muted">{num(b.sent)}</span>

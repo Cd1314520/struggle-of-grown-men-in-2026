@@ -15,6 +15,7 @@ import { logEvent, logUsage, type TokenUse } from "./db";
 import { errorMessage, settled } from "./errors";
 import type { CatalogModel } from "./models";
 import { AGY_PREFIX, durationMs, type Builtin, type WorkerHandle, type WorkerOptions, type WorkerResult } from "./worker";
+import { drainWorkerStderr } from "./worker-stderr";
 
 // Overridable so a test can stand in a fake, which runs under Bun. The installer puts agy in
 // %LOCALAPPDATA%\agy\bin, which a service's PATH may not include.
@@ -263,7 +264,7 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
 
     const dec = new TextDecoder();
     let buf = "";
-    const stderr = new Response(child.stderr).text();
+    const stderr = drainWorkerStderr(child.stderr, SIGNED_OUT);
     for await (const chunk of child.stdout) {
       buf += dec.decode(chunk, { stream: true });
       let nl: number;
@@ -285,10 +286,10 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
     host.close();
     restore();
     if (!result) {
-      const lines = (await stderr).trim().split("\n");
-      result = SIGNED_OUT.test(lines.join("\n"))
+      const { tail, match: signedOut } = await stderr;
+      result = signedOut
         ? { status: "error", error: "agy is not signed in (run agy once in a terminal to sign in)" }
-        : { status: "error", error: `agy exited with code ${code} before finishing. ${lines.slice(-5).join("\n")}`.trim() };
+        : { status: "error", error: `agy exited with code ${code} before finishing. ${tail}`.trim() };
     }
     logUsage(opts.name, opts.model ?? "antigravity/default", used, opts.jobId);
     if (result.status !== "completed")

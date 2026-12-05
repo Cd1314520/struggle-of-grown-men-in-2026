@@ -139,12 +139,14 @@ export async function searchPage(query: string, max = 10, page?: string) {
   const messages = [];
   for (const m of list.messages ?? []) {
     const msg = (await call(`/messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)) as Message;
+    const receivedMs = Number(msg.internalDate ?? 0) || 0;
     messages.push({
       id: m.id,
       thread: msg.threadId,
       from: header(msg, "from"),
       subject: header(msg, "subject"),
       date: header(msg, "date"),
+      ...(receivedMs > 0 ? { receivedMs, receivedAt: new Date(receivedMs).toISOString() } : {}),
       unread: (msg.labelIds ?? []).includes("UNREAD"),
       snippet: msg.snippet,
     });
@@ -154,6 +156,7 @@ export async function searchPage(query: string, max = 10, page?: string) {
 
 export async function read(id: string) {
   const msg = (await call(`/messages/${encodeURIComponent(id)}?format=full`)) as Message;
+  const receivedMs = Number(msg.internalDate ?? 0) || 0;
   return {
     id: msg.id,
     thread: msg.threadId,
@@ -161,6 +164,7 @@ export async function read(id: string) {
     to: header(msg, "to"),
     subject: header(msg, "subject"),
     date: header(msg, "date"),
+    ...(receivedMs > 0 ? { receivedMs, receivedAt: new Date(receivedMs).toISOString() } : {}),
     body: bodyText(msg.payload).slice(0, 20_000),
   };
 }

@@ -14,6 +14,7 @@ import { logEvent, logUsage, type TokenUse } from "./db";
 import { errorMessage, settled } from "./errors";
 import type { CatalogModel } from "./models";
 import { CODEX_PREFIX, durationMs, modelEffort, type WorkerHandle, type WorkerOptions, type WorkerResult } from "./worker";
+import { drainWorkerStderr } from "./worker-stderr";
 
 export const codexHome = () => process.env["AUTO_APPLY_CODEX_HOME"] ?? join(DATA, "codex");
 
@@ -333,18 +334,17 @@ export function runCodex(opts: WorkerOptions): WorkerHandle {
   };
 
   const done = (async () => {
-    const stderr = new Response(proc.stderr).text();
+    const stderr = drainWorkerStderr(proc.stderr, /required MCP servers failed to initialize: (\w+)/);
     await pump();
     const code = await proc.exited;
     active.delete(proc);
     if (timer) clearTimeout(timer);
     host.close();
     if (!result) {
-      const lines = (await stderr).trim().split("\n");
-      const server = /required MCP servers failed to initialize: (\w+)/.exec(lines.join("\n"))?.[1];
+      const { tail, match: server } = await stderr;
       result = server
         ? { status: "error", error: `the ${server} MCP server did not start` }
-        : { status: "error", error: `${failure ? `${failure}. ` : ""}codex exited with code ${code} before finishing. ${lines.slice(-5).join("\n")}`.trim() };
+        : { status: "error", error: `${failure ? `${failure}. ` : ""}codex exited with code ${code} before finishing. ${tail}`.trim() };
     }
     try {
       rmSync(state, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

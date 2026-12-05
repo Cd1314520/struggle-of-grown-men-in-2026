@@ -9,14 +9,35 @@ interface Block {
 export function blocksOf(text: string): Block[] {
   const blocks: Block[] = [{ level: 0, title: "", at: 0, head: "", body: "" }];
   let fence = false;
+  let comment = false;
   let at = 0;
   for (const line of text.split(/(?<=\n)/)) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const h = fence ? null : /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line.replace(/\n$/, ""));
-    if (h) blocks.push({ level: h[1]?.length ?? 1, title: h[2] ?? "", at, head: line, body: "" });
+    let visible = "";
+    for (let i = 0; i < line.length;) {
+      if (comment) {
+        const end = line.indexOf("-->", i);
+        if (end < 0) break;
+        comment = false;
+        i = end + 3;
+      } else {
+        const start = line.indexOf("<!--", i);
+        if (start < 0) {
+          visible += line.slice(i);
+          break;
+        }
+        visible += line.slice(i, start);
+        comment = true;
+        i = start + 4;
+      }
+    }
+    if (!comment && visible.includes("TODO-FILL")) visible = "";
+    const content = !visible ? "" : visible.endsWith("\n") ? visible : `${visible}${line.endsWith("\n") ? "\n" : ""}`;
+    if (/^\s*(```|~~~)/.test(content)) fence = !fence;
+    const h = fence ? null : /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(content.replace(/\n$/, ""));
+    if (h) blocks.push({ level: h[1]?.length ?? 1, title: h[2] ?? "", at, head: content, body: "" });
     else {
       const last = blocks[blocks.length - 1];
-      if (last) last.body += line;
+      if (last) last.body += content;
     }
     at += line.length;
   }

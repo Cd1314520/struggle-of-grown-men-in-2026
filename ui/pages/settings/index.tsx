@@ -1,16 +1,16 @@
-import { ExternalLink, MailWarning, RotateCw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronRight, Copy, ExternalLink, MailWarning, RotateCw } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Summary } from "../../../src/api-types";
-import { Button, ConfirmDialog, ListNotice, SectionNav, Skeleton, SkeletonRows, StatusLabel, Workspace, WorkspaceBody } from "../../components/ui";
-import { api, refreshAll, useModels, useSettings, useSummary } from "../../lib/api";
+import { Button, ConfirmDialog, ListNotice, Select, Skeleton, SkeletonRows, StatusLabel, Workspace, WorkspaceBody } from "../../components/ui";
+import { api, refreshAll, useSettings, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { num, plural } from "../../lib/format";
-import { href, useRoute } from "../../lib/router";
-import { onPageScroll, pageScroller } from "../../lib/scroller";
+import { href, navigate, useRoute } from "../../lib/router";
+import { scrollPageTop } from "../../lib/scroller";
 import { Mail } from "./mail";
 import { Models } from "./models";
-import { ConfigRow, type Confirm } from "./field";
+import { ConfigRow, SETTINGS_CHOOSER, type Confirm } from "./field";
 import { SettingRow, SettingsPanel } from "./parts";
 import { BrowserRows, Schedule, Server, Sources } from "./sections";
 
@@ -18,47 +18,15 @@ const SECTIONS = [
   ["general", "General"],
   ["auto-apply", "Auto-apply"],
   ["mail", "Mail & digest"],
-  ["schedule", "Schedule & limits"],
+  ["schedule", "Schedule"],
+  ["targets", "Target employers"],
   ["models", "Models"],
-  ["sources", "Sources"],
+  ["sources", "Job sources"],
   ["browser", "Browser"],
   ["server", "Server"],
   ["danger", "Danger zone"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
-
-function Nav({ ready }: { ready: boolean }) {
-  const [active, setActive] = useState<Section>(SECTIONS[0][0]);
-  const picked = useRef(0);
-  useEffect(() => {
-    if (!ready) return;
-    const onScroll = () => {
-      if (Date.now() - picked.current < 1000) return;
-      let current: Section = SECTIONS[0][0];
-      for (const [id] of SECTIONS) {
-        const top = document.getElementById(id)?.getBoundingClientRect().top;
-        if (top !== undefined && top <= 140) current = id;
-      }
-      const page = pageScroller();
-      if (page.scrollTop + page.clientHeight >= page.scrollHeight - 2) current = "danger";
-      setActive(current);
-    };
-    onScroll();
-    return onPageScroll(onScroll);
-  }, [ready]);
-  return (
-    <SectionNav
-      label="Settings sections"
-      items={SECTIONS.map(([key, label]) => ({ key, label, tone: key === "danger" ? "danger" : undefined }))}
-      value={active}
-      onSelect={id => {
-        picked.current = Date.now();
-        setActive(id);
-        document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }}
-    />
-  );
-}
 
 const APPROVALS = [
   { value: "auto", label: "Auto-apply" },
@@ -72,9 +40,29 @@ const COVER_LETTERS = [
 function RestartNotice() {
   const { data } = useSettings();
   if (!data?.pending.length) return null;
+  const cmd = "systemctl --user restart auto-apply";
   return (
-    <ListNotice tone="warning" icon={<RotateCw />}>
-      Saved changes to {data.pending.join(", ")} are used once the app restarts: <code className="font-mono text-xs">systemctl --user restart auto-apply</code>
+    <ListNotice
+      tone="warning"
+      icon={<RotateCw />}
+      action={
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<Copy />}
+          onClick={() => {
+            void navigator.clipboard.writeText(cmd).then(
+              () => toast.success("Restart command copied"),
+              () => toast.error("Could not copy"),
+            );
+          }}
+        >
+          Copy
+        </Button>
+      }
+    >
+      <span className="min-w-0 [overflow-wrap:anywhere]">Restart to apply saved changes to {data.pending.join(", ")}.</span>
+      <code className="pane-body block max-w-full overflow-x-auto [overflow-wrap:anywhere] font-mono text-fg">{cmd}</code>
     </ListNotice>
   );
 }
@@ -87,7 +75,7 @@ function MailNotice({ s }: { s: Summary }) {
     <ListNotice tone="warning" icon={<MailWarning />}>
       {!s.gmail.connected ? (
         <>
-          Gmail isn&apos;t connected: applications that need an account or an emailed code stop, and no digest goes out.{" "}
+          Gmail isn&apos;t connected. Jobs needing email verification stop, and the digest can&apos;t send.{" "}
           <a className="font-medium underline underline-offset-2" href="/oauth/start">
             Connect Gmail
           </a>
@@ -114,7 +102,7 @@ const holdBackConfirm =
     next === false
       ? {
           title: "Stop holding back target employers?",
-          description: `Jobs at target employers are applied to from now on${s.approval === "auto" ? ", and auto-apply may approve them" : ""}, scored on the real rubric. The jobs held back at them go back through triage to be assessed again; jobs you held yourself stay held.`,
+          description: `Jobs at target employers are applied to from now on${s.approval === "auto" ? ", and Auto-apply may send them" : ""}. Held jobs go back through triage; jobs you held yourself stay held.`,
           confirm: "Stop holding back",
           danger: true,
           then: () => api.run("release_targets"),
@@ -125,10 +113,16 @@ const holdBackConfirm =
             description: "New jobs at target employers are set aside in Archive → Held instead of applied to. Applications already under way carry on.",
             confirm: "Hold them back",
           }
-        : null;
+        : next === undefined
+          ? {
+              title: "Reset target employer setting?",
+              description: `This restores config.yml's setting. Depending on that value, target jobs may be applied to${s.approval === "auto" ? " and qualifying applications may be sent automatically" : ""}.`,
+              confirm: "Reset setting",
+              danger: true,
+            }
+          : null;
 
 function General({ s }: { s: Summary }) {
-  const held = s.counts["held"] ?? 0;
   const raw = useSettings().data?.values["approval"];
   const saved = typeof raw === "string" ? raw : undefined;
   const a = s.autoApply;
@@ -140,35 +134,70 @@ function General({ s }: { s: Summary }) {
         description={
           <>
             {(saved ?? s.approval) === "auto"
-              ? "Approves and sends jobs that clear the auto-apply bar. Hand-picked jobs and questions it can't answer still wait for you."
-              : "You approve every job in Review and OK every application before it's sent."}
+              ? "Qualifying applications can be sent without a final review. Questions the app can't answer still come to you."
+              : "You approve each job in Review and each submission before it sends."}
             {saved !== undefined && saved !== s.approval && (
               <span className="block text-warning-text">
-                Saved as {APPROVAL_LABEL[saved] ?? saved}; the app is running {APPROVAL_LABEL[s.approval] ?? s.approval}.
+                <span className="block">Saved: {APPROVAL_LABEL[saved] ?? saved}.</span>
+                <span className="block">Running: {APPROVAL_LABEL[s.approval] ?? s.approval}.</span>
               </span>
             )}
             {a.enabled && (
               <span className="block">
-                {num(a.approvedToday)} of {num(a.perDay)} auto-approvals used today.
+                {num(a.approvedToday)} of {num(a.perDay)} used today.
               </span>
             )}
           </>
         }
         field={{ kind: "choice", options: APPROVALS }}
+        confirm={next =>
+          next === "auto" || next === undefined
+            ? {
+                title: next === "auto" ? "Turn on Auto-apply?" : "Reset approval?",
+                description:
+                  next === "auto"
+                    ? "Qualifying applications can be sent to employers without your review or a final approval."
+                    : "This restores config.yml's approval mode. If it is Auto-apply, qualifying applications can be sent without your approval.",
+                confirm: next === "auto" ? "Turn on Auto-apply" : "Reset approval",
+                danger: true,
+              }
+            : null
+        }
       />
       <ConfigRow
         path="coverLetters"
         label="Required cover letters"
-        description="When a form requires a cover letter: skip the application, or have the agent draft one that waits for you to edit and approve, even under Auto-apply. Optional cover letters are always left empty."
+        description={
+          <>
+            <span className="block">Skip or draft required cover letters for your approval, even in Auto-apply.</span>
+            <span className="block">Optional letters stay blank.</span>
+          </>
+        }
         field={{ kind: "choice", options: COVER_LETTERS }}
       />
+      <SettingRow label="Auto-apply rules" description="Control which jobs qualify and how many can be approved.">
+        <Button asChild size="sm" variant="secondary">
+          <a href={href("settings", "auto-apply")}>
+            Edit rules
+            <ChevronRight aria-hidden />
+          </a>
+        </Button>
+      </SettingRow>
+    </SettingsPanel>
+  );
+}
+
+function Targets({ s }: { s: Summary }) {
+  const held = s.counts["held"] ?? 0;
+  return (
+    <SettingsPanel id="targets" title="Target employers">
       <ConfigRow
         path="targets.holdBack"
         label="Hold back target employers"
         description={
           s.targets.holdBack
-            ? "Jobs at target employers are set aside for later; everything else is applied to, as practice."
-            : "Jobs at target employers are applied to as well, scored on the real rubric."
+            ? "Set aside jobs at target employers and use other jobs for practice."
+            : "Consider jobs at target employers using the real rubric."
         }
         field={{ kind: "bool" }}
         confirm={holdBackConfirm(s)}
@@ -186,11 +215,14 @@ function General({ s }: { s: Summary }) {
         label="Target employers"
         description={
           <>
-            Besides the frontier list in{" "}
-            <a className={link} href={href("profile", "employers.yml")}>
-              employers.yml
-            </a>
-            , employers the assessment judges to fit this. Empty: the list alone.
+            <span className="block">
+              Add employers that fit this description to{" "}
+              <a className={link} href={href("profile", "employers.yml")}>
+                employers.yml
+              </a>
+              .
+            </span>
+            <span className="block">Leave empty to use just the list.</span>
           </>
         }
         field={{ kind: "words", placeholder: "The list alone" }}
@@ -224,11 +256,14 @@ function AutoApply({ s }: { s: Summary }) {
         description={
           t ? (
             <>
-              Fit thresholds in{" "}
-              <a className={link} href={href("profile", "rubric.yml")}>
-                rubric.yml
-              </a>
-              : practice {t.practice}, real {t.real}. A score alone never makes a job practice.
+              <span className="block">
+                Fit thresholds in{" "}
+                <a className={link} href={href("profile", "rubric.yml")}>
+                  rubric.yml
+                </a>
+                : practice {t.practice}, real {t.real}.
+              </span>
+              <span className="block">A score alone never makes a job practice.</span>
             </>
           ) : (
             "A score alone never makes a job practice."
@@ -251,7 +286,13 @@ function AutoApply({ s }: { s: Summary }) {
       <ConfigRow
         path="autoApply.perEmployer"
         label="Applications per employer"
-        description="Open at once: under way, sent or interviewing. Rejections and withdrawals free a place. Further passing roles there wait for your review."
+        description={
+          <>
+            <span className="block">Counts applications under way, sent or interviewing.</span>
+            <span className="block">Rejections and withdrawals free a place.</span>
+            <span className="block">Further passing roles at that employer wait for your review.</span>
+          </>
+        }
         field={{ kind: "number" }}
       />
       <ConfigRow
@@ -273,7 +314,7 @@ function Browser({ s }: { s: Summary }) {
       description={slots.length ? undefined : "Live view is off: set a live view port to watch the browser from here."}
     >
       {slots.length > 0 && (
-        <SettingRow stack label="Live view" description="Shared browser slots. Check which application a browser is on before you take it over.">
+        <SettingRow stack label="Live view" description="Check which application is open before taking over a shared browser.">
           {slots.map((u, i) => (
             <Button key={u} asChild size="sm">
               <a href={u} target="_blank" rel="noopener noreferrer">
@@ -338,7 +379,7 @@ function DangerZone({ s }: { s: Summary }) {
         open={confirming}
         onOpenChange={setConfirming}
         title={`Release ${plural(held, "held job")}?`}
-        description={`All ${num(held)} go back through triage and are assessed again. This can't be undone.`}
+        description={`All ${num(held)} go back through triage and are assessed again.${s.approval === "auto" ? " Qualifying applications may be sent automatically." : ""} This can't be undone.`}
         confirm="Release them"
         danger
         onConfirm={() => void release()}
@@ -349,41 +390,81 @@ function DangerZone({ s }: { s: Summary }) {
 
 export function SettingsPage() {
   const { data: s } = useSummary();
-  const { data: settings } = useSettings();
-  const { isPending: modelsPending } = useModels();
   const { parts } = useRoute();
-  const section = parts[0];
-  const ready = !!s;
-  const settled = ready && !!settings && !modelsPending;
+  const section = SECTIONS.find(([id]) => id === parts[0])?.[0] ?? "general";
+  const [visited, setVisited] = useState<ReadonlySet<Section>>(() => new Set([section]));
+  // Keep a visited form mounted when Back changes sections without blurring its field.
+  if (!visited.has(section)) setVisited(new Set([...visited, section]));
   useEffect(() => {
-    if (settled && section) requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView({ block: "start" }));
-  }, [settled, section]);
+    scrollPageTop();
+  }, [section]);
+  const panel = (id: Section, content: ReactNode) => visited.has(id) && <div hidden={section !== id}>{content}</div>;
+  const navRail = (
+    <>
+      <nav aria-label="Settings sections" className="px-(--list-x) py-2.5 lg:hidden">
+        <Select
+          aria-label={SETTINGS_CHOOSER}
+          prefix="Section"
+          className="w-full justify-between"
+          value={section}
+          options={SECTIONS.map(([value, label]) => ({ value, label }))}
+          onValueChange={id => {
+            navigate(href("settings", id));
+          }}
+        />
+      </nav>
+      <nav aria-label="Settings sections" className="hidden flex-col gap-0.5 p-2.5 lg:flex">
+        {SECTIONS.map(([id, label]) => {
+          const active = id === section;
+          return (
+            <a
+              key={id}
+              href={href("settings", id)}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex h-8 items-center rounded-md px-2.5 text-sm font-medium transition-colors",
+                id === "danger"
+                  ? active
+                    ? "bg-danger-soft text-danger-text"
+                    : "text-danger-text/80 hover:bg-danger-soft/60 hover:text-danger-text"
+                  : active
+                    ? "bg-muted text-fg"
+                    : "text-fg-muted hover:bg-subtle hover:text-fg",
+              )}
+            >
+              {label}
+            </a>
+          );
+        })}
+      </nav>
+    </>
+  );
   return (
-    <Workspace
-      className="max-lg:[&>:first-child]:border-b-0"
-      bar={{ title: "Settings", hint: "Changes are saved to config.local.yml, laid over config.yml; reset goes back to config.yml." }}
-    >
-      <WorkspaceBody asideSide="left" asideWidth="nav" aside={<Nav ready={ready} />}>
-        {s ? (
-          <>
-            <RestartNotice />
-            <MailNotice s={s} />
-            <General s={s} />
-            <AutoApply s={s} />
-            <Mail s={s} />
-            <Schedule />
-            <Models />
-            <Sources />
-            <Browser s={s} />
-            <Server />
-            <DangerZone s={s} />
-          </>
-        ) : (
-          <div className="py-6">
-            <Skeleton className="mx-(--list-x) mb-4 h-5 w-28" />
-            <SkeletonRows lead={false} rows={5} />
-          </div>
-        )}
+    <Workspace bar={{ title: "Settings", hint: "Changes override config.yml. Reset restores its value." }}>
+      <WorkspaceBody aside={navRail} asideWidth="nav">
+        <div className="w-full min-w-0">
+          {s ? (
+            <>
+              <RestartNotice />
+              {section !== "mail" && <MailNotice s={s} />}
+              {panel("general", <General s={s} />)}
+              {panel("auto-apply", <AutoApply s={s} />)}
+              {panel("mail", <Mail s={s} />)}
+              {panel("schedule", <Schedule />)}
+              {panel("targets", <Targets s={s} />)}
+              {panel("models", <Models />)}
+              {panel("sources", <Sources />)}
+              {panel("browser", <Browser s={s} />)}
+              {panel("server", <Server />)}
+              {panel("danger", <DangerZone s={s} />)}
+            </>
+          ) : (
+            <div className="py-6">
+              <Skeleton className="mx-(--list-x) mb-4 h-5 w-28" />
+              <SkeletonRows lead={false} rows={5} />
+            </div>
+          )}
+        </div>
       </WorkspaceBody>
     </Workspace>
   );

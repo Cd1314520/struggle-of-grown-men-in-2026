@@ -70,4 +70,36 @@ describe("application tab activation", () => {
     assert.equal(calls.filter(url => url.includes("/json/activate/")).length, 1);
   `);
   });
+  it("closes only the exact existing page and preserves the final browser page", () => {
+    scenario(`
+    targets = [
+      { type: "page", id: "draft/id", title: "Draft", url: "about:blank" },
+      { type: "page", id: "other", title: "Other", url: "https://fixture.invalid/other" },
+    ];
+    await chrome.closeApplicationTab(0, "draft/id", () => true);
+    assert.deepEqual(calls.map(url => new URL(url).pathname), ["/json/list", "/json/close/draft%2Fid"]);
+    calls.length = 0;
+    targets = [{ type: "page", id: "draft/id", title: "Draft", url: "about:blank" }];
+    await chrome.closeApplicationTab(0, "draft/id", () => true);
+    assert.deepEqual(calls.map(url => new URL(url).pathname), ["/json/list"]);
+  `);
+  });
+
+  it("does not close an unknown or no-longer-owned target", () => {
+    scenario(`
+    targets = [
+      { type: "page", id: "other", title: "Other", url: "https://fixture.invalid/other" },
+      { type: "page", id: "another", title: "Another", url: "https://fixture.invalid/another" },
+    ];
+    await chrome.closeApplicationTab(0, "missing", () => true);
+    assert.deepEqual(calls.map(url => new URL(url).pathname), ["/json/list"]);
+    calls.length = 0;
+    targets = [
+      { type: "page", id: "draft", title: "Draft", url: "https://fixture.invalid/draft" },
+      { type: "page", id: "other", title: "Other", url: "https://fixture.invalid/other" },
+    ];
+    await chrome.closeApplicationTab(0, "draft", () => calls.length === 0);
+    assert.deepEqual(calls.map(url => new URL(url).pathname), ["/json/list"]);
+  `);
+  });
 });

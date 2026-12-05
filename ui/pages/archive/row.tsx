@@ -1,9 +1,9 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
-import { ListRow, Time, Tooltip } from "../../components/ui";
-import { cap, unent } from "../../lib/format";
+import { MatchExcerpt } from "../../components/list/match-excerpt";
+import { CompanyMark, ListRow, Time } from "../../components/ui";
+import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
-import { AppliedHere } from "../review/queue-row";
 
 const BLOCKER: Record<string, string> = {
   site_down: "Site down",
@@ -36,35 +36,30 @@ function shortReason(label: string) {
   return cap(text);
 }
 
-const nobreak = (s: string) => s.replace(/(\d)-(\d)/g, "$1‑$2");
-
-export function ArchiveRow({ job, threshold, rejected, link }: { job: Row; threshold: number | null; rejected: boolean; link: RowLink }) {
+export function ArchiveRow({ job, threshold, at, link }: { job: Row; threshold: number | null; at: string | number; link: RowLink }) {
   const why = job.reason;
   const label = why && shortReason(why.label);
-  const full = why && (why.detail ? `${why.label}: ${why.detail}` : why.label);
+  const where = job.location?.trim() ? place(job.location) : null;
   return (
     <ListRow
       {...link}
+      lead={<CompanyMark name={job.company} />}
       title={unent(job.title)}
-      secondary={
-        <>
-          <span>{unent(job.company)}</span>
-          <AppliedHere times={job.appliedThere} />
-        </>
-      }
+      secondary={where ? `${unent(job.company)} · ${where}` : unent(job.company)}
       gist={
-        why &&
         label && (
-          <Tooltip content={<span className="line-clamp-4">{full}</span>}>
-            <span>{nobreak(label)}</span>
-          </Tooltip>
+          <>
+            <span className="block font-medium text-fg">{label}</span>
+            {why.detail && <span className="pane-caption line-clamp-2 block">{why.detail}</span>}
+          </>
         )
       }
+      snippet={job.match && <MatchExcerpt match={job.match} />}
       fact={
-        <span className="flex items-baseline gap-3">
-          <Time at={rejected ? job.updated_at : job.opened_at} short className="min-w-[3ch] text-right text-xs text-fg-subtle" />
-          {job.score != null && <FitFact value={job.score} threshold={threshold} />}
-        </span>
+        <>
+          {job.score !== null && <FitFact value={job.score} threshold={threshold} />}
+          <Time at={at} short />
+        </>
       }
     />
   );

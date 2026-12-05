@@ -18,11 +18,12 @@ export interface FillSession {
   active: boolean;
   handle?: WorkerHandle;
   browser?: JobBrowser;
+  submitWatch?: chrome.SubmitWatcher | undefined;
   checkpoint: FillCheckpoint;
 }
 
 export type Browser = Pick<typeof chrome, "ensureChrome" | "pruneTabs" | "prepareJobBrowser" | "tabs" | "screenshot" | "activateApplicationTab"> &
-  Partial<Pick<typeof chrome, "showWindows">>;
+  Partial<Pick<typeof chrome, "showWindows" | "openTab" | "clearOriginSession" | "watchSubmitNetwork" | "closeApplicationTab">>;
 
 export interface FillRuntime {
   sessions: Map<number, FillSession>;
@@ -32,6 +33,8 @@ export interface FillRuntime {
 
 export function endSession(session: FillSession, reason: string) {
   session.active = false;
+  session.submitWatch?.close();
+  session.submitWatch = undefined;
   session.browser?.revoke();
   session.handle?.abort(reason);
 }
@@ -136,8 +139,12 @@ export async function confirmSubmission(rt: FillRuntime, session: FillSession, s
   if (!confirmsSubmit(job) || consumeSubmitApproval(jobId, summary)) {
     if (!authorizeSubmit(jobId))
       return parkFill(rt, session, { kind: "submission_ambiguous", text: "Submission already authorized; inspect before any further submit attempt." });
+    if (session.checkpoint.tabId && rt.browser.watchSubmitNetwork) {
+      session.submitWatch?.close();
+      session.submitWatch = await rt.browser.watchSubmitNetwork(session.slot, session.checkpoint.tabId).catch(() => undefined);
+    }
     logEvent("auto", `Final submission authorized after re-observation: ${summary}`, jobId, "fill");
-    return "APPROVED. Click the final submit button now and see the application through to the site's confirmation. Submit again when the site says it is not submitted yet; do not when you cannot tell.";
+    return "APPROVED. Click the final submit button now and see the application through to the site's confirmation. If clicking submit leaves the form open with no confirmation, call inspect_submit before parking. Submit again only when evidence confirms it was not submitted.";
   }
   return parkFill(rt, session, { kind: "confirm_submit", text: summary });
 }

@@ -14,12 +14,15 @@ const PATH_TENANT_HOSTS: Record<string, true> = {
   "recruiting.ultipro.com": true,
   "recruiting2.ultipro.com": true,
   "www.jobapscloud.com": true,
+  "myjobs.adp.com": true,
 };
 
 const QUERY_TENANT_HOSTS: [RegExp, string][] = [
   [/^career\d*\.(successfactors|sapsf)\.(com|eu|cn)$/, "company"],
   [/^sjobs\.brassring\.com$/, "partnerid"],
   [/^www\d*\.jobdiva\.com$/, "a"],
+  [/^workforcenow(\.cloud)?\.adp\.com$/, "cid"],
+  [/^recruiting\.adp\.com$/, "c"],
 ];
 
 export function normalizeTenantDomain(urlOrDomain: string): string {

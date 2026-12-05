@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { JobDetail } from "../../../src/api-types";
 import type { Gate } from "../../../src/questions";
-import { decisionOf, enteredOf, leadOf, practiceOf, setAsideOf, stepStateOf, timelineOf } from "./model";
+import { decisionOf, enteredOf, practiceOf, setAsideOf, stepStateOf, timelineOf } from "./model";
 
 const job = (assessment: object | null) => ({ score: 70, practice_assessment: assessment && JSON.stringify(assessment) }) as JobDetail;
 const judged = { version: 4, agentNative: "unclear", agentNativeEvidence: "", listed: null, against: "k" };
@@ -92,20 +92,6 @@ describe("the summary a filled application is approved on", () => {
 describe("a sent application's next steps", () => {
   const now = Date.parse("2026-10-25T12:00:00Z");
   const step = (s: object) => ({ state: "todo", due_at: null, scheduled_at: null, ...s }) as JobDetail["steps"][number];
-
-  it("says whose move it is, naming the step only when several are open", () => {
-    const base = { status: "interview", note: null, updated_at: "", submitted_at: "", company: "Loenbro" } as const;
-    const next = { whose: "you", at: "2026-10-30", due: true, kind: "assessment", label: "Take-home", quiet: false } as const;
-    expect(leadOf({ ...base, next, steps: [step({})] }, now).text).toMatch(/^Your move, due /);
-    expect(leadOf({ ...base, next, steps: [step({}), step({ state: "done" })] }, now).text).toMatch(/^Your move: Take-home, due /);
-    const them = { ...next, whose: "them", at: "2026-10-15T12:00:00Z", due: false, quiet: true } as const;
-    const lead = leadOf({ ...base, next: them, steps: [step({ state: "done" })] }, now);
-    expect(lead.tone).toBe("warning");
-    expect(lead.text).toMatch(/^No reply from Loenbro for 10 days since .*\. Worth a nudge\?$/);
-    const calm = leadOf({ ...base, next: { ...them, quiet: false }, steps: [step({ state: "done" })] }, now);
-    expect(calm.tone).toBe("neutral");
-    expect(calm.text).toMatch(/^Waiting on Loenbro since (?!.*nudge)/);
-  });
 
   it("reads a step's state against the clock", () => {
     expect(stepStateOf(step({ due_at: "2026-10-20" }), now).label).toBe("Overdue");

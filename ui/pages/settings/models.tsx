@@ -117,7 +117,7 @@ export function Models() {
     <SettingsPanel
       id="models"
       title="Models"
-      description="claude-code/* runs through Claude Code, codex/* through Codex, antigravity/* through agy; the rest through omp. Used from each stage's next run."
+      description="Choose the model each stage uses. Changes take effect on its next run."
       actions={
         data && (
           <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshing} onClick={() => void refresh()} className="-mr-2.5 touch:-mr-3">
@@ -130,8 +130,13 @@ export function Models() {
           <div className="flex flex-col">
             {failed.map(h => (
               <ListNotice key={h.id} tone="warning" icon={<TriangleAlert />}>
-                {h.label} couldn&apos;t list its models: {data?.catalog.errors[h.id]}. Sign in with <code className="font-mono text-xs">{h.login}</code> on this
-                machine, if you mean to use it. A model can still be typed by name.
+                <span className="block min-w-0 [overflow-wrap:anywhere]">
+                  {h.label} couldn&apos;t list its models: {data?.catalog.errors[h.id]}
+                </span>
+                <span className="mt-1 block [overflow-wrap:anywhere]">
+                  Sign in with <code className="pane-body font-mono text-fg">{h.login}</code> on this machine to use that provider. You can still type a model
+                  by name.
+                </span>
               </ListNotice>
             ))}
           </div>

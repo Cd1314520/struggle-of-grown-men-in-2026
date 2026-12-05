@@ -47,6 +47,8 @@ function parsePacket(text: string): Wire {
 interface TestHarnessOptions {
   nativeUa?: string | null;
   scopeTargetId?: string;
+  excludedTargets?: readonly string[];
+  preexistingTargets?: readonly string[];
   failMethods?: readonly string[];
 }
 
@@ -133,7 +135,13 @@ function createHarness(options: TestHarnessOptions = {}) {
   config.chrome.cdpPort = upstreamPort;
   config.chrome.proxyPort = 0;
 
-  const scope = options.scopeTargetId ? { targetId: options.scopeTargetId, excludedTargets: new Set<string>() } : undefined;
+  const scope = options.scopeTargetId
+    ? {
+        targetId: options.scopeTargetId,
+        excludedTargets: new Set<string>(options.excludedTargets ?? []),
+        ...(options.preexistingTargets ? { preexistingTargets: new Set<string>(options.preexistingTargets) } : {}),
+      }
+    : undefined;
 
   const proxy: CdpProxy = startCdpProxy(0, scope);
 
@@ -838,6 +846,46 @@ describe("CDP proxy keeps the driven page in front", () => {
       const client = await harness.connectClient();
       await client.send("Runtime.evaluate", { expression: "1" });
       assert.equal(injected(harness, "Page.bringToFront").length, 0);
+      client.ws.close();
+    } finally {
+      await harness.cleanup();
+    }
+  });
+});
+
+describe("CDP proxy popup adoption and tab resilience", () => {
+  it("admits newly created rel=noopener popups while rejecting preexisting and excluded targets", async () => {
+    const harness = createHarness({
+      scopeTargetId: "job-tab",
+      excludedTargets: ["other-job-tab"],
+      preexistingTargets: ["unrelated-tab", "other-job-tab"],
+    });
+    try {
+      const client = await harness.connectClient("/devtools/browser/fixture");
+      await client.send("Target.setDiscoverTargets", { discover: true });
+
+      harness.broadcastUpstreamEvent("Target.targetCreated", {
+        targetInfo: { targetId: "unrelated-tab", type: "page", url: "https://old.example" },
+      });
+      harness.broadcastUpstreamEvent("Target.targetCreated", {
+        targetInfo: { targetId: "other-job-tab", type: "page", url: "https://other.example" },
+      });
+      const created = client.waitForEvent("Target.targetCreated");
+      harness.broadcastUpstreamEvent("Target.targetCreated", {
+        targetInfo: { targetId: "noopener-apply-tab", type: "page", url: "https://ats.example/apply" },
+      });
+
+      const ev = await created;
+      assert.equal((ev.params["targetInfo"] as { targetId?: string } | undefined)?.targetId, "noopener-apply-tab");
+      assert.equal(harness.proxy.ownsTarget("noopener-apply-tab"), true);
+      assert.equal(harness.proxy.ownsTarget("unrelated-tab"), false);
+      assert.equal(harness.proxy.ownsTarget("other-job-tab"), false);
+
+      harness.proxy.admitTarget?.("reopened-tab");
+      assert.equal(harness.proxy.ownsTarget("reopened-tab"), true);
+      harness.proxy.admitTarget?.("other-job-tab");
+      assert.equal(harness.proxy.ownsTarget("other-job-tab"), false);
+
       client.ws.close();
     } finally {
       await harness.cleanup();

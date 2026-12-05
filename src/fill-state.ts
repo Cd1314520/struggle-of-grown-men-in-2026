@@ -18,7 +18,9 @@ const cas = (jobId: number, to: FillPhase, from: readonly FillPhase[]) => {
 };
 
 export const fillPhase = (jobId: number): FillPhase => read(jobId)?.phase ?? "idle";
-export const isSubmitting = (jobId: number) => ["submitting", "ambiguous", "verify_queued", "verifying"].includes(fillPhase(jobId));
+export const isSubmittingPhase = (phase: FillPhase | null) =>
+  phase === "submitting" || phase === "ambiguous" || phase === "verify_queued" || phase === "verifying";
+export const isSubmitting = (jobId: number) => isSubmittingPhase(fillPhase(jobId));
 export const isAmbiguous = (jobId: number) => ["ambiguous", "verify_queued", "verifying"].includes(fillPhase(jobId));
 export const isVerifying = (jobId: number) => ["verify_queued", "verifying"].includes(fillPhase(jobId));
 export const isRecovering = (jobId: number) => ["draft_recovery", "verify_queued"].includes(fillPhase(jobId));

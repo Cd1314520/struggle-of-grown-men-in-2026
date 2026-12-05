@@ -1,5 +1,5 @@
 import { Download, FileText, NotebookPen, Pencil } from "lucide-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { ResumeState } from "../../../src/api-types";
 import {
@@ -64,16 +64,20 @@ function Running({ r }: { r: ResumeState }) {
         </Button>
       }
     >
-      <div className="flex flex-col gap-4">
-        <div className="flex items-center gap-2.5 text-sm text-fg">
-          <Spinner className="text-accent-text" />
-          <span className="flex-1">{imp.steps[0]?.message ?? "Starting…"}</span>
-          <Time at={imp.startedAt} prefix="started " className="text-sm text-fg-muted" />
+      <div className="space-y-4">
+        <div className="space-y-2">
+          <div className="flex items-start gap-2">
+            <Spinner className="mt-1 shrink-0 text-accent-text" />
+            <p className="pane-body min-w-0 flex-1 break-words">{imp.steps[0]?.message ?? "Starting…"}</p>
+          </div>
+          <p className="pane-caption">
+            Started <Time at={imp.startedAt} />
+          </p>
         </div>
         {imp.steps.length > 1 && (
-          <ul className="space-y-1 border-l border-border pl-4">
+          <ul className="space-y-2 border-l border-border pl-4">
             {imp.steps.slice(1, 6).map((st, i) => (
-              <li key={i} className="truncate text-sm text-fg-muted">
+              <li key={i} className="pane-caption break-words">
                 {st.message}
               </li>
             ))}
@@ -111,24 +115,27 @@ function Draft({ r }: { r: ResumeState }) {
   const asked = imp.feedback.filter(f => f !== RETRY);
   return (
     <>
-      <WorkspaceSection title="Review the draft" description={imp.pages ? `${plural(imp.pages, "page")}${current ? ` (current: ${current})` : ""}` : undefined}>
-        <div className="flex flex-col gap-4">
+      <WorkspaceSection title="Review this draft" description={imp.pages ? plural(imp.pages, "page") : undefined}>
+        <div className="space-y-4">
+          {current && <p className="pane-caption">Current resume: {plural(current, "page")}</p>}
           {current && imp.pages && imp.pages > current && (
-            <p className="text-sm text-warning-text">Longer than your current resume, so every tailored copy may run to {plural(imp.pages, "page")}.</p>
+            <p className="pane-body text-warning-text">Longer than your current resume. Each tailored copy may run to {plural(imp.pages, "page")}.</p>
           )}
-          {imp.summary && <p className="text-sm text-fg">{imp.summary}</p>}
+          {imp.summary && <p className="pane-body whitespace-pre-wrap [overflow-wrap:anywhere]">{imp.summary}</p>}
           {warnings.length > 0 && (
-            <div role="alert" className="border-l-2 border-warning pl-3 text-sm">
-              <p className="font-medium text-warning-text">Check before you use it</p>
-              <ul className="mt-1 list-disc space-y-1 pl-4 text-fg">
+            <div role="alert" className="space-y-2 border-l-2 border-warning pl-3">
+              <p className="pane-body font-medium text-warning-text">Check before you use it</p>
+              <ul className="list-disc space-y-2 pl-4">
                 {warnings.map((w, i) => (
-                  <li key={i}>{w.replace(/^[-*•]\s*/, "")}</li>
+                  <li key={i} className="pane-body whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {w.replace(/^[-*•]\s*/, "")}
+                  </li>
                 ))}
               </ul>
             </div>
           )}
           {imp.notesChanged && (
-            <label className="flex items-start gap-2.5 text-sm text-fg">
+            <label className="pane-body flex items-start gap-2.5">
               <Checkbox
                 checked={notes}
                 onCheckedChange={c => {
@@ -156,20 +163,20 @@ function Draft({ r }: { r: ResumeState }) {
         </div>
       </WorkspaceSection>
       <WorkspaceSection title={<label htmlFor="resume-feedback">Ask for changes</label>}>
-        <div className="flex flex-col gap-3">
+        <div className="space-y-3">
           {(imp.note || asked.length > 0) && (
-            <dl className="space-y-2 border-l-2 border-border pl-3 text-sm">
+            <dl className="space-y-3 border-l-2 border-border pl-3">
               {imp.note && (
-                <div>
-                  <dt className="text-fg-muted">Your note</dt>
-                  <dd className="break-words text-fg">{imp.note}</dd>
+                <div className="space-y-1">
+                  <dt className="pane-caption">Your note</dt>
+                  <dd className="pane-body whitespace-pre-wrap [overflow-wrap:anywhere]">{imp.note}</dd>
                 </div>
               )}
               {asked.length > 0 && (
-                <div>
-                  <dt className="text-fg-muted">Asked so far</dt>
+                <div className="space-y-1">
+                  <dt className="pane-caption">Changes requested</dt>
                   {asked.map((f, i) => (
-                    <dd key={i} className="break-words text-fg">
+                    <dd key={i} className="pane-body whitespace-pre-wrap [overflow-wrap:anywhere]">
                       {f}
                     </dd>
                   ))}
@@ -209,9 +216,20 @@ function Failed({ r }: { r: ResumeState }) {
   const [busy, setBusy] = useState(false);
   return (
     <WorkspaceSection tone="danger" title="The import didn't finish">
-      <div role="alert" className="flex flex-col gap-3">
-        <p className="text-sm break-words text-fg">{imp.error}</p>
-        {imp.files.length > 0 && <p className="text-sm break-words text-fg-muted">From {imp.files.join(", ")}</p>}
+      <div role="alert" className="space-y-3">
+        <p className="pane-body whitespace-pre-wrap [overflow-wrap:anywhere]">{imp.error}</p>
+        {imp.files.length > 0 && (
+          <div className="space-y-1">
+            <p className="pane-caption">Files</p>
+            <ul className="list-disc pl-4">
+              {imp.files.map(f => (
+                <li key={f} className="pane-body break-all">
+                  {f}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button
             loading={busy}
@@ -240,7 +258,7 @@ function Notes({ r }: { r: ResumeState }) {
   return (
     <WorkspaceSection
       title="Resume notes"
-      description={state ? undefined : "Extra bullets, projects and skills that tailoring swaps in where they fit a posting."}
+      description={state ? undefined : "Confirmed facts for tailored resumes."}
       flush={!state}
       actions={
         <Button asChild size="sm">
@@ -252,64 +270,11 @@ function Notes({ r }: { r: ResumeState }) {
       }
     >
       {state && (
-        <p className="text-sm text-fg-muted">
-          <span className="font-medium text-warning-text">{state}. </span>
-          Tailoring can only reorder and trim the stock resume until you add notes.
+        <p className="pane-caption">
+          <span className="font-medium text-warning-text">{state}.</span> Tailoring can only reorder and trim your resume until you add notes.
         </p>
       )}
     </WorkspaceSection>
-  );
-}
-
-function Meta({ r, short }: { r: ResumeState; short?: boolean }) {
-  const s = r.stock;
-  const imp = r.import;
-  const notes = notesState(r);
-  const parts: ReactNode[] = [];
-  if (imp.status === "ready" && short) {
-    parts.push("Draft");
-  } else if (imp.status === "ready") {
-    parts.push(
-      <>
-        Draft{imp.pages ? `, ${plural(imp.pages, "page")}` : ""}
-        {imp.finishedAt && (
-          <>
-            , <Time at={imp.finishedAt} prefix="finished " />
-          </>
-        )}
-      </>,
-    );
-  } else if (s.error) {
-    parts.push(<span className="text-danger-text">Doesn&apos;t compile</span>);
-  } else if (s.exists && short) {
-    if (!notes)
-      parts.push(
-        <>
-          {s.pages ? `${plural(s.pages, "page")} · ` : ""}
-          <Time at={s.updatedAt} />
-        </>,
-      );
-  } else if (s.exists) {
-    parts.push(
-      <>
-        {s.pages ? `${plural(s.pages, "page")}, ` : ""}
-        <Time at={s.updatedAt} prefix="changed " />
-      </>,
-    );
-  }
-  if (notes && (s.exists || imp.status === "ready"))
-    parts.push(
-      <span className="text-warning-text">{notes === "Empty" ? (short ? "No notes" : "no notes") : short ? "Example notes" : "notes still the example"}</span>,
-    );
-  return (
-    <>
-      {parts.map((p, i) => (
-        <Fragment key={i}>
-          {i > 0 && " · "}
-          {p}
-        </Fragment>
-      ))}
-    </>
   );
 }
 
@@ -327,19 +292,12 @@ export function ResumePage() {
   const s = r?.stock;
   const ready = status === "ready";
   const lead = status === "running" || status === "ready" || status === "failed";
-  const shown = !!s && (s.exists || ready);
+  const shown = ready || (!!s?.exists && !s.error);
   return (
     <Workspace
-      className="max-lg:[&_div:has(>[data-lead])]:flex-1"
       bar={{
         title: "Resume",
         hint: "The stock resume every application is tailored from, and the notes tailoring may draw on.",
-        meta: r && shown && <Meta r={r} />,
-        controls: r && shown && (
-          <p data-lead className="min-w-0 truncate text-sm text-fg-muted lg:hidden">
-            <Meta r={r} short />
-          </p>
-        ),
         actions: r && s && shown && (
           <>
             {ready ? (
@@ -353,16 +311,14 @@ export function ResumePage() {
                 </a>
               </Button>
             ) : (
-              !s.error && (
-                <Button asChild size="sm">
-                  <a href="/api/resume/stock.pdf" download={r.pdfName}>
-                    <Download />
-                    <span>
-                      <span className="max-sm:hidden">Download </span>PDF
-                    </span>
-                  </a>
-                </Button>
-              )
+              <Button asChild size="sm">
+                <a href="/api/resume/stock.pdf" download={r.pdfName}>
+                  <Download />
+                  <span>
+                    <span className="max-sm:hidden">Download </span>PDF
+                  </span>
+                </a>
+              </Button>
             )}
             {s.exists && (
               <Button asChild variant="ghost" size="sm">
@@ -385,15 +341,27 @@ export function ResumePage() {
       ) : (
         <WorkspaceBody
           asideWidth="pane"
-          className={cn(lead && "max-lg:[&>aside]:order-first max-lg:[&>aside]:border-t-0")}
+          className={cn(lead && "max-lg:[&>aside]:order-first max-lg:[&>aside]:border-t-0", s.error && "max-lg:[&>div:first-child]:flex-none")}
           aside={
             <div className="lg:sticky lg:top-[calc(3rem+1px)] lg:max-h-[calc(var(--app-h)-3rem-1px)] lg:overflow-y-auto">
               {status === "failed" ? (
-                <Failed r={r} />
+                <>
+                  <Failed r={r} />
+                  <WorkspaceSection title="Import another resume">
+                    <Upload compact limits={r.limits} submit="Convert" busy={sending} onSubmit={start} />
+                  </WorkspaceSection>
+                </>
               ) : status === "running" ? (
                 <Running r={r} />
               ) : ready ? (
                 <Draft r={r} />
+              ) : s.error ? (
+                <>
+                  <WorkspaceSection title="Import a resume">
+                    <Upload compact limits={r.limits} submit="Convert" busy={sending} onSubmit={start} />
+                  </WorkspaceSection>
+                  <Notes r={r} />
+                </>
               ) : s.exists ? (
                 <>
                   <Notes r={r} />
@@ -406,10 +374,7 @@ export function ResumePage() {
                   </div>
                 </>
               ) : (
-                <WorkspaceSection
-                  title="Import your resume"
-                  description="Upload whatever you have. An agent writes it on the app's Typst template, keeping every fact as your files give it, and you review the result before it is used."
-                >
+                <WorkspaceSection title="Import your resume" description="Upload a resume or project notes. Review the draft before it is used.">
                   <Upload limits={r.limits} submit="Convert to a resume" busy={sending} onSubmit={start} />
                   <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-4 text-sm text-fg-muted">
                     <FileText className="size-4 shrink-0 text-fg-subtle" />
@@ -425,7 +390,7 @@ export function ResumePage() {
                   </div>
                 </WorkspaceSection>
               )}
-              {(lead || !s.exists) && (
+              {(lead || (!s.exists && !s.error)) && (
                 <div className={cn(lead && "max-lg:hidden")}>
                   <Notes r={r} />
                 </div>
@@ -457,9 +422,14 @@ export function ResumePage() {
                 </Button>
               }
             >
-              <pre role="alert" className="max-w-[56rem] overflow-x-auto font-mono text-xs whitespace-pre-wrap text-fg">
-                {s.error}
-              </pre>
+              <p role="alert" className="pane-body max-w-[56rem] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {s.error.split("\n")[0]}
+              </p>
+              {s.error.includes("\n") && (
+                <Disclosure summary="Full compiler output" className="mt-3">
+                  <pre className="pane-caption max-w-[56rem] font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{s.error}</pre>
+                </Disclosure>
+              )}
             </WorkspaceSection>
           ) : s.exists ? (
             <Viewer>

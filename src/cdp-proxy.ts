@@ -31,10 +31,15 @@ interface Conn {
 export interface CdpTargetScope {
   targetId: string;
   excludedTargets: ReadonlySet<string>;
+  // Targets already open in the browser before this application's proxy started: never admitted as
+  // new popups, while genuinely new page targets (including target="_blank" rel="noopener" links
+  // with no openerId) can be adopted by the active worker.
+  preexistingTargets?: ReadonlySet<string>;
 }
 export interface CdpProxy {
   port: number;
   ownsTarget: (targetId: string) => boolean;
+  admitTarget?: (targetId: string) => void;
   revoke: () => void;
   close: () => void;
 }
@@ -297,12 +302,28 @@ export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
   const rewrite = (text: string) =>
     text.replaceAll(`127.0.0.1:${cdpPort}`, `127.0.0.1:${server.port}`).replaceAll(`localhost:${cdpPort}`, `127.0.0.1:${server.port}`);
 
-  function accept(info: TargetInfo, related = false) {
+  function accept(info: TargetInfo, related = false, created = false) {
     if (revoked || scope?.excludedTargets.has(info.targetId)) return false;
-    if (!ownsTarget(info.targetId) && !related && !(info.openerId && ownsTarget(info.openerId)) && !(info.parentId && ownsTarget(info.parentId))) return false;
+    const newPopup =
+      created &&
+      info.type === "page" &&
+      scope?.preexistingTargets !== undefined &&
+      !scope.preexistingTargets.has(info.targetId) &&
+      (contextId === undefined || info.browserContextId === undefined || info.browserContextId === contextId);
+    if (!ownsTarget(info.targetId) && !related && !newPopup && !(info.openerId && ownsTarget(info.openerId)) && !(info.parentId && ownsTarget(info.parentId)))
+      return false;
     allowed?.add(info.targetId);
     if (info.targetId === scope?.targetId) contextId = info.browserContextId;
     return true;
+  }
+  function admitTarget(targetId: string) {
+    if (revoked || !allowed || !targetId || scope?.excludedTargets.has(targetId)) return;
+    allowed.add(targetId);
+    const info: TargetInfo = { targetId, type: "page", ...(contextId ? { browserContextId: contextId } : {}) };
+    for (const ws of clients) {
+      announce(ws, info);
+      watch(ws, targetId);
+    }
   }
   function watch(ws: ServerWebSocket<ProxyClient>, id: string) {
     const state = ws.data.targets;
@@ -488,8 +509,17 @@ export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
             const held = state?.held.get(msg.id);
             state?.held.delete(msg.id);
             if (msg.error && state) {
-              logEvent("error", "Scoped CDP internal command failed; browser connection closed");
-              ws.close();
+              if (target && target !== state.scope.targetId) {
+                // A short-lived popup closed before auto-attach finished: drop it without killing the
+                // worker's main browser connection.
+                state.watched.delete(target);
+              } else if (!target && state.autoAttach) {
+                // A child target's setAutoAttach failed (e.g. closed mid-redirect); keep the primary session alive.
+                logEvent("system", "Scoped CDP child auto-attach failed; continuing on live application session");
+              } else {
+                logEvent("error", "Scoped CDP internal command failed; browser connection closed");
+                ws.close();
+              }
             } else if (state && target && typeof msg.result?.["sessionId"] === "string") {
               state.sessions.set(msg.result["sessionId"], target);
               state.autoSessions.add(msg.result["sessionId"]);
@@ -568,7 +598,7 @@ export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
           } else if (msg.method === "Target.targetCreated" || msg.method === "Target.targetInfoChanged") {
             if (!targetInfo(info)) return;
             state.infos.set(info.targetId, info);
-            if (!accept(info)) return;
+            if (!accept(info, false, msg.method === "Target.targetCreated")) return;
             if (msg.method === "Target.targetCreated") {
               announce(ws, info);
               watch(ws, info.targetId);
@@ -810,6 +840,7 @@ export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
   return {
     port,
     ownsTarget,
+    admitTarget,
     revoke,
     close: () => {
       revoke();

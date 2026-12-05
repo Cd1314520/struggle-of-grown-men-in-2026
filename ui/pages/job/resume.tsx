@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FileText } from "lucide-react";
+import { Download, ExternalLink, FileText, PenLine } from "lucide-react";
 import { useState } from "react";
 import type { JobDetail } from "../../../src/api-types";
 import { Button, Disclosure, Section, Skeleton, Time } from "../../components/ui";
@@ -63,49 +63,70 @@ function Page({ job }: { job: JobDetail }) {
   );
 }
 
-export function Resume({ job }: { job: JobDetail }) {
+export function Resume({ job, onRedo }: { job: JobDetail; onRedo?: (() => void) | undefined }) {
   const changes = resumeChangesOf(job.resume_changes);
   return (
-    <div className={cn("grid grid-cols-1 gap-8", job.hasPdf && "@3xl:grid-cols-[minmax(0,1fr)_340px]")}>
-      <div className="flex min-w-0 flex-col gap-8">
+    <div className={cn("grid grid-cols-1 gap-6", job.hasPdf && "@2xl:grid-cols-[minmax(0,1fr)_240px] @3xl:grid-cols-[minmax(0,1fr)_300px]")}>
+      <div className="flex min-w-0 flex-col gap-6">
         {job.resumeFrozen && (
-          <p className="text-sm text-fg-muted" title={job.resume_sha ?? undefined}>
-            {job.submitted_at ? "This is the resume that was sent" : "Locked for this application"}
-            {job.resume_frozen_at && (
-              <>
-                , <Time at={job.resume_frozen_at} prefix="frozen " />
-              </>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-border/80 bg-subtle/60 px-3.5 py-2.5">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-fg">{job.submitted_at ? "Resume sent with application" : "Locked for this application"}</p>
+              {job.resume_frozen_at && <Time at={job.resume_frozen_at} prefix="Frozen " className="text-xs text-fg-muted" />}
+            </div>
+            {job.hasPdf && (
+              <div className="flex items-center gap-1.5 @2xl:hidden">
+                <Button asChild size="sm" variant="secondary">
+                  <a href={`/api/jobs/${job.id}/resume.pdf`} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink aria-hidden />
+                    Open PDF
+                  </a>
+                </Button>
+              </div>
             )}
-          </p>
+          </div>
         )}
         {job.hasPdf && !job.resumeFrozen && <AtsPanel jobId={job.id} version={job.resume_sha ?? job.updated_at} frozen={false} />}
-        <Section title="What changed">
+        <Section
+          title="What changed"
+          count={changes.length || undefined}
+          actions={
+            onRedo &&
+            !job.resumeFrozen && (
+              <Button size="sm" variant="secondary" icon={<PenLine />} onClick={onRedo}>
+                Change resume
+              </Button>
+            )
+          }
+        >
           {changes.length ? (
-            <ul className="flex list-disc flex-col gap-2 pl-5 text-base text-fg marker:text-fg-subtle">
+            <ul className="pane-body flex list-disc flex-col gap-2 pl-5 text-fg marker:text-fg-subtle">
               {changes.map(c => (
-                <li key={c}>{c}</li>
+                <li key={c} className="[overflow-wrap:anywhere]">
+                  {c}
+                </li>
               ))}
             </ul>
           ) : (
-            <p className="text-base text-fg-muted">Nothing recorded. This is your base resume.</p>
+            <p className="pane-caption">Nothing recorded. This is your base resume.</p>
           )}
-          {!job.hasPdf && <p className="mt-4 text-sm text-fg-muted">{job.resumeFrozen ? "No PDF on file." : "No PDF yet."}</p>}
+          {!job.hasPdf && <p className="mt-3 pane-caption">{job.resumeFrozen ? "No PDF on file." : "No PDF yet."}</p>}
         </Section>
         {job.hasPdf && job.resumeFrozen && <AtsPanel jobId={job.id} version={job.resume_sha ?? job.updated_at} frozen />}
       </div>
       {job.hasPdf && (
-        <div className="flex flex-col gap-3 @3xl:mt-1">
+        <div className="flex flex-col gap-3 @2xl:mt-1">
           <Page key={`${job.id}:${job.resume_sha ?? job.updated_at}`} job={job} />
           <div className="flex gap-2">
-            <Button asChild className="flex-1">
+            <Button asChild size="sm" className="flex-1">
               <a href={`/api/jobs/${job.id}/resume.pdf`} target="_blank" rel="noopener noreferrer">
-                <ExternalLink />
+                <ExternalLink aria-hidden />
                 Open
               </a>
             </Button>
-            <Button asChild variant="ghost">
+            <Button asChild size="sm" variant="ghost">
               <a href={`/api/jobs/${job.id}/resume.pdf`} download={job.pdfName}>
-                <Download />
+                <Download aria-hidden />
                 Download
               </a>
             </Button>
@@ -113,7 +134,7 @@ export function Resume({ job }: { job: JobDetail }) {
         </div>
       )}
       {job.diff && (
-        <div className={cn("min-w-0", job.hasPdf && "@3xl:col-span-2")}>
+        <div className={cn("min-w-0", job.hasPdf && "@2xl:col-span-2")}>
           <Disclosure id="resume-diff" summary="Source diff against your base resume" inset={false}>
             <Diff diff={job.diff} />
           </Disclosure>

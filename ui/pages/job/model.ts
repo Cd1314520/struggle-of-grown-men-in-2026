@@ -4,7 +4,7 @@ import { setAsideReason, type Reason } from "../../../src/reasons";
 import type { Answer, ChecklistItem } from "../../../src/rubric";
 import { SENT, type Status } from "../../../src/status";
 import type { Step } from "../../../src/steps";
-import { ago, brief, cap, DAY, dateTime, parseAt } from "../../lib/format";
+import { cap, dateTime, parseAt } from "../../lib/format";
 import { GATE, STATUS, type Tone } from "../../lib/labels";
 
 export type Phase = "practice" | "real";
@@ -59,7 +59,6 @@ export function decisionOf(j: Pick<JobDetail, "status" | "gate" | "submissionAmb
   if (SENT.includes(j.status) && !j.gate) return "process";
   return null;
 }
-export const fitLeads = (kind: DecisionKind | null) => kind === "review" || kind === "held" || kind === "rejected" || kind === "skipped" || !kind;
 
 export function headerStatus(j: Pick<JobDetail, "status" | "gate" | "submissionAmbiguous">): { label: string; tone: Tone; pulse: boolean } {
   if (j.submissionAmbiguous && j.status !== "rejected" && !SENT.includes(j.status)) return { label: "Outcome unknown", tone: "warning", pulse: false };
@@ -84,14 +83,6 @@ export const checklistOf = (j: Pick<JobDetail, "checklist">): Item[] => {
   }
 };
 export const itemLabel = (i: Item) => cap(i.label ?? (i.key.split(".")[1] ?? "").replace(/_/g, " "));
-
-export function verdictOf(items: readonly Item[]) {
-  const scored = items.filter(i => !i.required).sort((a, b) => b.weight - a.weight);
-  return {
-    misses: [...items.filter(i => i.required && i.answer === "no"), ...scored.filter(i => i.answer === "no")],
-    hits: scored.filter(i => i.answer === "yes"),
-  };
-}
 
 const ORDER: Record<Answer, number> = { no: 0, unclear: 1, yes: 2 };
 export function groupsOf(items: readonly Item[]) {
@@ -141,7 +132,7 @@ export function practiceOf(j: Pick<JobDetail, "practice_assessment">, targets: S
     return {
       verdict: "Not assessed",
       qualifies: false,
-      reason: "No valid practice assessment is recorded, so this job is treated as not for practice until it is assessed again",
+      reason: "Reassessment is required before using this job for practice.",
       rows: [],
     };
   const { qualifies, reason } = practiceVerdict(pa, !!targets.describe);
@@ -203,20 +194,6 @@ export function stepStateOf(s: Pick<Step, "state" | "due_at" | "scheduled_at">, 
   if (s.state === "scheduled")
     return s.scheduled_at && stepMs(s.scheduled_at) > now ? { label: "Booked", tone: "info" } : { label: "Held", tone: "success", waiting: true };
   return s.state === "expired" ? { label: "Expired", tone: "danger" } : { label: cap(s.state), tone: "neutral" };
-}
-
-export function leadOf(j: Pick<JobDetail, "status" | "note" | "updated_at" | "submitted_at" | "next" | "company" | "steps">, now = Date.now()) {
-  const n = j.next;
-  const which = n && j.steps.filter(isOpenStep).length > 1 ? `: ${brief(n.label, j.company)}` : "";
-  const note = j.note ? `: ${j.note}` : "";
-  if (j.status === "offer") return { tone: "success" as Tone, text: `Offer${note}` };
-  if (ENDED.includes(j.status)) return { tone: "neutral" as Tone, text: `${j.status === "withdrawn" ? "Withdrawn" : "Declined"} ${ago(j.updated_at)}${note}` };
-  if (!n) return { tone: "neutral" as Tone, text: "No reply yet" };
-  if (n.whose === "you") return { tone: "warning" as Tone, text: `Your move${which}${n.due ? `, due ${stepAt(n.at)}` : ""}` };
-  if (n.whose === "upcoming") return { tone: "info" as Tone, text: `Booked for ${stepAt(n.at)}${which}` };
-  const days = Math.floor((now - stepMs(n.at)) / DAY);
-  if (n.quiet) return { tone: "warning" as Tone, text: `No reply from ${j.company} for ${days} days since ${stepAt(n.at)}. Worth a nudge?` };
-  return { tone: "neutral" as Tone, text: `Waiting on ${j.company} since ${stepAt(n.at)}` };
 }
 
 const ACTED: Record<string, string> = {

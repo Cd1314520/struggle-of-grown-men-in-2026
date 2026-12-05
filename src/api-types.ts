@@ -95,6 +95,7 @@ export interface BlockersResult {
 
 export interface Attention {
   review: number;
+  applications?: number;
   questions: number;
   confirmSubmit: number;
   manual: number;
@@ -162,6 +163,7 @@ export interface ReferralJob {
   company: string;
   url: string;
   status: Job["status"];
+  score: number | null;
 }
 export type ReferralContact = Contact & {
   job: ReferralJob | null;

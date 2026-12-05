@@ -15,13 +15,14 @@ export function AddPostingDialog() {
   const close = (open: boolean) => {
     setAddOpen(open);
     if (!open) {
+      setUrl("");
       setKnown(null);
       setError("");
     }
   };
   const submit = async () => {
     const u = url.trim();
-    if (!u) return;
+    if (!u || busy) return;
     setBusy(true);
     setKnown(null);
     setError("");
@@ -106,7 +107,7 @@ export function AddPostingDialog() {
               This posting is already in the app.
             </Callout>
           )}
-          {error && <Callout tone="danger">{error.charAt(0).toUpperCase() + error.slice(1)}.</Callout>}
+          {error && <Callout tone="danger">{error.charAt(0).toUpperCase() + error.slice(1).replace(/\.$/, "")}.</Callout>}
         </form>
       </DialogContent>
     </Dialog>

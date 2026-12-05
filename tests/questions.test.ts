@@ -58,6 +58,20 @@ describe("parked browser tabs", () => {
     assert.deepEqual([...plan.others].sort(), ["tab-1", "tab-2", "tab-3", "tab-4", "tab-5", "tab-8"]);
     `);
   });
+  it("keeps a tab protected by any duplicate checkpoint and applies shared validation to planning scans", () => {
+    scenario(`
+    const { tabPlan } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill.ts"))});
+    job(1); job(2);
+    recordCheckpoint(1, { ...checkpoint, tabId: "shared", savedAt: "2026-10-10T01:00:00.000Z" });
+    recordCheckpoint(2, { ...checkpoint, tabId: "shared", savedAt: "2026-10-10T02:00:00.000Z" });
+    setStatus(1, "needs_input"); setStatus(2, "needs_input");
+    assert.equal(tabPlan(2, 1, 0).closing.has("shared"), false);
+    job(3);
+    db.query("UPDATE jobs SET fill_checkpoint = ? WHERE id = 3").run("{");
+    assert.throws(() => readCheckpoint(3), /JSON|position|end/i);
+    assert.throws(() => tabPlan(2, 99), /JSON|position|end/i);
+    `);
+  });
 });
 
 describe("durable questions", () => {
@@ -730,6 +744,28 @@ describe("durable questions", () => {
     assert.equal(isSubmitting(2), false);
     assert.equal(isVerifying(2), false);
     assert.equal(isRecovering(2), false);
+
+    job(3);
+    recordCheckpoint(3, checkpoint);
+    authorizeSubmit(3); markAmbiguous(3); queueVerification(3); beginAttempt(3);
+
+    assert.throws(() => resolveAmbiguityWithEvidence(3, "closed", {
+      notes: "Posting filled", requisitionId: "REQ-300", source: "portal", status: "not_submitted", checkpoint
+    }));
+
+    resolveAmbiguityWithEvidence(3, "closed", {
+      notes: "Posting says job has been filled and no account or receipt exists",
+      requisitionId: "REQ-300",
+      source: "portal",
+      status: "closed",
+      checkpoint,
+    });
+
+    assert.equal(getJob(3).status, "skipped");
+    assert.match(getJob(3).note, /posting closed:/);
+    assert.match(getJob(3).note, /req=REQ-300/);
+    assert.equal(isSubmitting(3), false);
+    assert.equal(isVerifying(3), false);
   `);
   });
 

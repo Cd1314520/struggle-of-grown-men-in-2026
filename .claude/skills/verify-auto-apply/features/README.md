@@ -13,7 +13,7 @@ The maintained source for verifying what a user of auto-apply sees. Read this in
 
 - Viewport 1440×900 (`browser_resize`), where a list and its open job sit side by side. Recipes name the phone (390 wide) where it differs.
 - Open pages by hash route (`$B/#review/6`). Opening a job by route is the same as clicking its row, as long as the job is in that list's view (a job outside it opens too, without its place in the list).
-- Act through role and accessible name as `browser_snapshot` prints them (`button "Approve A"`, `tab "Resume"`), scoped to `region "Open job"` when the list's header has a button of the same name. CSS handles (`[data-decision="…"]`, `a[data-row="<id>"]`, `[data-stage]`, `[data-segment]`, `[data-nav]`) are for waiting and for names that carry counts. The table in SKILL.md lists them.
+- Act through role and accessible name as `browser_snapshot` prints them (`button "Approve A"`, `combobox "Job details"` → `option "Resume"`), scoped to `region "Open job"` when the list header has a control of the same name. Use `[data-decision="…"]`, `a[data-row="<id>"]` and `[data-nav]` for waiting and names that carry counts. SKILL.md lists the handles.
 - After an action that queues the stand-in worker, wait for the decision it leads to (`browser_wait_for` its title, or `[data-decision="<title>"]`). Each worker step takes about 0.4 s.
 - An action that moves the job out of its list opens the next one in its place. Navigate back to the job by route before reading its state.
 
@@ -33,9 +33,9 @@ Each feature file has an H1, one paragraph on the user-visible behaviour, then e
 
 - [Review queue (gate 1)](./review-queue.md): the queue, its filters and sort, approve, reject and undo, hold and Archive, ask for a different resume, keyboard.
 - [Fill gates](./fill-gates.md): what an approved application stops on in Pipeline: a question, the final-submit confirmation, a browser hand-off, a failure; how each is cleared; Blockers.
-- [Questions inbox](./questions-inbox.md): open questions one at a time beside their queue, answered for one application and, by default, kept for the answer bank.
-- [Add a posting](./add-posting.md): hand-picking a job by URL from the sidebar, Settings or the palette.
-- [Applications: next steps](./applied-steps.md): the steps an employer asked for after an application was sent, marking them done or booked, the Applications segments, and recording an outcome.
+- [Questions inbox](./questions-inbox.md): answer a pending question and choose whether the answer can be reused.
+- [Add a posting](./add-posting.md): add a URL from the desktop sidebar, phone header or command palette.
+- [Applications: next steps](./applied-steps.md): record employer requests, mark them done or booked, filter by next step, and record an outcome.
 - [Profile and Settings](./profile-settings.md): editing profile files, the setup notice, the refused scan, and what Settings reports.
 
 ## Not in the map (not verifiable in this instance)

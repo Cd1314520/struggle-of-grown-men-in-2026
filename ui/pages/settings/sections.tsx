@@ -73,7 +73,7 @@ export function Sources() {
   const { data } = useSettings();
   const feeds = (data?.values["feeds"] ?? {}) as Record<string, Record<string, unknown>>;
   return (
-    <SettingsPanel id="sources" title="Sources" description="Postings beyond the watched company boards. 0 minutes turns a source off.">
+    <SettingsPanel id="sources" title="Sources" description="Watched company boards, job boards and feeds. Zero minutes turns polling off.">
       <SettingsGroup title="LinkedIn and Indeed" />
       <ConfigRow
         path="boards.queries"
@@ -121,7 +121,13 @@ export function Server() {
       <ConfigRow
         path="publicUrl"
         label="Public address"
-        description="A tailnet address, say. Other names are refused, and Gmail sign-in returns here. Empty: localhost."
+        description={
+          <>
+            <span className="block">Set this to the address you use to reach the app, such as a tailnet address.</span>
+            <span className="block">Requests to other hostnames are refused; Gmail sign-in returns here.</span>
+            <span className="block">Empty uses localhost.</span>
+          </>
+        }
         field={{ kind: "text", type: "url", nullable: true, mono: true, placeholder: "https://…" }}
       />
       <ConfigRow
@@ -132,11 +138,16 @@ export function Server() {
       />
       <ConfigRow path="port" label="Port" description="The public address must still lead here." field={port} />
       <SettingsGroup title="Resume" />
-      <ConfigRow path="resume.dir" label="Project folder" description="The Typst project, from the app's folder." field={{ kind: "text", mono: true }} />
+      <ConfigRow path="resume.dir" label="Project folder" description="Typst project folder, relative to the app." field={{ kind: "text", mono: true }} />
       <ConfigRow
         path="resume.main"
         label="Content file"
-        description="The file the agent tailors. The project's other .typ files are the template and are never edited."
+        description={
+          <>
+            <span className="block">The agent edits this content file.</span>
+            <span className="block">Other .typ files are templates and are never edited.</span>
+          </>
+        }
         field={{ kind: "text", mono: true }}
       />
       <ConfigRow

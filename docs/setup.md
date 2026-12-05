@@ -28,7 +28,7 @@ cp config.local.example.yml config.local.yml              # then edit: addresses
 mkdir -p ~/.config/systemd/user
 cp deploy/systemd/* ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now auto-apply.service auto-apply-journal.timer
+systemctl --user enable --now auto-apply.service auto-apply-journal.timer auto-apply-cleanup.timer
 loginctl enable-linger "$USER"   # keep it running after logout and across reboots
 ```
 
@@ -36,6 +36,7 @@ The units in `deploy/systemd/` assume the repository is at `~/auto-apply` (`%h` 
 
 - `auto-apply.service`: the app. `KillMode=process` leaves Chrome and its tabs alive when the app restarts; `Restart=on-failure` brings the app back after a crash.
 - `auto-apply-journal.service` and `.timer`: the [observation journal](operations.md#observation-journal), every three hours.
+- `auto-apply-cleanup.timer`: runs [migration backup compaction](database.md#before-an-upgrade) daily between 04:30 and 05:00 local time. It runs separately from the app at idle I/O priority, with CPU limited to a quarter of one core. On an existing install, copy just the two `auto-apply-cleanup.*` units, reload systemd and enable the timer; no app restart is needed. Disable with `systemctl --user disable --now auto-apply-cleanup.timer`.
 
 ## Run
 

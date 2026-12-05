@@ -71,6 +71,8 @@ Two caps stop work that is costing more than it is likely to return: `limits.fil
 | Activity log | omp's `intent` per tool call | the tool and what it acts on (a description, element, URL, query or path; never typed text) | each command (without its shell wrapper), browser tool, web search and file change, the same way |
 | Capacity | errors matched by `isCapacityError` | the same, plus a rejected `rate_limit_event` and "You've hit your … limit" | the same, from its `error` and `turn.failed` events |
 
+During a worker run the host drains stderr continuously, retaining only the latest 8 KiB for an unexpected exit's five-line diagnostic. An early Codex MCP startup failure or Antigravity sign-in error is still recognized after it leaves that tail.
+
 ## The fill worker
 
 All three harnesses drive the same browser through the same scoped pacing proxy (`src/cdp-proxy.ts`), so tab scoping, input pacing and checkpoints are the same. What differs is in the prompt: `prompts/fill.md` takes its browser section from `prompts/browser-omp.md`, or from `prompts/browser-playwright.md` for Claude Code and Codex, which both drive Playwright's MCP server.
@@ -82,7 +84,7 @@ All three harnesses drive the same browser through the same scoped pacing proxy 
 
 ## Writing free-text answers
 
-Workers load no skills (see Isolation above), so the humanizer skill reaches them through the prompt instead: `prompts/humanizer.md` is a copy of it (MIT, `prompts/humanizer.LICENSE`), and the fill and recheck prompts include it under "Editing a free-text answer", with a note on using it without anyone to ask. Every harness gets the same text, so an answer reads the same whether Claude Code, Codex or omp wrote it, including when a usage limit moves a fill from one to another. Answers copied unchanged from the answer bank or the candidate details are left as they are, and the answer-bank worker, which files the candidate's own words, does not get it. It adds about 8,000 tokens to each fill and recheck prompt.
+Workers load no skills, so those that edit candidate prose receive `prompts/humanizer.md` (MIT, `prompts/humanizer.LICENSE`) in the prompt. Rechecks and fills that may draft a free-text answer or required cover letter get the same editing rules on every harness. Verification-only fills omit them, as do fills where the candidate writes the prose and cover-letter drafting is off. This saves about 8,000 input tokens on each such fill. Answers copied from the answer bank or candidate details stay unchanged.
 
 ## Differences that remain
 

@@ -1,21 +1,21 @@
 import { ArrowRight, CircleCheck, MessageSquareText, Send } from "lucide-react";
-import { useRef } from "react";
-import type { ListResult, ListRow as Row } from "../../../src/api-types";
+import { Fragment, useRef } from "react";
+import type { ListRow as Row } from "../../../src/api-types";
 import { ASSESSING } from "../../../src/status";
-import { ListDetail, NoMatch, useOpenRecord } from "../../components/list";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, NoMatch, useOpenRecord } from "../../components/list";
+import { MatchExcerpt } from "../../components/list/match-excerpt";
+import type { ListChoiceSet } from "../../components/list/controls";
 import {
   Button,
   CompanyMark,
   EmptyState,
-  JobStatus,
+  ListGroup,
   ListNotice,
   ListRow,
   Pagination,
   SearchInput,
   Segments,
-  Select,
   SkeletonRows,
-  StatusLabel,
   Time,
   Workspace,
 } from "../../components/ui";
@@ -23,16 +23,14 @@ import { useSummary } from "../../lib/api";
 import { cap, place, unent } from "../../lib/format";
 import { GATE } from "../../lib/labels";
 import { useListParams } from "../../lib/list-params";
-import { TABLET, useMedia, WIDE } from "../../lib/media";
+import { useMedia, WIDE } from "../../lib/media";
 import { href, setParams } from "../../lib/router";
 import { JobDetail } from "../job/detail";
+import { stageSegments, STAGES } from "./stages";
 import { FitFact } from "../job/fit";
-import { ATTENTION, stageSegments, STAGES } from "./stages";
 import { thresholdOf } from "../job/model";
 
 const STUCK = new Set(["needs_you", "questions", "blocked", "failed"]);
-
-const firstStage = (list: ListResult) => Object.keys(STAGES).find(key => list.groups.some(g => g.key === key && g.count > 0)) ?? "needs_you";
 
 const askOf = (row: Row) => {
   if (!row.pending) return null;
@@ -48,16 +46,12 @@ const askOf = (row: Row) => {
   }
 };
 
-const splitNote = (note: string) => {
+const causeOf = (note: string) => {
   const at = note.indexOf(":");
-  return at > 0 ? [cap(note.slice(0, at).trim()), note.slice(at + 1).trim()] : [cap(note.trim()), ""];
+  return at > 0 ? cap(note.slice(0, at).trim()) : cap(note.trim());
 };
 
 const gateOf = (row: Row) => (row.group === "needs_you" ? row.gate : null);
-function Stage({ row }: { row: Row }) {
-  const gate = gateOf(row);
-  return gate ? <StatusLabel tone="warning" label={GATE[gate]} /> : <JobStatus status={row.status} />;
-}
 
 const timeOf = (group: string, row: Row) => (group === "assessing" ? row.opened_at : row.updated_at);
 
@@ -66,13 +60,14 @@ const EMPTY: Record<string, string> = {
   questions: "No applications waiting on answers",
   blocked: "No site is refusing the agent",
   failed: "Nothing has failed",
+  all: "No applications in the pipeline",
   applying: "Nothing is applying right now",
   assessing: "Nothing waiting to be assessed",
 };
 
 const sortsFor = (group: string) => [
-  ...(STUCK.has(group) ? [{ value: "default", label: "Longest waiting" }] : []),
-  { value: STUCK.has(group) ? "newest" : "default", label: "Newest posting" },
+  { value: "default", label: group === "all" ? "Stage order" : STUCK.has(group) ? "Longest waiting" : "Newest posting" },
+  ...(group === "all" || STUCK.has(group) ? [{ value: "newest", label: "Newest posting" }] : []),
   { value: "updated", label: "Recently updated" },
   { value: "score", label: "Best fit" },
 ];
@@ -81,19 +76,14 @@ export function PipelinePage() {
   const lp = useListParams();
   const { data: summary } = useSummary();
   const search = useRef<HTMLInputElement>(null);
-  const record = useOpenRecord({ base: "pipeline", view: "pipeline", lp, search, defaultGroup: firstStage });
-  const { data, rows, openId } = record;
-  const group = record.group ?? "needs_you";
+  const record = useOpenRecord({ base: "pipeline", view: "pipeline", lp, search });
+  const { data, rows } = record;
+  const group = lp.group ?? "all";
   const stage = STAGES[group];
-  const mixed = new Set(rows.map(r => gateOf(r) ?? r.status)).size > 1;
 
-  const wide = useMedia(WIDE),
-    tablet = useMedia(TABLET);
-  const compact = openId !== null && wide;
+  const wide = useMedia(WIDE);
+  const compact = record.panelOpen && wide;
   const current = data?.groups.find(g => g.key === group);
-  const scored = group !== "assessing";
-  const waiting = STUCK.has(group) && lp.sort !== "score";
-  const attention = data?.groups.filter(g => ATTENTION.includes(g.key)).reduce((n, g) => n + g.count, 0);
   const awaiting = summary?.counts["awaiting_approval"] ?? 0;
   const idle =
     group !== "applying"
@@ -104,6 +94,18 @@ export function PipelinePage() {
           ? `Targets are held back: ${summary.targets.describe}`
           : null;
 
+  const stageTabs = [
+    { value: "all", label: "All", count: data?.groups.reduce((n, g) => n + g.count, 0) },
+    ...stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null, compact || !wide),
+  ];
+  const sortChoices: ListChoiceSet = {
+    label: "Sort",
+    value: lp.sort ?? "default",
+    options: sortsFor(group),
+    onChange: value => {
+      lp.setSort(value === "default" ? null : value);
+    },
+  };
   const panel = (
     <Workspace
       frame={compact ? "column" : "page"}
@@ -114,65 +116,77 @@ export function PipelinePage() {
       loading={record.query.isPlaceholderData}
       bar={{
         title: "Pipeline",
-        count: attention,
-        ...(tablet && { noun: "need you" }),
+        count: data?.all,
+        noun: "jobs",
+        tabsRow: (
+          <Segments
+            aria-label="Pipeline stage"
+            value={group}
+            onValueChange={key => {
+              setParams({ group: key === "all" ? null : key, page: null });
+            }}
+            segments={stageTabs}
+          />
+        ),
         search: (
           <SearchInput
             ref={search}
             value={lp.search}
             onValueChange={lp.setSearch}
-            placeholder={tablet ? `Search ${(stage?.short ?? "this stage").toLowerCase()}` : "Search"}
-            aria-label="Search this stage"
+            placeholder="Company, role, or skill"
+            aria-label={`Search ${stage?.short.toLowerCase() ?? "all stages"} by role, skill, company, location, or source`}
           />
         ),
-        controls: (
-          <Select
-            prefix="Sort"
-            collapse
-            value={lp.sort ?? "default"}
-            onValueChange={v => {
-              lp.setSort(v === "default" ? null : v);
-            }}
-            options={sortsFor(group)}
-          />
-        ),
-        segments: (
-          <Segments
-            aria-label="Stages"
-            value={group}
-            onValueChange={key => {
-              setParams({ group: key, page: null, sort: null });
-            }}
-            segments={stageSegments(data ? new Map(data.groups.map(g => [g.key, g.count])) : null, compact || !tablet)}
-          />
+        controls: data && (
+          <>
+            <ListSortMenu sort={sortChoices} compact={compact} />
+            <ListViewMenu
+              lp={lp}
+              filters={data.filters}
+              compact={compact}
+              pending={record.query.isPlaceholderData || lp.search !== lp.q}
+              total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+            />
+          </>
         ),
       }}
       notice={
-        group === "questions" &&
-        tablet &&
-        !!current?.count && (
-          <ListNotice icon={<MessageSquareText />}>
-            <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
-              <a href={href("questions")}>
-                Answer these in Questions
-                <ArrowRight />
-              </a>
-            </Button>
-          </ListNotice>
+        data && (
+          <>
+            <ActiveFilters
+              filters={data.filters}
+              active={lp.filters}
+              total={record.query.isPlaceholderData || lp.search !== lp.q ? undefined : data.total}
+              q={lp.q}
+              onToggle={lp.toggleFilter}
+              onClear={lp.clearFilters}
+            />
+            {group === "questions" && !!current?.count && (
+              <ListNotice icon={<MessageSquareText />}>
+                <Button asChild size="sm" variant="link">
+                  <a href={href("questions")}>
+                    Answer these in Questions
+                    <ArrowRight aria-hidden />
+                  </a>
+                </Button>
+              </ListNotice>
+            )}
+          </>
         )
       }
       footer={data && <Pagination variant="footer" noun="jobs" offset={data.offset} limit={data.limit} total={data.total} onChange={record.setPage} />}
     >
-      {!data ? (
+      {!data || record.query.isPlaceholderData || lp.search !== lp.q ? (
         <SkeletonRows rows={8} />
       ) : rows.length === 0 ? (
-        lp.q ? (
+        lp.q || lp.filters.length > 0 ? (
           <NoMatch
             noun="jobs"
             q={lp.q}
-            filtered={false}
+            filtered={lp.filters.length > 0}
             onClear={() => {
               lp.setSearch("");
+              lp.clearFilters();
             }}
           />
         ) : (
@@ -194,46 +208,46 @@ export function PipelinePage() {
           />
         )
       ) : (
-        rows.map(r => {
-          const at = timeOf(group, r),
-            score = ASSESSING.includes(r.status) ? null : r.score,
-            ask = group === "needs_you" || group === "questions" ? askOf(r) : group === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null,
-            [cause, detail] = group === "failed" && r.note?.trim() ? splitNote(r.note) : [null, ""];
+        rows.map((r, i) => {
+          const rowGroup = lp.group ?? r.group;
+          const rowStage = STAGES[rowGroup];
+          const at = timeOf(rowGroup, r);
+          const score = ASSESSING.includes(r.status) ? null : r.score;
+          const where = r.location?.trim() ? place(r.location) : null;
+          const ask = rowGroup === "needs_you" || rowGroup === "questions" ? askOf(r) : rowGroup === "blocked" ? (askOf(r) ?? (r.note?.trim() || null)) : null;
+          const cause = rowGroup === "failed" && r.note?.trim() ? causeOf(r.note) : null;
+          const gate = gateOf(r);
+          const stageLabel = gate ? GATE[gate] : (cause ?? (rowGroup === "blocked" ? rowStage?.label : null));
+          const primary = stageLabel && ask && ask.toLowerCase() !== stageLabel.toLowerCase() ? `${stageLabel} · ${ask}` : (stageLabel ?? ask);
           return (
-            <ListRow
-              key={r.id}
-              {...record.rowProps(r.id)}
-              lead={<CompanyMark name={r.company} />}
-              title={unent(r.title)}
-              secondary={
-                mixed && tablet ? (
+            <Fragment key={r.id}>
+              {!lp.group && !lp.sort && r.group !== rows[i - 1]?.group && (
+                <ListGroup label={rowStage?.label ?? rowGroup} count={data.groups.find(g => g.key === rowGroup)?.count} />
+              )}
+              <ListRow
+                {...record.rowProps(r.id)}
+                lead={<CompanyMark name={r.company} />}
+                title={unent(r.title)}
+                titleClassName={compact ? "line-clamp-2" : undefined}
+                secondary={where ? `${unent(r.company)} · ${where}` : unent(r.company)}
+                gist={
+                  primary && (
+                    <span
+                      className={`line-clamp-2 break-words whitespace-normal ${rowGroup === "failed" ? "text-danger-text" : gate || rowGroup === "blocked" ? "text-warning-text" : ""}`}
+                    >
+                      {primary}
+                    </span>
+                  )
+                }
+                snippet={r.match && <MatchExcerpt match={r.match} />}
+                fact={
                   <>
-                    <span>{unent(r.company)}</span>
-                    <Stage row={r} />
+                    {score !== null && <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />}
+                    <Time at={at} short />
                   </>
-                ) : (
-                  unent(r.company)
-                )
-              }
-              gist={
-                mixed && !tablet ? (
-                  <span title={ask ?? undefined}>
-                    <Stage row={r} />
-                    {ask && <span className="ml-2">{ask}</span>}
-                  </span>
-                ) : ask ? (
-                  <span title={ask}>{ask}</span>
-                ) : cause ? (
-                  <span title={r.note ?? undefined}>
-                    <StatusLabel tone="danger" label={cause} />
-                    {detail && <span className="ml-2">{detail}</span>}
-                  </span>
-                ) : (
-                  !(mixed && compact) && !!r.location?.trim() && <span title={r.location}>{place(r.location)}</span>
-                )
-              }
-              fact={waiting || !scored ? <Time at={at} short /> : <FitFact value={score} threshold={thresholdOf(r.rubric, summary)} />}
-            />
+                }
+              />
+            </Fragment>
           );
         })
       )}
@@ -244,7 +258,7 @@ export function PipelinePage() {
     <ListDetail
       layout="split"
       label="Open job"
-      open={openId !== null}
+      open={record.panelOpen}
       onListClick={record.onListClick}
       detail={record.panel && <JobDetail key={record.panel.id} layout="panel" {...record.panel} />}
     >

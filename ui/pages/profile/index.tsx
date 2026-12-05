@@ -1,5 +1,5 @@
 import { FilePen, FileText, Pencil, TriangleAlert } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { NoMatch } from "../../components/list";
 import {
@@ -9,11 +9,11 @@ import {
   ListBody,
   ListNotice,
   Markdown,
+  Textarea,
   SearchInput,
-  SectionNav,
+  Select,
   Skeleton,
   StatusDot,
-  Textarea,
   Workspace,
   WorkspaceBody,
   WorkspaceSection,
@@ -26,7 +26,7 @@ import { href, navigate, useRoute } from "../../lib/router";
 import { pageScroller, scrollPageTop } from "../../lib/scroller";
 import { CodeView } from "./code";
 import { boardsOf, useBoards, type Board } from "./companies";
-import { draftStore, needsFilling, PLACEHOLDER, PROFILE_DESC } from "./files";
+import { draftStore, needsFilling, PROFILE_DESC } from "./files";
 import { blocksOf, outline } from "./outline";
 import { rubricOf, RubricView } from "./rubric";
 
@@ -34,9 +34,7 @@ const label = (file: string) => PROFILE_LABEL[file] ?? file;
 
 interface Head {
   title: ReactNode;
-  description: ReactNode;
   actions: ReactNode;
-  notice: ReactNode;
 }
 
 const ANCHOR = 128;
@@ -77,8 +75,7 @@ function Companies({ boards, head, edit }: { boards: readonly Board[]; head: Hea
       flush
       title={head.title}
       count={b.count}
-      description={head.description}
-      className="border-b-0"
+      className="[&>div:first-child_h2]:pane-title border-b-0"
       actions={
         <>
           <div className="w-56 max-sm:w-auto max-sm:max-w-44 max-sm:min-w-0 max-sm:flex-1 [&_input]:h-7 [&_input]:touch:h-9">{b.search}</div>
@@ -90,7 +87,6 @@ function Companies({ boards, head, edit }: { boards: readonly Board[]; head: Hea
       }
     >
       <div ref={body} className="border-t border-border">
-        {head.notice}
         <ListBody label="Companies">{b.rows}</ListBody>
       </div>
       {b.footer}
@@ -106,12 +102,12 @@ function PhaseLine({ file }: { file: string }) {
     ? `Practice phase: targets are held, so the Practice ${file === "targets.md" ? "sections apply" : "rubric applies"}.`
     : "Real phase: targets use Real, other employers Practice.";
   return (
-    <span className="ml-1.5">
+    <p className="pane-caption max-w-[56rem] px-(--list-x) pt-3">
       {what}{" "}
-      <a href={href("settings")} className="text-accent-text underline-offset-2 hover:underline">
-        Settings
+      <a href={href("settings", "targets")} className="text-accent-text underline-offset-2 hover:underline">
+        Target settings
       </a>
-    </span>
+    </p>
   );
 }
 
@@ -182,15 +178,8 @@ function FileView({ file }: { file: string }) {
   useHotkeys([{ key: "mod+s", inFields: true, run: () => void save() }, !editing && text !== undefined && !boards && { key: "e", run: editHere }]);
 
   const desc = PROFILE_DESC[file];
-  const todo = !editing && !!text?.includes(PLACEHOLDER);
   const head: Head = {
     title: label(file),
-    description: (
-      <>
-        <code className="font-mono text-xs text-fg-muted">{file}</code>
-        {!editing && <PhaseLine file={file} />}
-      </>
-    ),
     actions: editing ? (
       <>
         <Button variant="ghost" size="sm" onClick={cancel} disabled={saving}>
@@ -219,11 +208,6 @@ function FileView({ file }: { file: string }) {
         </>
       )
     ),
-    notice: todo && (
-      <ListNotice tone="warning" icon={<TriangleAlert />}>
-        Still has <code className="font-mono text-xs">{PLACEHOLDER}</code> placeholders.
-      </ListNotice>
-    ),
   };
   if (boards && !editing) return <Companies boards={boards} edit={edit} head={head} />;
   return (
@@ -231,12 +215,14 @@ function FileView({ file }: { file: string }) {
       flush
       title={head.title}
       count={!editing && searchable && q.trim() ? view?.count : undefined}
-      description={head.description}
       actions={head.actions}
-      className={cn("border-b-0", editing && "flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col")}
+      className={cn(
+        "border-b-0 [&>div:first-child_h2]:pane-title",
+        editing && "flex h-full flex-col [&>div:last-child]:flex [&>div:last-child]:flex-1 [&>div:last-child]:flex-col",
+      )}
     >
       <div ref={body} className="flex flex-1 flex-col border-t border-border">
-        {head.notice}
+        {!editing && <PhaseLine file={file} />}
         {isPending ? (
           <div className="max-w-[56rem] space-y-3 px-(--list-x) py-4">
             <Skeleton className="h-5 w-1/3" />
@@ -257,10 +243,7 @@ function FileView({ file }: { file: string }) {
             spellCheck={false}
             aria-label={`Edit ${file}`}
             placeholder={desc}
-            className={cn(
-              "block min-h-[max(24rem,calc(100dvh-20rem))] flex-1 resize-none rounded-none border-0 bg-surface py-4 font-mono text-sm shadow-none hover:border-0 focus:ring-0",
-              isMd ? "px-(--list-x)" : "pr-(--list-x) pl-[calc(var(--list-x)+3ch+1rem)]",
-            )}
+            className="pane-body block min-h-[max(24rem,calc(100dvh-20rem))] flex-1 resize-none rounded-none border-0 bg-surface px-(--list-x) py-4 font-mono shadow-none hover:border-0 focus:ring-0"
           />
         ) : !text?.trim() ? (
           <EmptyState
@@ -293,33 +276,37 @@ function FileView({ file }: { file: string }) {
           ) : (
             <Markdown
               text={view.text}
-              className="max-w-[56rem] px-(--list-x) py-4 [&_h1]:text-lg [&_h2]:text-base [&_h3]:text-sm [&_h4]:text-sm [&>:first-child]:mt-0"
+              className="pane-body max-w-[56rem] px-(--list-x) py-4 [overflow-wrap:anywhere] [&_h1]:pane-title [&_h2]:pane-heading [&_h3]:font-medium [&_h4]:font-medium [&_pre]:whitespace-pre-wrap [&>:first-child]:mt-0"
             />
           )
         ) : rubric ? (
           <RubricView phases={rubric} fallback={s?.thresholds ?? null} />
         ) : (
-          <CodeView text={text} file={file} />
+          <div className="max-w-[72rem] space-y-3 px-(--list-x) py-4">
+            {desc && <p className="pane-caption max-w-[56rem]">{desc}</p>}
+            <CodeView text={text} file={file} />
+          </div>
         )}
       </div>
     </WorkspaceSection>
   );
 }
 
-function SetupNotice({ problems, files }: { problems: readonly string[]; files: readonly string[] }) {
-  const named = problems.map(p => (p === "resume" ? (files.find(f => f.endsWith(".typ")) ?? "main.typ") : p));
+function SetupNotice({ problems }: { problems: readonly string[] }) {
   return (
     <ListNotice tone="warning" icon={<TriangleAlert />}>
-      <span className="font-medium">Setup isn&apos;t finished:</span>{" "}
-      {named.map((f, i) => (
-        <Fragment key={f}>
-          {i > 0 && (i === named.length - 1 ? " and " : ", ")}
-          <a href={href("profile", f)} className="font-medium text-accent-text underline-offset-2 hover:underline">
-            {label(f)}
-          </a>
-        </Fragment>
-      ))}{" "}
-      {named.length === 1 ? "needs" : "need"} filling in. Nothing is assessed or applied until then.
+      <div className="pane-body space-y-2">
+        <p className="font-medium">Finish these documents to enable assessment and applications:</p>
+        <ul className="list-disc space-y-1 pl-5">
+          {problems.map(p => (
+            <li key={p}>
+              <a href={p === "resume" ? href("resume") : href("profile", p)} className="text-accent-text underline-offset-2 hover:underline">
+                {p === "resume" ? "Resume" : label(p)}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
     </ListNotice>
   );
 }
@@ -329,18 +316,15 @@ export function ProfilePage() {
   const { parts } = useRoute();
   const files = s?.profileFiles ?? [];
   const problems = s?.profileProblems ?? [];
-  const file = files.find(f => f === parts[0]) ?? files.find(f => needsFilling(problems, f)) ?? files[0];
+  const file = files.find(f => f === parts[0]) ?? files.find(f => f === "targets.md") ?? files.find(f => needsFilling(problems, f)) ?? files[0];
   const [leaving, setLeaving] = useState<string | null>(null);
-  const nav = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const on = nav.current?.querySelector<HTMLElement>("[aria-current]");
-    const strip = on?.parentElement;
-    if (!on || !strip || strip.scrollWidth <= strip.clientWidth) return;
-    const left = on.offsetLeft - strip.offsetLeft;
-    if (left < strip.scrollLeft || left + on.offsetWidth > strip.scrollLeft + strip.clientWidth)
-      strip.scrollLeft = left - (strip.clientWidth - on.offsetWidth) / 2;
-  }, [file, files.length]);
+  const requestFile = (next: string) => {
+    if (next === file) return;
+    const to = href("profile", next);
+    if (file && draftStore.unsaved(file)) setLeaving(to);
+    else navigate(to);
+  };
 
   useEffect(() => {
     const onClick = (ev: MouseEvent) => {
@@ -357,42 +341,60 @@ export function ProfilePage() {
     };
   }, [file]);
 
-  const fileNav = (
-    <div ref={nav}>
-      <SectionNav
-        label="Profile files"
-        value={file ?? null}
-        items={files.map(f => ({
-          key: f,
-          href: href("profile", f),
-          label: (
-            <span className="flex items-center gap-2">
-              {label(f)}
-              {needsFilling(problems, f) && <StatusDot tone="warning" />}
-            </span>
-          ),
-        }))}
-      />
-    </div>
+  const navRail = (
+    <>
+      <div className="px-(--list-x) py-2.5 lg:hidden">
+        <Select
+          value={file ?? ""}
+          aria-label="Profile document"
+          prefix="Document"
+          className="w-full justify-between"
+          onValueChange={requestFile}
+          options={files.map(f => ({
+            value: f,
+            label: `${label(f)}${needsFilling(problems, f) ? " · Needs attention" : ""}`,
+          }))}
+        />
+      </div>
+      <nav aria-label="Profile documents" className="hidden flex-col gap-0.5 p-2.5 lg:flex">
+        {files.map(f => {
+          const active = f === file;
+          const warn = needsFilling(problems, f);
+          return (
+            <button
+              key={f}
+              type="button"
+              aria-current={active ? "page" : undefined}
+              onClick={() => {
+                requestFile(f);
+              }}
+              className={cn(
+                "flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-sm font-medium transition-colors",
+                active ? "bg-muted text-fg" : "text-fg-muted hover:bg-subtle hover:text-fg",
+              )}
+            >
+              <span className="min-w-0 flex-1 truncate">{label(f)}</span>
+              {warn && <StatusDot tone="warning" className="shrink-0" />}
+            </button>
+          );
+        })}
+      </nav>
+    </>
   );
 
   return (
-    <Workspace
-      className="max-lg:[&>:first-child]:border-b-0"
-      bar={{ title: "Profile" }}
-      notice={problems.length > 0 && <SetupNotice problems={problems} files={files} />}
-    >
-      <WorkspaceBody asideSide="left" asideWidth="nav" aside={fileNav}>
-        {!s || !file ? (
-          <div className="space-y-3 px-(--list-x) py-6">
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-4 w-2/3" />
-            <Skeleton className="h-64 w-full max-w-[56rem]" />
-          </div>
-        ) : (
+    <Workspace bar={{ title: "Profile" }} notice={problems.length > 0 && <SetupNotice problems={problems} />}>
+      {!s || !file ? (
+        <div className="space-y-3 px-(--list-x) py-6">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-64 w-full max-w-[56rem]" />
+        </div>
+      ) : (
+        <WorkspaceBody aside={navRail} asideWidth="nav">
           <FileView key={file} file={file} />
-        )}
-      </WorkspaceBody>
+        </WorkspaceBody>
+      )}
       <ConfirmDialog
         open={leaving !== null}
         onOpenChange={o => {

@@ -1,0 +1,208 @@
+import { describe, it } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function runScenario(body: string) {
+  const dir = mkdtempSync(join(tmpdir(), "auto-apply-resilience-"));
+  const profileDir = join(dir, "profile");
+  const script = `
+import assert from "node:assert/strict";
+import { mock } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const mockMessages = [];
+const markedRead = [];
+await mock.module(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))}, () => ({
+  gmailStatus: () => ({ connected: true, address: "candidate@example.com" }),
+  applicationMailbox: () => "candidate@example.com",
+  searchPage: async () => ({ messages: mockMessages.map(({ body: _b, ...m }) => m), next: null }),
+  read: async (id) => {
+    const m = mockMessages.find(x => x.id === id);
+    if (!m) throw new Error("missing " + id);
+    return m;
+  },
+  markRead: async (id) => { markedRead.push(id); },
+}));
+
+const { db, getJob, moveJob, updateJob } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+const { jobDir } = await import(${JSON.stringify(join(import.meta.dir, "../src/config.ts"))});
+const { to } = await import(${JSON.stringify(join(import.meta.dir, "../src/status.ts"))});
+const { freezeResume, PDF_NAME } = await import(${JSON.stringify(join(import.meta.dir, "../src/resume.ts"))});
+const { fillTools } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-tools.ts"))});
+const { authorizeSubmit, isSubmitting, isAmbiguous, fillPhase, markAmbiguous, queueVerification, beginAttempt } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-state.ts"))});
+const { getOpenGate, readCheckpoint, recordCheckpoint } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+const { jobBlockers } = await import(${JSON.stringify(join(import.meta.dir, "../src/blockers.ts"))});
+
+function makeContext(id, opts = {}) {
+  db.query("INSERT INTO jobs (id,url,source,company,title,status,approved_by) VALUES (?,?,?,?,?,'approved','auto')").run(
+    id, "https://ats.example/jobs/" + id, "test", "Acme " + id, "Software Engineer",
+  );
+  const d = jobDir(id);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, PDF_NAME), "pdf-" + id);
+  writeFileSync(join(d, "main.typ"), "typ-" + id);
+  const frozen = freezeResume(id);
+  moveJob(id, "approved", to.filling());
+  updateJob(id, { resume_sha: frozen.sha, resume_frozen_at: new Date().toISOString() });
+  const cp = {
+    version: 1, slot: 0, tabId: "tab-" + id, url: "https://ats.example/jobs/" + id,
+    step: "Application form", notes: "Ready", resumeSha: frozen.sha, savedAt: new Date().toISOString(),
+  };
+  recordCheckpoint(id, cp);
+  const owned = new Set(["tab-" + id]);
+  const liveTabs = [{ id: "tab-" + id, title: "Apply", url: "https://ats.example/jobs/" + id, ws: "" }];
+  let opened = 0;
+  const clearedOrigins = [];
+  const session = {
+    jobId: id, slot: 0, active: true, checkpoint: cp,
+    handle: { done: Promise.resolve({ status: "aborted", lastText: "" }), abort: () => {} },
+    submitWatch: opts.posts ? { posts: () => opts.posts, close: () => {} } : undefined,
+  };
+  const jobBrowser = {
+    tabId: "tab-" + id, reused: false, port: 0,
+    ownsTarget: (t) => owned.has(t),
+    admitTarget: (t) => { owned.add(t); },
+    revoke: () => {}, close: () => {},
+  };
+  const rt = {
+    sessions: new Map([[id, session]]),
+    runWorker: () => session.handle,
+    browser: {
+      ensureChrome: async () => {},
+      pruneTabs: async () => {},
+      prepareJobBrowser: async () => jobBrowser,
+      tabs: async () => liveTabs,
+      screenshot: async () => null,
+      activateApplicationTab: async () => {},
+      openTab: async () => {
+        const nextId = "reopened-" + id + "-" + (++opened);
+        liveTabs.push({ id: nextId, title: "Blank", url: "about:blank", ws: "" });
+        return nextId;
+      },
+      clearOriginSession: async (_slot, tabId) => {
+        clearedOrigins.push(tabId);
+        return { origin: "https://ats.example" };
+      },
+    },
+  };
+  const tools = fillTools(rt, { job: getJob(id), session, mailbox: "candidate@example.com", isVerification: !!opts.isVerification, jobBrowser });
+  return { tools, session, jobBrowser, liveTabs, clearedOrigins };
+}
+
+${body}
+db.close();
+`;
+  try {
+    writeFileSync(join(dir, "run.ts"), script);
+    const child = Bun.spawnSync([process.execPath, join(dir, "run.ts")], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, AUTO_APPLY_DATA: dir, AUTO_APPLY_PROFILE: profileDir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (child.exitCode !== 0) {
+      throw new Error(`Resilience scenario failed (${child.exitCode}):\n${child.stdout.toString()}\n${child.stderr.toString()}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("fill resilience tools and guards", () => {
+  it("supports reopen_tab and clear_origin_session before submit, and blocks them after submit", () => {
+    runScenario(`
+      const { tools, jobBrowser, clearedOrigins } = makeContext(1);
+      const reopened = JSON.parse(await tools.reopen_tab.handler({}));
+      assert.equal(reopened.tab_id, "reopened-1-1");
+      assert.equal(jobBrowser.ownsTarget("reopened-1-1"), true);
+      assert.equal(readCheckpoint(1).tabId, "reopened-1-1");
+
+      const cleared = JSON.parse(await tools.clear_origin_session.handler({ tab_id: "tab-1" }));
+      assert.equal(cleared.cleared, true);
+      assert.equal(cleared.origin, "https://ats.example");
+      assert.deepEqual(clearedOrigins, ["tab-1"]);
+
+      authorizeSubmit(1);
+      assert.match(await tools.reopen_tab.handler({}), /ERROR: cannot reopen tab/);
+      assert.match(await tools.clear_origin_session.handler({ tab_id: "tab-1" }), /ERROR: cannot clear site session/);
+    `);
+  });
+
+  it("refuses need_manual(no_form), auto-refuses submit marker on host-observed HTTP 500, and retries transient browser/site_down failures", () => {
+    runScenario(`
+      const { tools: t1 } = makeContext(1);
+      const noFormReply = await t1.need_manual.handler({
+        cause: "no_form", reason: "404 page not found",
+        tab_id: "tab-1", url: "https://ats.example/jobs/1", step: "Posting", notes: "Gone",
+      });
+      assert.match(noFormReply, /ERROR: do not park no_form/);
+      assert.equal(getJob(1).status, "filling");
+
+      const { tools: t2 } = makeContext(2, {
+        posts: [{ method: "POST", url: "https://ats.example/api/apply", status: 500, errorText: null, bodyError: "Internal server error", at: new Date().toISOString() }],
+      });
+      authorizeSubmit(2);
+      assert.equal(isSubmitting(2), true);
+      await t2.need_manual.handler({
+        cause: "site_down", reason: "Form returned without confirmation",
+        tab_id: "tab-2", url: "https://ats.example/jobs/2", step: "Submit", notes: "No confirmation",
+      });
+      assert.equal(isSubmitting(2), false, "host-observed HTTP 500 automatically clears submit ambiguity");
+      assert.equal(getOpenGate(2).kind, "manual", "parked as retryable manual site_down instead of submission_ambiguous");
+
+      const { tools: t3 } = makeContext(3);
+      await t3.report_result.handler({ outcome: "failed", cause: "browser", note: "Clicking Apply closed the assigned tab" });
+      assert.equal(getJob(3).status, "needs_manual", "first transient browser failure parks for automatic retry");
+      assert.equal(jobBlockers(3).at(-1).cause, "browser");
+    `);
+  });
+
+  it("fixes get_account registration during submitting vs ambiguity, keeps CAPTCHAs out of skip_application, and supports new skip reasons", () => {
+    runScenario(`
+      const { tools: t1 } = makeContext(1);
+      authorizeSubmit(1);
+      const created = JSON.parse(await t1.get_account.handler({ domain: "ats.example", register: true }));
+      assert.equal(created.existing, false);
+      assert.equal(created.email, "candidate@example.com");
+      assert.ok(typeof created.password === "string" && created.password.length >= 16);
+
+      markAmbiguous(1);
+      assert.equal(isAmbiguous(1), true);
+      const denied = JSON.parse(await t1.get_account.handler({ domain: "ats.example", register: true }));
+      assert.equal(denied.error, "registration_forbidden");
+
+      const { tools: t2 } = makeContext(2);
+      authorizeSubmit(2);
+      // A CAPTCHA is never a skip reason off Lever: it is attempted, then parked with cause blocked.
+      await assert.rejects(t2.skip_application.handler({ requires: "captcha", note: "Hidden reCAPTCHA blocked submit" }), /requires must be one of/);
+      const skipHcaptcha = await t2.skip_application.handler({ requires: "hcaptcha", note: "Hidden hCaptcha blocked submit" });
+      assert.match(skipHcaptcha, /only for a form on jobs.lever.co/);
+      assert.equal(getJob(2).status, "filling");
+      assert.equal(isSubmitting(2), true);
+
+      const { tools: t3 } = makeContext(3);
+      authorizeSubmit(3);
+      const skipLimit = await t3.skip_application.handler({ requires: "employer_limit", note: "Max 2 applications in 30 days" });
+      assert.match(skipLimit, /skipped/);
+      assert.equal(getJob(3).status, "skipped");
+    `);
+  });
+
+  it("wait_for_email_code ignores stale messages from earlier jobs and marks fresh code read", () => {
+    runScenario(`
+      const { tools } = makeContext(1);
+      const now = Date.now();
+      mockMessages.push(
+        { id: "old-adp", thread: "t1", from: "SecurityServices_NoReply@adp.com", subject: "Code", date: "old", receivedMs: now - 3_600_000, unread: true, body: "Old code 111111" },
+        { id: "new-adp", thread: "t2", from: "SecurityServices_NoReply@adp.com", subject: "Code", date: "new", receivedMs: now + 500, unread: true, body: "Fresh code 987654" },
+      );
+      const res = JSON.parse(await tools.wait_for_email_code.handler({ query: "from:adp.com", since_ms: now, timeout_seconds: 5 }));
+      assert.equal(res.found, true);
+      assert.equal(res.message.id, "new-adp");
+      assert.match(res.message.body, /987654/);
+      assert.deepEqual(markedRead, ["new-adp"]);
+    `);
+  });
+});

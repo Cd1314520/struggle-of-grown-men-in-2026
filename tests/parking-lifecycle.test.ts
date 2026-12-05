@@ -32,6 +32,7 @@ describe("durable parking lifecycle", () => {
   it("exits before releasing an ordinary question's slot and starts another job", () => runScenarios(["release"]));
   it("preserves a fast answer against old cleanup/callbacks and resumes the same frozen artifact", () => runScenarios(["quick-answer"]));
   it("drops an application whose form requires a cover letter, without parking it", () => runScenarios(["skip"]));
+  it("omits prose-editing rules only when both writing policies prohibit agent prose", () => runScenarios(["owner-prose"]));
   it("parks a required cover letter on the agent's draft and hands the approved letter back", () => runScenarios(["cover-letter"]));
   it("enters the agent's own cover letter without waiting, for a job at or below the owner's writing score", () => runScenarios(["cover-letter-sent"]));
   it("releases stopped manual blockers and resumes their frozen drafts later", () => runScenarios(["manual"]));
@@ -74,7 +75,7 @@ describe("durable parking lifecycle", () => {
   it("moves a draft parked in a browser beyond concurrency.fill to one that opens, telling the worker its tab is gone", () => runScenarios(["stranded-slot"]));
   it("skips an employer-blocked recovery without starving another saved recovery or fresh work", () => runScenarios(["recovery-prefix"]));
   it("recovers a manual pre-submit failure with original notes and no parked lease", () => runScenarios(["recovery-manual"]));
-  it("enforces verification mode guards forbidding submission and directing result reporting", () => runScenarios(["recovery-verify-guards"]));
+  it("enforces verification guards while omitting prose-editing rules", () => runScenarios(["recovery-verify-guards"]));
   it("preserves submission ambiguity on inconclusive verification without auto-looping", () => runScenarios(["recovery-verify-inconclusive"]));
   it("transitions verified submitted application to terminal submitted state and cleans markers", () => runScenarios(["recovery-verify-submitted"]));
   it("atomically resolves draft ambiguity and requires fresh final approval on normal fill resumption", () => runScenarios(["recovery-verify-draft"]));
@@ -83,4 +84,10 @@ describe("durable parking lifecycle", () => {
   it("conclusively closed posting releases slot and same-employer lock only after process exit and rejects stale callbacks", () =>
     runScenarios(["terminal-closed"]));
   it("preserves submit marker and durable gates when terminal persistence fails", () => runScenarios(["terminal-persistence-failure"]));
+  it("closes only a settled, unshared checkpoint after worker exit and before releasing its slot", () => runScenarios(["cleanup-settled"]));
+  it("preserves shared checkpoint tabs and targets with unresolved submission evidence", async () => {
+    await runScenarios(["cleanup-shared"]);
+    await runScenarios(["cleanup-evidence"]);
+  });
+  it("bounds hung release cleanup and ignores its late response after slot takeover", () => runScenarios(["cleanup-hung"]));
 });

@@ -1,37 +1,10 @@
-import { Check, CircleHelp, ExternalLink, Info, X } from "lucide-react";
-import type { JobDetail, Summary } from "../../../src/api-types";
+import { CircleHelp, Info } from "lucide-react";
+import type { JobDetail } from "../../../src/api-types";
 import { SENT } from "../../../src/status";
-import { Callout, Clamp, Properties, Section, Subhead } from "../../components/ui";
+import { Callout, Clamp, ScoreBar, scoreTone } from "../../components/ui";
+import { cn } from "../../lib/cn";
 import { cap } from "../../lib/format";
-import { checklistOf, groupsOf, itemLabel, practiceOf, resumeChangesOf, resumeNote, risksOf, verdictOf, type Item, type Phase } from "./model";
-
-const MARK = {
-  no: <X className="mt-0.5 size-4 shrink-0 text-danger-text" />,
-  unclear: <CircleHelp className="mt-0.5 size-4 shrink-0 text-warning-text" />,
-  yes: <Check className="mt-0.5 size-4 shrink-0 text-success-text" />,
-};
-
-function CheckList({ title, items }: { title: string; items: Item[] }) {
-  const shown = items.slice(0, 4);
-  return (
-    <div className="min-w-0">
-      <Subhead count={items.length} className="mb-2">
-        {title}
-      </Subhead>
-      <ul className="flex flex-col gap-2">
-        {shown.map(i => (
-          <li key={i.key} className="flex items-start gap-2 text-sm text-fg" title={i.statement}>
-            {MARK[i.answer]}
-            <span className="min-w-0">
-              {itemLabel(i)}
-              {i.required && i.answer !== "yes" && <span className="text-fg-muted"> (must pass)</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+import { risksOf, setAsideOf, type Phase } from "./model";
 
 function needsYou(job: JobDetail) {
   if (job.status !== "awaiting_approval" || !job.note || !/^needs your review:/i.test(job.note)) return null;
@@ -43,98 +16,92 @@ function needsYou(job: JobDetail) {
   return why ? cap(why) : null;
 }
 
-const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
-
-export function Overview({ job, phase, targets }: { job: JobDetail; phase: Phase; targets: Summary["targets"]; openTab?: (tab: string) => void }) {
-  const items = checklistOf(job).filter(i => i.phase === phase);
-  const { misses, hits } = verdictOf(items);
-  const unclear = groupsOf(items).unclear.filter(i => i.required || i.weight >= 20);
-  const risks = risksOf(job.concerns).slice(0, 3);
-  const practice = practiceOf(job, targets);
-  const sentThere = job.siblings.filter(s => SENT.includes(s.status)).length;
-  const why = needsYou(job);
-  const applied = sentThere > 0 && !/already applying/i.test(why ?? "") ? `You already applied to ${job.company} ${times(sentThere)}.` : null;
-
-  if (!job.rationale && !items.length && !risks.length && job.score == null) return <p className="text-base text-fg-muted">Not assessed yet.</p>;
-
-  const columns = [
-    misses.length > 0 && <CheckList key="m" title="Misses" items={misses} />,
-    unclear.length > 0 && <CheckList key="u" title="Unclear" items={unclear} />,
-    hits.length > 0 && <CheckList key="h" title="Matches" items={hits} />,
-  ].filter(Boolean);
-  const changes = resumeChangesOf(job.resume_changes).length;
-  const resume = job.hasPdf
-    ? resumeNote(job)
-    : job.resumeFrozen
-      ? "Locked, no PDF on file"
-      : `${changes ? `${changes} ${changes === 1 ? "change" : "changes"}` : "Base resume"}, no PDF yet`;
-  const practiceFlag = practice && !practice.qualifies ? practice : null;
-
+export function AssessmentNotes({
+  rationale,
+  concerns,
+  score,
+  threshold,
+  phase,
+}: Pick<JobDetail, "rationale" | "concerns"> & {
+  score?: number | null;
+  threshold?: number | null;
+  phase?: Phase;
+}) {
+  const risks = risksOf(concerns);
+  if (!rationale && !risks.length && score == null) return null;
   return (
-    <div className="flex flex-col gap-8">
-      {(why ?? applied) && (
-        <Callout tone={why ? "warning" : "neutral"} icon={why ? <CircleHelp /> : <Info />}>
-          {why && <p className="text-sm text-fg">{why}</p>}
-          {applied && <p className="text-sm text-fg">{applied}</p>}
-        </Callout>
+    <section className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+      {score !== undefined && score != null && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border/80 bg-subtle/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-3">
+            <h2 className="text-sm font-medium text-fg-muted">Fit</h2>
+            <div className="tabular flex items-baseline gap-0.5 leading-none">
+              <span className={cn("text-lg font-semibold", scoreTone(score, threshold ?? null))}>{score}</span>
+              <span className="text-xs font-normal text-fg-subtle">/100</span>
+            </div>
+            <ScoreBar value={score} threshold={threshold ?? null} className="w-24" />
+          </div>
+          {threshold != null && (
+            <span className="tabular text-xs text-fg-muted">
+              {phase === "practice" ? "Practice" : "Real"} threshold <span className="font-medium text-fg">{threshold}</span>
+            </span>
+          )}
+        </div>
       )}
-
-      {job.rationale && (
-        <Section title="Why it fits">
-          <Clamp lines={4} className="text-base leading-relaxed text-fg">
-            {job.rationale}
-          </Clamp>
-        </Section>
+      {score !== undefined && score == null && <h2 className="pane-heading">Fit</h2>}
+      {score === undefined && <h2 className="pane-heading">Assessment summary</h2>}
+      {rationale && (
+        <Clamp lines={5} className="pane-body">
+          {rationale}
+        </Clamp>
       )}
-
       {risks.length > 0 && (
-        <Section title="Watch out">
-          <ul className="flex list-disc flex-col gap-2 pl-5 text-sm text-fg marker:text-fg-subtle">
-            {risks.map(r => (
-              <li key={r}>{r}</li>
+        <div className="flex flex-col gap-1.5">
+          <h3 className="pane-caption font-medium text-warning-text">Concerns ({risks.length})</h3>
+          <ul className="pane-body list-disc space-y-1.5 pl-5 marker:text-warning-text/70">
+            {risks.map((risk, i) => (
+              <li key={`${i}-${risk}`}>{risk}</li>
             ))}
           </ul>
-        </Section>
+        </div>
       )}
+    </section>
+  );
+}
 
-      {columns.length > 0 && (
-        <Section title="Matches and misses">
-          <div className={columns.length === 3 ? "grid grid-cols-1 gap-x-8 gap-y-5 @lg:grid-cols-3" : "grid grid-cols-1 gap-x-8 gap-y-5 @lg:grid-cols-2"}>
-            {columns}
-          </div>
-        </Section>
+export function Overview({ job, threshold = null, phase, hasCard = false }: { job: JobDetail; threshold?: number | null; phase?: Phase; hasCard?: boolean }) {
+  const isSetAside = job.status === "held" || job.status === "rejected" || job.status === "skipped";
+  const reason = isSetAside ? setAsideOf(job) : null;
+  const why = needsYou(job);
+  const applied = !SENT.includes(job.status) && !(why && /already applying/i.test(why)) ? job.siblings.filter(s => SENT.includes(s.status)).length : 0;
+  const hasNotes = job.score != null || !!job.rationale || risksOf(job.concerns).length > 0;
+
+  if (!reason && !why && !applied && !hasNotes) {
+    if (hasCard) return null;
+    return <p className="pane-caption">Not assessed yet.</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-5 [overflow-wrap:anywhere]">
+      {reason && (
+        <div className="space-y-1">
+          <p className="pane-body font-medium text-fg">{reason.label}</p>
+          {reason.detail && <p className="pane-caption">{reason.detail}</p>}
+        </div>
       )}
-
-      <Section title="Details">
-        <Properties
-          items={[
-            [
-              "Resume",
-              <div key="r" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className={!job.hasPdf && job.status === "awaiting_approval" ? "text-warning-text" : undefined}>{resume}</span>
-                {job.hasPdf && (
-                  <a
-                    href={`/api/jobs/${job.id}/resume.pdf`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-accent-text underline-offset-2 hover:underline"
-                  >
-                    Open resume
-                    <ExternalLink className="size-3.5" />
-                  </a>
-                )}
-              </div>,
-            ],
-            practiceFlag && [
-              "Practice",
-              <div key="p" className="flex flex-col gap-0.5">
-                <span className="font-medium text-fg">{practiceFlag.verdict}</span>
-                <span className="text-fg-muted">{practiceFlag.reason}</span>
-              </div>,
-            ],
-          ]}
-        />
-      </Section>
+      {why && (
+        <Callout tone="warning" icon={<CircleHelp />}>
+          <p className="pane-body">{why}</p>
+        </Callout>
+      )}
+      {applied > 0 && (
+        <Callout tone="neutral" icon={<Info />}>
+          <p className="pane-body">
+            You have applied to {applied} other {applied === 1 ? "role" : "roles"} at this employer.
+          </p>
+        </Callout>
+      )}
+      {hasNotes && <AssessmentNotes rationale={job.rationale} concerns={job.concerns} score={job.score} threshold={threshold} {...(phase && { phase })} />}
     </div>
   );
 }

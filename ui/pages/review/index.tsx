@@ -1,14 +1,13 @@
 import { ArrowRight, Inbox } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { FilterMenu, GroupSegments, ListDetail, NoMatch, useOpenRecord } from "../../components/list";
-import { Button, EmptyState, ListGroup, Pagination, SearchInput, Select, SkeletonRows, Workspace } from "../../components/ui";
+import { ActiveFilters, ListDetail, ListSortMenu, ListViewMenu, listGroupChoices, NoMatch, useOpenRecord } from "../../components/list";
+import { Button, EmptyState, ListGroup, Pagination, SearchInput, SkeletonRows, Workspace } from "../../components/ui";
 import { useSummary } from "../../lib/api";
 import { plural, unent } from "../../lib/format";
 import { useListParams } from "../../lib/list-params";
-import { TABLET, useMedia, WIDE } from "../../lib/media";
-import { setParams } from "../../lib/router";
+import { useMedia, WIDE } from "../../lib/media";
 import { JobDetail } from "../job/detail";
-import { AppliedHere, QueueRow } from "./queue-row";
+import { QueueRow } from "./queue-row";
 import { thresholdOf } from "../job/model";
 
 const SORTS = [
@@ -20,12 +19,11 @@ const SORTS = [
 const SHORT: Record<string, string> = { new: "New", today: "Today", week: "Week", older: "Older" };
 
 export function ReviewPage() {
-  const wide = useMedia(WIDE),
-    tablet = useMedia(TABLET);
+  const wide = useMedia(WIDE);
   const lp = useListParams();
   const search = useRef<HTMLInputElement>(null);
   const record = useOpenRecord({ base: "review", view: "review", lp, search, autoOpen: wide });
-  const { data: list, query, openId } = record;
+  const { data: list, query } = record;
   const { data: summary } = useSummary();
 
   if (list?.all === 0) return <AllClear />;
@@ -34,15 +32,30 @@ export function ReviewPage() {
   const byAge = !lp.group && (!lp.sort || lp.sort === "newest");
   const byCompany = lp.sort === "company";
   const groups = new Map(list?.groups.map(g => [g.key, g]));
+  const showAgeHeadings = new Set(rows.map(job => job.group)).size > 1;
+  const groupChoices = listGroupChoices(
+    (list?.groups ?? []).map(g => ({ ...g, label: SHORT[g.key] ?? g.label })),
+    lp.group,
+    "Opened",
+    lp.setGroup,
+  );
+  const sortChoices = {
+    label: "Sort",
+    value: lp.sort ?? "newest",
+    options: SORTS,
+    onChange: (value: string) => {
+      lp.setSort(value === "newest" ? null : value);
+    },
+  };
 
   return (
     <ListDetail
       layout="column"
       label="Open job"
-      open={openId !== null}
+      open={record.panelOpen}
       onListClick={record.onListClick}
       detail={record.panel && <JobDetail key={record.panel.id} layout="panel" {...record.panel} />}
-      empty={list && <EmptyState size="sm" title={list.total ? "No job open" : "No job matches"} className="h-full" />}
+      empty={list?.total ? <EmptyState size="sm" title="No job open" className="h-full" /> : undefined}
     >
       <Workspace
         frame="column"
@@ -54,76 +67,82 @@ export function ReviewPage() {
         bar={{
           title: "Review",
           count: list?.all,
+          noun: "postings",
           search: (
             <SearchInput
               ref={search}
               value={lp.search}
               onValueChange={lp.setSearch}
-              placeholder={tablet && !wide ? "Search title, company or place" : "Search"}
-              aria-label="Search the queue"
+              placeholder="Company, role, or skill"
+              aria-label="Search jobs by role, skill, company, location, or source"
             />
           ),
-          controls: (
+          controls: list && (
             <>
-              <FilterMenu
-                filters={list?.filters ?? []}
-                active={lp.filters}
-                onToggle={lp.toggleFilter}
-                onClear={() => {
-                  setParams({ filter: null, page: null });
-                }}
-              />
-              <Select
-                prefix="Sort"
-                collapse
-                value={lp.sort ?? "newest"}
-                onValueChange={v => {
-                  lp.setSort(v === "newest" ? null : v);
-                }}
-                options={SORTS}
+              <ListSortMenu sort={sortChoices} compact />
+              <ListViewMenu
+                lp={lp}
+                views={[groupChoices]}
+                filters={list.filters}
+                selection={lp.group ? (SHORT[lp.group] ?? groups.get(lp.group)?.label ?? lp.group) : undefined}
+                compact
+                pending={query.isPlaceholderData || lp.search !== lp.q}
+                total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
               />
             </>
           ),
-          segments: list && list.all > 0 && (
-            <GroupSegments
-              label="When the posting opened"
-              groups={list.groups.map(g => ({ ...g, label: SHORT[g.key] ?? g.label }))}
-              value={lp.group}
-              onChange={lp.setGroup}
-            />
-          ),
         }}
+        notice={
+          list && (
+            <ActiveFilters
+              filters={list.filters}
+              active={lp.filters}
+              total={query.isPlaceholderData || lp.search !== lp.q ? undefined : list.total}
+              q={lp.q}
+              onToggle={lp.toggleFilter}
+              onClear={lp.clearFilters}
+              scope={
+                lp.group
+                  ? {
+                      label: SHORT[lp.group] ?? groups.get(lp.group)?.label ?? lp.group,
+                      onClear: () => {
+                        lp.setGroup(null);
+                      },
+                    }
+                  : undefined
+              }
+            />
+          )
+        }
         footer={list && <Pagination variant="footer" noun="jobs" offset={list.offset} limit={list.limit} total={list.total} onChange={record.setPage} />}
       >
-        {!list ? (
+        {!list || query.isPlaceholderData || lp.search !== lp.q ? (
           <SkeletonRows rows={10} />
         ) : rows.length === 0 ? (
-          <NoMatch noun="jobs" q={lp.q} filtered={lp.filters.length > 0 || !!lp.group} onClear={lp.clear} />
+          <NoMatch
+            noun="jobs"
+            q={lp.q}
+            filtered={lp.filters.length > 0 || !!lp.group}
+            onClear={() => {
+              lp.setSearch("");
+              lp.clearFilters();
+              lp.setGroup(null);
+            }}
+          />
         ) : (
           rows.map((job, i) => {
             const prev = rows[i - 1],
               next = rows[i + 1];
             const clustered = byCompany && (job.company === prev?.company || job.company === next?.company);
             let heading: ReactNode = null;
-            if (byAge && job.group !== prev?.group) {
+            if (byAge && job.group !== prev?.group && showAgeHeadings) {
               const g = groups.get(job.group);
-              heading = <ListGroup label={g?.label ?? job.group} />;
-            } else if (clustered && job.company !== prev?.company)
-              heading = (
-                <ListGroup
-                  label={unent(job.company)}
-                  hint={
-                    <span className="flex items-center gap-2">
-                      <AppliedHere times={job.appliedThere} />
-                      <span className="tabular">{job.companyCount} in the queue</span>
-                    </span>
-                  }
-                />
-              );
+              heading = <ListGroup label={g?.label ?? job.group} count={g?.count} />;
+            } else if (clustered && job.company !== prev?.company) heading = <ListGroup label={unent(job.company)} />;
             return (
               <div key={job.id} className="contents">
                 {heading}
-                <QueueRow job={job} threshold={thresholdOf(job.rubric, summary)} underCompany={clustered} byAge={byAge} link={record.rowProps(job.id)} />
+                <QueueRow job={job} threshold={thresholdOf(job.rubric, summary)} underCompany={clustered} link={record.rowProps(job.id)} />
               </div>
             );
           })
@@ -136,7 +155,7 @@ export function ReviewPage() {
 function AllClear() {
   const { data: s } = useSummary();
   const a = s?.attention;
-  const pipeline = a ? a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed : 0;
+  const pipeline = a ? a.confirmSubmit + a.manual + a.coverLetter + a.ambiguous + a.failed + a.blocked : 0;
   const next = [
     a?.questions ? (["#questions", `Answer ${plural(a.questions, "question")}`] as const) : null,
     pipeline ? (["#pipeline", `${plural(pipeline, "application")} in the pipeline need you`] as const) : null,

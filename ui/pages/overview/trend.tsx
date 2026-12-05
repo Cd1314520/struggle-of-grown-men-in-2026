@@ -5,7 +5,6 @@ import { useStats } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { num } from "../../lib/format";
 import { useWidth } from "../../lib/media";
-import { LABEL_HEAD } from "./rail";
 
 type Metric = "applied" | "responses" | "found";
 const METRICS: Record<Metric, { tab: string; title: string; unit: [one: string, many: string] }> = {
@@ -147,7 +146,6 @@ export function Trend() {
   const [metric, setMetric] = useState<Metric>("applied");
   return (
     <WorkspaceSection
-      className={cn(LABEL_HEAD, "max-sm:hidden")}
       title={METRICS[metric].title}
       description={st ? `${num(st[metric].reduce((a, b) => a + b, 0))} in the last 30 days` : "Last 30 days"}
       actions={

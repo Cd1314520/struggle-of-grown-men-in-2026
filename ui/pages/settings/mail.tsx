@@ -33,7 +33,7 @@ function Gmail({ s }: { s: Summary }) {
       >
         {s.gmail.connected ? (
           <>
-            <StatusLabel tone="success" label={s.gmail.address ?? "Connected"} className="min-w-0 truncate text-fg" />
+            <StatusLabel tone="success" label={s.gmail.address ?? "Connected"} className="min-w-0 whitespace-normal [overflow-wrap:anywhere] text-fg" />
             <Button asChild size="sm">
               <a href="/oauth/start">Reconnect</a>
             </Button>
@@ -54,8 +54,8 @@ function Gmail({ s }: { s: Summary }) {
         field={{ kind: "text", type: "email", nullable: true, placeholder: "you@example.com" }}
       />
       {!s.gmail.connected && (
-        <SettingRow stack label="OAuth redirect URI" description="Google must list this address for the connection to work.">
-          <code className="min-w-0 truncate font-mono text-xs text-fg">{s.redirectUri}</code>
+        <SettingRow stack label="OAuth redirect URI" description="Add this exact address in Google's OAuth client settings.">
+          <code className="pane-body min-w-0 flex-1 [overflow-wrap:anywhere] font-mono text-fg">{s.redirectUri}</code>
           <Tooltip content="Copy">
             <Button size="icon-sm" variant="ghost" aria-label="Copy the redirect URI" onClick={() => void copy()}>
               <Copy />
@@ -161,14 +161,13 @@ export function Mail({ s }: { s: Summary }) {
           <>
             {d.enabled ? `Next ${nextDigest(d)}` : "One email a day with the questions waiting on you and steps falling due"}
             {d.lastSentAt ? (
-              <>
-                {" · "}
-                <Time at={d.lastSentAt} prefix="last sent " />
-              </>
+              <span className="block">
+                <Time at={d.lastSentAt} prefix="Last sent " />
+              </span>
             ) : (
-              " · never sent"
+              <span className="block">Never sent</span>
             )}
-            {d.recipient && d.recipient !== s.gmail.address && ` · to ${d.recipient}`}
+            {d.recipient && d.recipient !== s.gmail.address && <span className="block [overflow-wrap:anywhere]">To {d.recipient}</span>}
             {!d.recipient && <span className="block text-warning-text">No verified mailbox to send to.</span>}
           </>
         }
@@ -184,7 +183,7 @@ export function Mail({ s }: { s: Summary }) {
         </Tooltip>
       </SettingRow>
       {result && (
-        <p role="status" className="animate-in py-3 text-sm text-fg">
+        <p role="status" className="pane-body animate-in max-w-[65ch] py-3 [overflow-wrap:anywhere] text-fg">
           {result}
         </p>
       )}

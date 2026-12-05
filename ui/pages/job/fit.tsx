@@ -1,46 +1,41 @@
 import { Check, CircleHelp, X } from "lucide-react";
 import type { JobDetail, Summary } from "../../../src/api-types";
-import { Clamp, Disclosure, EmptyState, Properties, Score, Section, Subhead } from "../../components/ui";
+import { Clamp, Disclosure, EmptyState, ScoreBadge, ScoreBar, scoreTone, Section, Subhead } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { checklistOf, groupsOf, itemLabel, practiceOf, tally, type Item, type Phase } from "./model";
+import { AssessmentNotes } from "./overview";
 
 const MARK = {
-  no: <X className="size-4 text-danger-text" />,
-  unclear: <CircleHelp className="size-4 text-warning-text" />,
-  yes: <Check className="size-4 text-success-text" />,
+  no: <X aria-hidden className="size-4 text-danger-text" />,
+  unclear: <CircleHelp aria-hidden className="size-4 text-warning-text" />,
+  yes: <Check aria-hidden className="size-4 text-success-text" />,
 };
 
 function ItemRow({ item }: { item: Item }) {
   const unsettled = item.required && item.answer === "unclear";
-  const weight = (
-    <span className={cn("tabular font-medium", unsettled ? "text-warning-text" : "text-fg-muted")}>
-      {item.required ? (unsettled ? "Must pass, not settled" : "Must pass") : `${item.points} / ${item.weight}`}
-    </span>
-  );
+  const weightText = item.required ? (unsettled ? "Must pass · Unsettled" : "Must pass") : `${item.points} / ${item.weight}`;
   return (
     <li className="flex gap-3 py-3">
       <span className="mt-0.5 shrink-0">{MARK[item.answer]}</span>
       <div className="min-w-0 flex-1">
-        {item.answer === "yes" ? (
-          <p className="text-sm font-medium text-fg" title={item.statement}>
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="pane-body font-medium text-fg" title={item.statement}>
             {itemLabel(item)}
           </p>
-        ) : (
-          <p className="text-sm text-fg">
-            <span className="font-medium">{itemLabel(item)}</span>
-            <span className="text-fg-muted">. {item.statement}</span>
-          </p>
-        )}
-        {item.evidence ? (
-          <Clamp lines={2} className="mt-1 text-sm text-fg-muted">
-            {weight}
-            <span aria-hidden className="mx-1.5 text-fg-subtle">
-              ·
-            </span>
+          <span
+            className={cn(
+              "tabular shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
+              unsettled ? "bg-warning-soft text-warning-text" : "bg-muted/80 text-fg-muted",
+            )}
+          >
+            {weightText}
+          </span>
+        </div>
+        {item.answer !== "yes" && item.statement && <p className="pane-caption mt-0.5">{item.statement}</p>}
+        {item.evidence && (
+          <Clamp lines={2} className="pane-caption mt-1">
             {item.evidence}
           </Clamp>
-        ) : (
-          <p className="mt-1 text-sm">{weight}</p>
         )}
       </div>
     </li>
@@ -49,14 +44,14 @@ function ItemRow({ item }: { item: Item }) {
 
 function Passed({ items }: { items: Item[] }) {
   return (
-    <Disclosure summary={`Passed ${items.length} must-pass ${items.length === 1 ? "check" : "checks"}`} className="py-3">
-      <ul className="flex flex-col gap-1.5">
+    <Disclosure summary={`Passed ${items.length} must-pass ${items.length === 1 ? "check" : "checks"}`} inset={false} className="py-3">
+      <ul className="pane-body flex flex-col gap-1.5 [overflow-wrap:anywhere]">
         {items.map(i => (
-          <li key={i.key} className="flex items-start gap-2" title={i.statement}>
-            <Check className="mt-0.5 size-4 shrink-0 text-success-text" />
-            <span className="min-w-0">
+          <li key={i.key} className="flex items-start gap-3" title={i.statement}>
+            <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-success-text" />
+            <span className="min-w-0 [overflow-wrap:anywhere]">
               <span className="text-fg">{itemLabel(i)}</span>
-              {i.evidence && <span className="text-fg-muted">: {i.evidence}</span>}
+              {i.evidence && <span className="pane-caption">: {i.evidence}</span>}
             </span>
           </li>
         ))}
@@ -119,27 +114,39 @@ function PracticeEvidence({ job, targets }: { job: JobDetail; targets: Summary["
   const repeats = p.rows.some(
     ([, value, evidence]) => reason.includes(value.toLowerCase()) || (!!evidence && reason.includes(evidence.toLowerCase().slice(0, 40))),
   );
+  const evidence =
+    p.rows.length > 0 ? (
+      <div className="flex flex-col gap-3 [overflow-wrap:anywhere]">
+        {p.rows.map(([label, value, detail]) => (
+          <div key={label} className="flex flex-col gap-0.5">
+            <span className="pane-caption">{label}</span>
+            <span className="pane-body">{value}</span>
+            {detail && <p className="pane-caption">{detail}</p>}
+          </div>
+        ))}
+      </div>
+    ) : null;
+  const reasonText = !repeats ? <p className="pane-caption [overflow-wrap:anywhere]">{p.reason}</p> : null;
+  if (p.qualifies)
+    return (
+      <Disclosure summary={`Practice eligibility: ${p.verdict}`} inset={false}>
+        <div className="flex flex-col gap-3">
+          {reasonText}
+          {evidence}
+        </div>
+      </Disclosure>
+    );
   return (
     <Section title="Practice eligibility">
-      <p className="text-base text-fg">
-        <span className="font-semibold">{p.verdict}.</span>
-        {!repeats && ` ${/[.)]$/.test(p.reason) ? p.reason : `${p.reason}.`}`}
-      </p>
-      {p.rows.length > 0 && (
-        <Properties
-          className="mt-4"
-          items={p.rows.map(
-            ([label, value, evidence]) =>
-              [
-                label,
-                <div key={label}>
-                  <span className="text-fg">{value}</span>
-                  {evidence && <p className="mt-0.5 text-fg-muted">{evidence}</p>}
-                </div>,
-              ] as const,
-          )}
-        />
-      )}
+      <div className="flex flex-col gap-3">
+        <p className="pane-body font-medium">{p.verdict}</p>
+        {reasonText}
+        {evidence && (
+          <Disclosure summary="Evidence" inset={false}>
+            {evidence}
+          </Disclosure>
+        )}
+      </div>
     </Section>
   );
 }
@@ -148,56 +155,63 @@ export function Fit({ job, phase, targets, threshold }: { job: JobDetail; phase:
   const items = checklistOf(job);
   const here = items.filter(i => i.phase === phase),
     other = items.filter(i => i.phase !== phase);
+  const notes = <AssessmentNotes rationale={job.rationale} concerns={job.concerns} />;
   if (job.score == null && !items.length)
     return (
-      <div className="flex flex-col gap-8">
-        <EmptyState title="Not scored yet" description="The checklist shows here once the job is assessed." className="py-10" />
+      <div className="flex flex-col gap-8 [overflow-wrap:anywhere]">
+        <div className="flex flex-col gap-3">
+          <EmptyState title="Not scored yet" description="The fit assessment appears here once the job is assessed." className="py-6" />
+          {threshold != null && (
+            <p className="pane-caption">
+              Needs {threshold} to meet the {phase} threshold.
+            </p>
+          )}
+        </div>
+        {notes}
         <PracticeEvidence job={job} targets={targets} />
       </div>
     );
   const t = tally(here),
     o = tally(other);
   return (
-    <div className="flex flex-col gap-8">
-      <p className="text-sm text-fg-muted">
-        {here.length ? (
-          <>
-            <span className="tabular font-medium text-fg">{t.points}</span> of <span className="tabular">{t.of}</span> points on the {phase} rubric
-            {job.score != null && (
-              <>
-                , a fit of <span className="tabular font-medium text-fg">{job.score}</span>
-              </>
+    <div className="flex flex-col gap-6 [overflow-wrap:anywhere]">
+      {job.score != null && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-border/80 bg-subtle/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-3">
+            <div className="tabular flex items-baseline gap-0.5 leading-none">
+              <span className={cn("text-lg font-semibold", scoreTone(job.score, threshold))}>{job.score}</span>
+              <span className="text-xs font-normal text-fg-subtle">/100</span>
+            </div>
+            <ScoreBar value={job.score} threshold={threshold} className="w-24" />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+            {threshold != null && (
+              <span className="tabular">
+                {phase === "practice" ? "Practice" : "Real"} threshold <span className="font-medium text-fg">{threshold}</span>
+              </span>
             )}
-          </>
-        ) : (
-          `Scored ${job.score ?? "–"} on the ${phase} rubric`
-        )}
-        {threshold != null && `, needs ${threshold}`}
-      </p>
-      {here.length ? <Checklist items={here} /> : <p className="text-sm text-fg-muted">This assessment predates the checklist.</p>}
+            {here.length > 0 && (
+              <span className="tabular">
+                Checklist <span className="font-medium text-fg">{t.points}</span>/{t.of}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {here.length > 0 && <Checklist items={here} />}
       {other.length > 0 && (
-        <Disclosure id="other-rubric" summary={`${phase === "practice" ? "Real" : "Practice"} rubric: ${o.points} of ${o.of} points`}>
+        <Disclosure id="other-rubric" summary={`${phase === "practice" ? "Real" : "Practice"} rubric: ${o.points} of ${o.of} points`} inset={false}>
           <div className="pt-2">
             <Checklist items={other} nested />
           </div>
         </Disclosure>
       )}
+      {notes}
       <PracticeEvidence job={job} targets={targets} />
     </div>
   );
 }
 
-export function FitFact({ value, threshold, bare = false }: { value: number | null; threshold: number | null; bare?: boolean }) {
-  if (bare)
-    return (
-      <span title="Fit" aria-label={value == null ? "Fit not scored" : `Fit ${value}`}>
-        <Score value={value} threshold={threshold} className="inline-block min-w-[3ch] text-right" />
-      </span>
-    );
-  return (
-    <span className="flex items-baseline gap-1">
-      Fit
-      <Score value={value} threshold={threshold} className="inline-block min-w-[3ch] text-right" />
-    </span>
-  );
+export function FitFact({ value, threshold }: { value: number | null; threshold: number | null }) {
+  return <ScoreBadge value={value} threshold={threshold} />;
 }

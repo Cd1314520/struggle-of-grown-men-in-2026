@@ -1,7 +1,7 @@
 import { ArrowUpRight, Bot, Hand, MailWarning } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ActivityResult, Summary } from "../../../src/api-types";
-import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Segments, SkeletonRows, Workspace } from "../../components/ui";
+import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cn } from "../../lib/cn";
 import { host, num, plural } from "../../lib/format";
 import { href, setParams, useRoute } from "../../lib/router";
@@ -24,7 +24,7 @@ function Jobs({ jobs }: { jobs: readonly FeedJob[] }) {
 
 function Boards({ boards }: { boards: readonly FeedBoard[] }) {
   const list = (
-    <ul className="flex flex-col py-0.5 font-mono text-xs leading-5 text-fg-muted">
+    <ul className="pane-caption flex flex-col py-0.5 font-mono">
       {boards.map(b => (
         <li key={b.name} className={cn("break-all", b.lasting && "text-fg")}>
           {`${b.name}: ${b.reason}`}
@@ -41,42 +41,46 @@ function Row({ row }: { row: FeedRow }) {
   const repeats = row.n > 1 && !row.jobs.length && !row.boards.length;
   const many = row.jobs.length > 1;
   const boards = row.boards.length > 1;
-  const named = !many && !!row.job?.company && !row.url && !/https?:\/\//.test(row.text) && row.text.includes(row.job.company);
-  const status = row.kind === "mail" && row.outcome && <JobStatus status={row.outcome} className="ml-2 align-baseline" />;
+  const named = !many && !!row.job?.company && !row.url && !/https?:\/\/|mailto:/i.test(row.text) && row.text.includes(row.job.company);
+  const status = row.kind === "mail" && row.outcome && <JobStatus status={row.outcome} />;
   return (
     <ListRow
       lead={<KindIcon row={row} />}
-      titleLines="none"
-      titleClassName={WEIGHT[row.weight]}
+      titleClassName={cn(WEIGHT[row.weight], "whitespace-normal [overflow-wrap:anywhere]")}
       title={
-        <div className="flex flex-col [&>:first-child]:contents [&>:first-child>button]:order-2 [&>:first-child>button]:self-start">
-          <Clamp lines={2} touchLines={3}>
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="pane-body min-w-0">
             {named && row.job ? (
               <a href={href("job", row.job.id)} className="hover:underline hover:underline-offset-2">
-                {row.text}
+                <Linkified text={row.text} />
               </a>
             ) : (
               <Linkified text={row.text} />
             )}
-            {status}
-            {row.url && (
-              <a href={row.url} target="_blank" rel="noopener noreferrer" className="ml-1.5 inline-flex items-center gap-0.5 text-accent-text hover:underline">
-                {host(row.url)}
-                <ArrowUpRight className="size-3.5" />
-              </a>
-            )}
-          </Clamp>
+          </div>
+          {status}
+          {row.url && (
+            <a
+              href={row.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pane-caption inline-flex items-center gap-0.5 text-accent-text hover:underline"
+            >
+              {host(row.url)}
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
           {(many || boards || (!!row.job && !named) || !!row.go) && (
-            <div className="order-1 mt-0.5 flex min-w-0 flex-col gap-1 font-normal touch:-my-2 touch:py-2">
+            <div className="flex min-w-0 flex-col gap-1.5">
               {many ? <Jobs jobs={row.jobs} /> : row.job && !named && <JobLink job={row.job} />}
               {boards && (
                 <>
-                  {row.detail && <p className="text-sm text-fg-muted">{row.detail}</p>}
+                  {row.detail && <p className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">{row.detail}</p>}
                   <Boards boards={row.boards} />
                 </>
               )}
               {row.go && (
-                <a href={row.go.href} className="text-sm font-medium text-accent-text hover:underline touch:-my-2 touch:py-2">
+                <a href={row.go.href} className="pane-caption font-medium text-accent-text hover:underline touch:py-1">
                   {row.go.label}
                 </a>
               )}
@@ -90,8 +94,14 @@ function Row({ row }: { row: FeedRow }) {
           {repeats && <span title={`${num(row.n)} times this day`}>{`×${num(row.n)}`}</span>}
         </>
       }
-      snippet={!boards && row.detail && <div data-detail>{row.detail}</div>}
-      className="[&_div:has(>[data-detail])]:max-w-none"
+      snippet={
+        !boards &&
+        row.detail && (
+          <Clamp lines={2} className="pane-caption whitespace-pre-line [overflow-wrap:anywhere]">
+            {row.detail}
+          </Clamp>
+        )
+      }
     />
   );
 }
@@ -101,9 +111,11 @@ function Waiting({ s }: { s: Summary | undefined }) {
   const a = s.attention;
   const parts: [number, string, string][] = [
     [a.questions, plural(a.questions, "question"), href("questions")],
+    [a.ambiguous, `${num(a.ambiguous)} to check`, `${href("pipeline")}?group=needs_you`],
     [a.manual, plural(a.manual, "hand-off"), `${href("pipeline")}?group=needs_you`],
     [a.confirmSubmit, plural(a.confirmSubmit, "submit", "submits").concat(" to confirm"), `${href("pipeline")}?group=needs_you`],
     [a.coverLetter, plural(a.coverLetter, "cover letter"), `${href("pipeline")}?group=needs_you`],
+    [a.blocked, `${num(a.blocked)} blocked`, `${href("pipeline")}?group=blocked`],
     [a.failed, `${num(a.failed)} failed`, `${href("pipeline")}?group=failed`],
   ];
   const shown = parts.filter(([n]) => n > 0);
@@ -115,7 +127,7 @@ function Waiting({ s }: { s: Summary | undefined }) {
           icon={<MailWarning />}
           action={
             <Button asChild size="sm" variant="link" className="px-0 touch:px-0">
-              <a href={href("settings")}>Settings</a>
+              <a href={href("settings", "mail")}>Mail settings</a>
             </Button>
           }
         >
@@ -165,20 +177,21 @@ export function Highlights({ head }: { head: ActivityHead }) {
 
   return (
     <Workspace
-      bar={activityBar(head, {
-        segments: (
-          <Segments
-            aria-label="Show"
+      bar={activityBar(
+        head,
+        rows.length > 0 || filter !== "all" ? (
+          <Select
+            aria-label="Show activity"
             value={filter}
             onValueChange={v => {
               setParams({ kind: v === "all" ? null : v });
             }}
-            segments={(Object.keys(KIND_FILTERS) as KindFilter[]).map(k => ({ value: k, label: KIND_FILTERS[k].label }))}
+            options={(Object.keys(KIND_FILTERS) as KindFilter[]).map(k => ({ value: k, label: KIND_FILTERS[k].label }))}
           />
-        ),
-      })}
+        ) : undefined,
+      )}
       notice={<Waiting s={head.summary} />}
-      footer={rows.length > 0 && <LoadOlder more={q.hasNextPage} loading={loadingOlder || q.isFetchingNextPage} onLoad={() => void loadOlder()} />}
+      footer={rows.length > 0 && q.hasNextPage && <LoadOlder loading={loadingOlder || q.isFetchingNextPage} onLoad={() => void loadOlder()} />}
       bodyRole="table"
       bodyLabel="Highlights"
     >
