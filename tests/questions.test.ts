@@ -662,6 +662,48 @@ describe("durable questions", () => {
   `);
   });
 
+  it.failing("never settles an unclear submission with evidence from another posting at the same company", () => {
+    scenario(`
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    job(2, "Acme, Inc.", "Data Science Intern");
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    recordCheckpoint(2, { ...checkpoint, requisitionId: "REQ-200" });
+    assert.equal(readCheckpoint(1).requisitionId, "REQ-100", "the requisition id is kept with the application");
+    authorizeSubmit(1); markAmbiguous(1); queueVerification(1); beginAttempt(1);
+
+    const other = { notes: "Portal shows a draft for the Data Science Intern", requisitionId: "REQ-200", jobTitle: "Data Science Intern", checkpoint };
+    assert.throws(() => resolveAmbiguityWithEvidence(1, "not_submitted", { ...other, source: "portal", status: "draft" }), /another posting/);
+    assert.throws(
+      () => resolveAmbiguityWithEvidence(1, "submitted", { ...other, source: "confirmation_email", status: "submitted", messageId: "msg-2" }),
+      /another posting/,
+    );
+    // The right requisition id, but the email is about the other role.
+    assert.throws(
+      () => resolveAmbiguityWithEvidence(1, "submitted", { ...other, requisitionId: "REQ-100", source: "confirmation_email", status: "submitted", messageId: "msg-2" }),
+      /another posting/,
+    );
+    // A receipt that names no role at all is not enough either.
+    assert.throws(
+      () => resolveAmbiguityWithEvidence(1, "submitted", { ...other, requisitionId: "REQ-100", jobTitle: "", source: "confirmation_email", status: "submitted", messageId: "msg-1" }),
+    );
+    assert.equal(getJob(1).status, "filling");
+    assert.equal(isSubmitting(1), true, "still waiting for a person to confirm");
+    assert.equal(isVerifying(1), true);
+
+    resolveAmbiguityWithEvidence(1, "submitted", {
+      notes: "Receipt for the Software Engineer Intern role",
+      requisitionId: "req-100",
+      jobTitle: "Software Engineer Intern (Remote)",
+      source: "confirmation_email",
+      status: "submitted",
+      messageId: "msg-1",
+      checkpoint,
+    });
+    assert.equal(getJob(1).status, "submitted");
+    assert.equal(getJob(2).status, "filling");
+  `);
+  });
+
   it("includes bounded handoff history in resumeContext preserving root failure and newest context", () => {
     scenario(`
     job(1);
