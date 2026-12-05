@@ -193,6 +193,61 @@ describe("outreach auto-send", () => {
     expect(await checkBounces(s, NOW, d)).toEqual([]);
   });
 
+  it.failing("sends one email when two sends overlap", async () => {
+    const s = store();
+    const only = seed(s);
+    const { d, calls } = deps(ok);
+    await Promise.all([sendNext(s, NOW, d), sendNext(s, NOW, d)]);
+    expect(calls.length).toBe(1);
+    expect(s.person(only.id)?.stage).toBe("sent");
+  });
+
+  // The process exits while Gmail takes the email, before the outcome reaches the database: the app
+  // that starts next looks for it in the Sent folder instead of sending it again.
+  const restart = (d: SendDeps, found: () => Promise<SentRecord | null>) => {
+    const calls: Parameters<SendDeps["send"]>[0][] = [];
+    const after = {
+      ...d,
+      run: "after-restart",
+      findSent: found,
+      send: (m: Parameters<SendDeps["send"]>[0]) => {
+        calls.push(m);
+        return ok(m);
+      },
+    };
+    return { after, calls };
+  };
+
+  it.failing("after a restart, marks an email Gmail took as sent instead of sending it again", async () => {
+    const s = store();
+    const person = seed(s);
+    const first = deps(() => new Promise(() => {}));
+    void sendNext(s, NOW, first.d);
+    await Bun.sleep(0);
+    expect(first.calls.length).toBe(1);
+    const { after, calls } = restart(first.d, () => Promise.resolve({ threadId: "t7", messageId: "" }));
+    await sendNext(s, NOW, after);
+    expect(calls).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(first.sent.get(person.id)).toEqual({ threadId: "t7", messageId: "" });
+  });
+
+  it.failing("after a restart, leaves an email it cannot find in Sent for the owner to check", async () => {
+    for (const found of [() => Promise.resolve(null), () => Promise.reject(new Error("Gmail 503"))]) {
+      const s = store();
+      const person = seed(s);
+      const first = deps(() => new Promise(() => {}));
+      void sendNext(s, NOW, first.d);
+      await Bun.sleep(0);
+      const { after, calls } = restart(first.d, found);
+      await sendNext(s, NOW, after);
+      await sendNext(s, NOW, after);
+      expect(calls).toEqual([]);
+      expect(s.person(person.id)?.stage).toBe("drafted");
+      expect(first.refused.has(person.id)).toBe(true);
+    }
+  });
+
   it("keeps sending when the bounce search fails", async () => {
     const s = store();
     const first = seed(s);
