@@ -59,7 +59,7 @@ export const navigationFields = {
   notes: S.str("Draft recovery/navigation evidence only; no credentials or answer values"),
 };
 
-export async function checkpointFrom(rt: FillRuntime, session: FillSession, args: Record<string, unknown>): Promise<FillCheckpoint> {
+export async function checkpointFrom(rt: FillRuntime, session: FillSession, args: Record<string, unknown>, requisitionId?: string): Promise<FillCheckpoint> {
   for (const key of Object.keys(navigationFields)) {
     const value = args[key];
     if (typeof value !== "string" || !value.trim()) throw new Error(`checkpoint ${key} is required`);
@@ -83,6 +83,7 @@ export async function checkpointFrom(rt: FillRuntime, session: FillSession, args
     notes: String(args["notes"]),
     resumeSha: session.checkpoint.resumeSha,
     savedAt: new Date().toISOString(),
+    ...(requisitionId ? { requisitionId } : {}),
   };
   session.checkpoint = checkpoint;
   recordCheckpoint(session.jobId, checkpoint);

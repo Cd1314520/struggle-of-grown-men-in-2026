@@ -610,6 +610,8 @@ ${letter}`),
   assert.equal(core.getOpenGate(1), null);
   await until(() => !scheduler.activeFillSession(1));
 } else if (scenario === "refused-submit" || scenario === "unclear-submit") {
+  // The page showed the requisition id before the final click; the hand-off after it must keep it.
+  core.recordCheckpoint(1, { ...must(core.readCheckpoint(1), "checkpoint before the final click"), requisitionId: "REQ-001" });
   assert.equal(authorizeSubmit(1), true);
   const refused = scenario === "refused-submit";
   const parking = call(first, "need_manual", {
@@ -624,6 +626,7 @@ ${letter}`),
   await until(() => !scheduler.activeFillSession(1));
   assert.equal(openGate(1).kind, refused ? "manual" : "submission_ambiguous");
   assert.equal(isSubmitting(1), !refused);
+  assert.equal(core.readCheckpoint(1)?.requisitionId, "REQ-001", "need_manual keeps the requisition id recorded before the final click");
   db.query("UPDATE question_gates SET created_at = ? WHERE job_id = 1 AND state = 'open'").run(new Date(Date.now() - 4 * 3600_000).toISOString());
   retryPassingHandoffs();
   scheduler.pump();
@@ -1134,6 +1137,7 @@ ${letter}`),
     source: "portal",
     status: "submitted",
     requisition_id: "REQ-001",
+    job_title: "Requisition 1",
   });
   await until(() => jobRow(1).status === "submitted");
   assert.equal(isSubmitting(1), false);
@@ -1170,6 +1174,7 @@ ${letter}`),
     source: "portal",
     status: "draft",
     requisition_id: "REQ-001",
+    job_title: "Requisition 1",
   });
   await until(() => jobRow(1).status === "approved");
   assert.equal(isSubmitting(1), false);
