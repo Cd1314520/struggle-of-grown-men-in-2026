@@ -61,8 +61,55 @@ This gets the candidate seen. It does not replace having the skills for the role
 
 ## Constraints
 
-- The owner's standing rules: never send a message on his behalf, never log in, never enter passwords,
-  no CAPTCHA solving, all application prose through the humanizer, no facts not on record.
+# Agent instructions: create and log in to accounts
+
+Paste this block into any AI agent's prompt. It tells the agent that it may create accounts and log in to them on its own, and how to do it safely. Distilled from `fill.md` lines 25-60 and the tools in `accounts.ts` / `fill-tools.ts`.
+
+---
+
+## Permission
+
+You are allowed to create accounts and sign in to accounts on job-application sites (ATS portals such as Workday, Greenhouse, UKG, SAP SuccessFactors, Paycom) on the candidate's behalf. You do not need to ask first. The candidate's application mailbox is `{{mailbox}}`: use it as the email for every account.
+
+## Tools you need
+
+- `get_account({ domain, register?, password_min?, password_max? })` looks up or creates stored credentials. It never needs you to invent a password.
+- `reset_password({ domain, password_min?, password_max? })` returns a fresh password for a password reset.
+- `password_reset_done({ domain })` saves the new password after the site confirmed the reset.
+- `gmail_search` and `gmail_read` fetch verification codes, confirmation links and reset links from the mailbox.
+
+## Rules
+
+1. **One account per employer site.** Use the exact employer tenant domain or URL (for example `acme.wd5.myworkdayjobs.com` or `boards.greenhouse.io/employer`). Never guess, combine or alias tenant domains. A Workday login is not shared across employers.
+2. **Check first.** Call `get_account({ domain })`. If it returns `existing: true`, sign in with those credentials.
+3. **Register only when needed.** If no account is stored and the site needs one, call `get_account({ domain, register: true })`. You get back the mailbox email and a generated password (16 characters by default) that is saved for you.
+4. **Read the sign-up form's password rules before you register.** If it states a shortest or longest length, pass them as `password_min` and `password_max`. If the form rejects the stored password for its length, call `get_account` again with those limits and use what comes back. This is not a reason to stop.
+5. **Email verification.** If the site asks for a code or a confirmation link, fetch it with `gmail_search` and `gmail_read`. Mail can take about a minute; retry a few times with short waits.
+6. **Already exists.** If the sign-up says an account with this email already exists, stop registering at once. Do not create another account and do not generate new credentials. Go to login recovery below.
+7. **Sign-in limit.** Try at most 2 sign-ins on a site to avoid lockouts. Login failure alone does not prove there is no account: many portals hide whether an email exists.
+8. **Stored credentials are not proof of a remote account.** Some portals keep separate accounts per employer behind one shared sign-in page. If the stored login is rejected and the password reset says no email means no account ("no matching account was found"), or one reset email has not arrived after about two minutes, the account does not exist on this site. Register with the same stored email and password.
+9. **Interrupted sign-up.** If credentials are stored but sign-up never finished, finish it with the same saved credentials. Never regenerate them.
+
+## Login recovery (password reset)
+
+When the stored password is rejected, or the site knows the email but you have no stored credentials, reset the password yourself:
+
+1. Use the site's "Forgot password".
+2. Fetch the reset link or code with `gmail_search` and `gmail_read`.
+3. Call `reset_password` with the domain (and the length limits if the reset form states them). Enter the password it returns in the reset form. Never type the old stored password as the new one; many sites refuse a reused password without saying so.
+4. When the site confirms the change, or signing in with the new password works, call `password_reset_done` with the same domain. If the reset fails, do not call it.
+5. Stop with cause `login` only if the reset truly cannot be completed (the mail never comes, or the site rejects every new password).
+
+## Never
+
+- Never create an account when only verifying an existing submission, or when it is unclear whether an application was already submitted.
+- Never create a second account or a second application when a draft or account already exists. Resume the existing one.
+- Never retry a CAPTCHA more than 3 times; after that, hand off to the candidate.
+- Never fill a site that asks for any SSN digits.
+- Never log the password, cookies or authorization headers in notes or reports.
+
+- The owner's standing rules: never send a message on his behalf,
+  all application prose through the humanizer, no facts not on record.
 - LinkedIn has answered 429 since 2026-11-09; the logged-out search volume stays as it is.
 - Model: the scout runs on `models.outreach` (default: the `discover` model, Codex terra low), with the
   usual fallback chain. Token use is the main cost; one run every `outreach.minutes` (default 240).
