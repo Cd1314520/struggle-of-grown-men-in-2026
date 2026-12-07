@@ -190,6 +190,22 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
+  it("allows the hCaptcha skip only when the page being filled is on Lever, not another tab of the application", () => {
+    runScenario(`
+      const { tools: t1, jobBrowser: b1, liveTabs: tabs1 } = makeContext(1);
+      b1.admitTarget("tab-lever-1");
+      tabs1.push({ id: "tab-lever-1", title: "Lever", url: "https://jobs.lever.co/acme/0b1c2d3e/apply", ws: "" });
+      const refused = await t1.skip_application.handler({ requires: "hcaptcha", note: "Three drag puzzles rejected" });
+      assert.match(refused, /only for a form on jobs.lever.co/);
+      assert.equal(getJob(1).status, "filling");
+
+      const { tools: t2, liveTabs: tabs2 } = makeContext(2);
+      tabs2[0].url = "https://jobs.lever.co/acme/0b1c2d3e/apply";
+      assert.match(await t2.skip_application.handler({ requires: "hcaptcha", note: "Three drag puzzles rejected" }), /skipped/);
+      assert.equal(getJob(2).status, "skipped");
+    `);
+  });
+
   it("wait_for_email_code ignores stale messages from earlier jobs and marks fresh code read", () => {
     runScenario(`
       const { tools } = makeContext(1);

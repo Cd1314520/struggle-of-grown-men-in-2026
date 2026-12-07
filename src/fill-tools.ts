@@ -524,8 +524,10 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const requires = arg.oneOf(args, "requires", Object.keys(SKIPPED_FOR) as (keyof typeof SKIPPED_FOR)[]);
         const refused = fillPhase(job.id) === "submitting" && SKIPPED_AFTER_SUBMIT.includes(requires);
         if (isVerification || (isSubmitting(job.id) && !refused)) return "ERROR: an authorized or ambiguous submission cannot be skipped; report it as usual.";
-        // Lever is where the application is now, not where it once was.
-        if (requires === "hcaptcha" && ![job.url, ...(await tabUrls())].some(onLever))
+        // Lever is the page being filled now (the application's current tab), not another tab or where it once was.
+        const currentUrl = async () =>
+          (await rt.browser.tabs(slot).catch(() => [])).filter(tab => tab.id === session.checkpoint.tabId && jobBrowser.ownsTarget(tab.id)).map(tab => tab.url);
+        if (requires === "hcaptcha" && ![job.url, ...(await currentUrl())].some(onLever))
           return 'ERROR: requires "hcaptcha" is only for a form on jobs.lever.co. A CAPTCHA anywhere else that rejected every honest attempt is a block: call need_manual with cause "blocked" and what the challenge showed.';
         if (requires === "cover_letter" && config.coverLetters === "draft") return "ERROR: draft the letter with cover_letter instead of skipping.";
         const skipped = db.transaction(() => {
