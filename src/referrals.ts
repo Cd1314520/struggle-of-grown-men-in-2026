@@ -4,9 +4,6 @@
 //
 // The store takes the database it works on rather than importing the app's connection, so the import
 // script can use it on a file named on its command line without opening data/app.db.
-//
-// Nothing here sends anything or talks to LinkedIn: the owner sends every message by hand and moves the
-// contact on (or a LinkedIn export or their mail shows it), and this records it.
 import type { Database } from "bun:sqlite";
 import { companyKey } from "./company-key";
 

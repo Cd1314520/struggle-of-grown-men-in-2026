@@ -1,5 +1,5 @@
 // Reading a LinkedIn data export the owner downloaded themselves (Settings > Data privacy > Get a copy of
-// your data) and uploaded on the Referrals page. Nothing here goes near linkedin.com.
+// your data) and uploaded on the Referrals page.
 //
 // The export is a zip of CSV files, or one of those files on its own:
 //   Connections.csv   the owner's first-degree network: who works where (the daily list's "people you

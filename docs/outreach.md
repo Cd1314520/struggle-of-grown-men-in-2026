@@ -3,10 +3,9 @@
 Design: `docs/superpowers/specs/2026-11-18-early-outreach-design.md`.
 
 A job posting draws hundreds of applicants. The Early outreach page (`#outreach`) helps the owner write to
-the person who hires before the crowd gets there, by email, with drafts the app prepares. Two rules hold
-everywhere: **the app sends nothing unless `outreach.autoSend` is on** (by default the owner copies each draft
-into his own mail, sends it, and marks it sent; see "Sending automatically" below), and **the app never opens linkedin.com or x.com** (posts there are judged from web search
-results only).
+the person who hires before the crowd gets there, by email, with drafts the app prepares. The app sends nothing
+unless `outreach.autoSend` is on (by default the owner copies each draft into his own mail, sends it, and
+marks it sent; see "Sending automatically" below).
 
 ## Sending automatically
 
