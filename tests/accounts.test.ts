@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
-import { finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import { candidateOf, finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
 import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS, plainPasswordBackup } from "../src/schema";
 import * as research from "../scripts/research-gmail";
 
@@ -659,6 +659,40 @@ describe("the password key", () => {
   `).run();
   });
 
+  // Opening a database that still holds plain passwords encrypts them (migration): that must not make a new
+  // key either while the other account database holds values saved with the lost one.
+  it("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
+    keyScenario(`
+    const { Database } = await import("bun:sqlite");
+    const { connectDatabase, migrate, MIGRATIONS, RESEARCH_ACCOUNTS_MIGRATIONS } = await import(${JSON.stringify(join(import.meta.dir, "../src/schema.ts"))});
+    const { rmSync } = await import("node:fs");
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    const app = new Database(DATA + "/app.db");
+    app.run("CREATE TABLE accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL)");
+    app.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', ?)").run(encryptPassword("Job-login-aA1!", lost));
+    app.close();
+    const old = connectDatabase(DATA + "/research-accounts.db", "create");
+    migrate(old, RESEARCH_ACCOUNTS_MIGRATIONS.slice(0, 1));
+    old.run("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', 'Plain-research-aA1!')");
+    old.close();
+    assert.throws(() => researchAccountStore(DATA + "/research-accounts.db"), /app\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+
+    // The other way round: the job database upgrades with plain passwords, the research one holds ciphertext.
+    rmSync(DATA + "/app.db");
+    const research = new Database(DATA + "/research-accounts.db");
+    research.run("DELETE FROM accounts");
+    research.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword("Research-aA1!", lost));
+    research.close();
+    const main = connectDatabase(DATA + "/app.db", "create");
+    migrate(main, MIGRATIONS.slice(0, 16));
+    main.run("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', 'Plain-job-aA1!')");
+    assert.throws(() => migrate(main), /research-accounts\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+    main.close();
+  `).run();
+  });
+
   it.skipIf(!windows)("uses data/accounts.key, never a new key, when the job database holds values saved with it", () => {
     const legacy = randomBytes(32);
     const s = keyScenario(`
@@ -766,6 +800,39 @@ describe("a pending password is bound to the email it was handed out for", () =>
       expect(again.password).not.toBe(signUp.password);
       expect(finish(signUp.candidate, "old@example.com")).toMatchObject({ saved: false, error: "candidate_mismatch" });
       expect(finish(again.candidate, "new@example.com")).toEqual({ saved: true, domain: "x.com", email: "new@example.com" });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Rows kept before pending passwords recorded their email have none: the address the sign-up was made with
+  // is unknown, so a first registration's row is never saved under whatever the mailbox is now.
+  it("refuses a first registration's pending password kept without an email, and registers afresh", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    try {
+      store.query("INSERT INTO password_resets (domain, password, email) VALUES ('x.com', ?, NULL)").run(encryptPassword("Legacy-pending-aA1!"));
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-pending-aA1!"), "new@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(store.query("SELECT 1 FROM accounts").get()).toBeNull();
+      const again = JSON.parse(resolveAccount("x.com", "new@example.com", true, {}, store)) as { password: string; candidate: string };
+      expect(again.password).not.toBe("Legacy-pending-aA1!");
+      expect(JSON.parse(finishPasswordReset("x.com", again.candidate, "new@example.com", store) ?? "null")).toMatchObject({
+        saved: true,
+        email: "new@example.com",
+      });
+
+      // A reset of a stored login is saved under that login's own email, so an old row without one still confirms.
+      store.query("INSERT INTO password_resets (domain, password, email) VALUES ('x.com', ?, NULL)").run(encryptPassword("Legacy-reset-aA1!"));
+      expect(JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-reset-aA1!"), "other@example.com", store) ?? "null")).toEqual({
+        saved: true,
+        domain: "x.com",
+        email: "new@example.com",
+      });
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });

@@ -114,7 +114,14 @@ async function accessToken() {
   const refresh = kvGet("gmail.refresh");
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
-  kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+  // A reconnect may have stored another mailbox's tokens while this refresh was out: its answer belongs to
+  // the old one, so it is neither stored nor used, and the token is read again.
+  const current = db.transaction(() => {
+    if (kvGet("gmail.refresh") !== refresh) return false;
+    kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    return true;
+  })();
+  if (!current) return accessToken();
   return t.access_token;
 }
 

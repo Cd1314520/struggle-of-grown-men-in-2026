@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { normalizeTenantDomain, tenantQuery } from "./accounts";
+import { normalizeTenantDomain, tenantQuery, urlTenant } from "./accounts";
 import { confirmsSubmit } from "./auto";
 import { recordBlocker, type BlockerCause } from "./blockers";
 import type * as chrome from "./chrome";
@@ -82,7 +82,7 @@ export async function checkpointFrom(rt: FillRuntime, session: FillSession, args
   // application still knows its site on a sign-in page that drops it.
   url.search = tenantQuery(observed);
   // Saved with the application, so a later page that drops it (and a resume after the tab is lost) keeps it.
-  const tenant = url.search ? normalizeTenantDomain(url.href) : session.checkpoint.tenant;
+  const tenant = url.search ? normalizeTenantDomain(url.href) : (session.checkpoint.tenant ?? urlTenant(session.checkpoint.url));
   const checkpoint: FillCheckpoint = {
     version: 1,
     slot: session.slot,

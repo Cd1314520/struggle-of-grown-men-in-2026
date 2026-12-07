@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted } from "./account-crypto";
+import { basename, dirname, join, resolve } from "node:path";
+import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
 
 export interface Migration {
   version: number;
@@ -704,20 +705,65 @@ const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
   started_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`;
 
+// A new key may be made only while no account database holds an encrypted value: one that does needs its own
+// key, and a key made in its place could not read those values and would end up replacing them. The job and
+// research databases share the key file, so the other one in the same folder counts too; one that cannot be
+// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
+const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
+const CIPHERTEXT_QUERIES = {
+  accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
+  password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
+} as const;
+const holdsCiphertext = (db: Database) =>
+  db
+    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
+    .all()
+    .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
+
+function otherDatabaseWithCiphertext(store: Database): string | undefined {
+  if (!store.filename || store.filename === ":memory:") return undefined;
+  const own = resolve(store.filename);
+  for (const name of ACCOUNT_DATABASES) {
+    const path = join(dirname(own), name);
+    if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
+    try {
+      const other = connectDatabase(path, "readonly");
+      try {
+        if (holdsCiphertext(other)) return path;
+      } finally {
+        other.close();
+      }
+    } catch {
+      return path;
+    }
+  }
+  return undefined;
+}
+
+// For accountsKey's `create`: false when this database holds ciphertext; throws when the other one does.
+export function mayMakeKey(store: Database): boolean {
+  if (holdsCiphertext(store)) return false;
+  const other = otherDatabaseWithCiphertext(store);
+  if (other)
+    throw new Error(
+      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
+    );
+  return true;
+}
+
 // Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values
 // already encrypted are left as they are, so running it again changes nothing. The key is read only when a
-// row needs it, so a database without plain passwords never makes one; and one is made only when no row is
-// encrypted yet, since a new key could not read those.
+// row needs it, so a database without plain passwords never makes one; and one is made only when no account
+// database holds an encrypted value yet (mayMakeKey), since a new key could not read those.
 export function encryptStoredPasswords(db: Database) {
-  let all = 0;
-  const plain = (rows: { domain: string; password: string }[]) => ((all += rows.length), rows.filter(row => !isEncrypted(row.password)));
+  const plain = (rows: { domain: string; password: string }[]) => rows.filter(row => !isEncrypted(row.password));
   const logins = hasTable(db, "accounts") ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM accounts").all()) : [];
   const resets = hasTable(db, "password_resets")
     ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM password_resets").all())
     : [];
   if (!logins.length && !resets.length) return;
   db.run("PRAGMA secure_delete = ON"); // the plain values are overwritten with zeros, not left in free pages
-  const key = accountsKey({ create: logins.length + resets.length === all });
+  const key = accountsKey({ create: () => mayMakeKey(db) });
   const setLogin = db.query("UPDATE accounts SET password = ? WHERE domain = ?");
   for (const row of logins) setLogin.run(encryptPassword(row.password, key), row.domain);
   const setReset = db.query("UPDATE password_resets SET password = ? WHERE domain = ?");

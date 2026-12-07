@@ -693,6 +693,19 @@ describe("durable questions", () => {
   `);
   });
 
+  // A checkpoint saved before the tenant was kept names it only in its URL's company=; a later page that
+  // drops the parameter must not lose it.
+  it("keeps the tenant named only in an older checkpoint's URL when a later checkpoint drops it", () => {
+    scenario(`
+    job(1);
+    db.query("UPDATE jobs SET fill_checkpoint = ? WHERE id = 1").run(JSON.stringify({ ...checkpoint, url: "https://career55.sapsf.eu/careers?company=wipro" }));
+    recordCheckpoint(1, { ...checkpoint, url: "https://career55.sapsf.eu/careers/login", step: "sign in" });
+    assert.equal(readCheckpoint(1).tenant, "career55.sapsf.eu?company=wipro");
+    recordCheckpoint(1, { ...checkpoint, url: "https://career55.sapsf.eu/careers/profile", step: "profile" });
+    assert.equal(readCheckpoint(1).tenant, "career55.sapsf.eu?company=wipro");
+  `);
+  });
+
   it("reopens the database with queued answers, explicit reservations, and frozen checkpoints intact", () => {
     scenario(
       `

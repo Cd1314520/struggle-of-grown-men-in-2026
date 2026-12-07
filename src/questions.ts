@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { db, getJob, getJobCheckpoint, jobSources, moveJob, notifyJobChange, openedAt, sameRole, sameRoleJobs, writeJob, type Job } from "./db";
+import { urlTenant } from "./accounts";
 import {
   clearManualLease,
   confirmNotSubmitted,
@@ -231,8 +232,8 @@ function validateCheckpoint(value: unknown, job: Pick<Job, "resume_sha">): asser
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
-// The requisition id or tenant kept with the stored checkpoint, read without validating the rest of it.
-function storedField(job: Job, field: "requisitionId" | "tenant"): string | undefined {
+// The requisition id, tenant or URL kept with the stored checkpoint, read without validating the rest of it.
+function storedField(job: Job, field: "requisitionId" | "tenant" | "url"): string | undefined {
   try {
     const value: unknown = job.fill_checkpoint ? (JSON.parse(job.fill_checkpoint) as Record<string, unknown>)[field] : undefined;
     return typeof value === "string" && value.trim() ? value : undefined;
@@ -241,14 +242,14 @@ function storedField(job: Job, field: "requisitionId" | "tenant"): string | unde
   }
 }
 // Every checkpoint write goes through here. A later checkpoint keeps the requisition id recorded
-// before the final click, and the tenant, unless it names one itself, so parking, verifying or a lost tab
-// never erases them.
+// before the final click, and the tenant (from an older checkpoint's URL when it kept none), unless it names
+// one itself, so parking, verifying or a lost tab never erases them.
 function writeCheckpoint(job: Job, checkpoint: FillCheckpoint) {
   validateCheckpoint(checkpoint, job);
   // Select declared fields only; never persist arbitrary worker tool arguments.
   const { version, slot, tabId, url, step, notes, resumeSha, savedAt } = checkpoint;
   const requisitionId = checkpoint.requisitionId?.trim() ? checkpoint.requisitionId : storedField(job, "requisitionId");
-  const tenant = checkpoint.tenant?.trim() ? checkpoint.tenant : storedField(job, "tenant");
+  const tenant = checkpoint.tenant?.trim() ? checkpoint.tenant : (storedField(job, "tenant") ?? urlTenant(storedField(job, "url")));
   writeJob(job.id, { fill_checkpoint: JSON.stringify({ version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId, tenant }) });
 }
 export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): void {
