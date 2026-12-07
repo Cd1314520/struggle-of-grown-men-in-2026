@@ -1,6 +1,6 @@
 # Referral outreach
 
-The Referrals page (`#referrals`) keeps track of the people the owner asks about their applications. Two rules hold everywhere: **the app never sends a message** (the owner copies a draft and sends it from their own browser or mail, then marks where the contact stands), and **the app never opens linkedin.com** (its LinkedIn links are for the owner's own browser, and the network comes from an export file the owner downloaded).
+The Referrals page (`#referrals`) keeps track of the people the owner asks about their applications.
 
 | Module | What |
 |---|---|

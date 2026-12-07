@@ -25,7 +25,7 @@ It is a fork of [auto-apply](https://github.com/TheRatLord/auto-apply) by Doomy.
 7. **Helps you reach people.** The Referrals page tracks who you ask for referrals. The Early outreach
    page lists small hardware startups that YC shows as hiring, HN's hiring posts, fresh "we're
    hiring" posts and startups that just raised money, and drafts short emails to the founders for you
-   to send yourself. The app never sends a message for you.
+   to send yourself.
 
 You decide how much it does on its own: in `config.yml`, `approval: gated` makes it wait for your yes
 before each application and again before each submit; `approval: auto` lets it apply on its own to jobs
@@ -103,8 +103,7 @@ A few settings worth knowing, all in `config.yml` (override them in `config.loca
   low daily limits and raise them once you see what a day costs on your plan.
 - **Read what goes out.** Check the first applications and drafts yourself. The writing rules keep the
   agents to facts in your profile, but you are the one applying.
-- **Respect the sites.** LinkedIn and Indeed are searched logged out and slowly; the app does not log in
-  to them or get around their limits. Some employers do not allow automated applications: follow their
+- **Respect the sites.** Some employers do not allow automated applications: follow their
   terms.
 
 ## For developers
