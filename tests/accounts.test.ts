@@ -10,7 +10,8 @@ import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATION
 import * as research from "../scripts/research-gmail";
 
 // Most cases start child processes (one per restart, or a DPAPI call through PowerShell): more than 5 s on a busy machine.
-setDefaultTimeout(30_000);
+// Same cap as the --timeout 60000 in the "test" script, so a plain `bun test` of this file gets it too.
+setDefaultTimeout(60_000);
 
 const prelude = `
 import assert from "node:assert/strict";
