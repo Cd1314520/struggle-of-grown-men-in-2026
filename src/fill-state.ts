@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db, kvDelete, kvGet, kvSet } from "./db";
 
 export const FILL_PHASES = ["idle", "draft_recovery", "submitting", "ambiguous", "verify_queued", "verifying"] as const;
 export type FillPhase = (typeof FILL_PHASES)[number];
@@ -59,4 +59,18 @@ export const clearManualLease = (jobId: number) => {
 };
 export const dropManualLease = (jobId: number, gateId: string) => {
   if (manualLeaseGate(jobId) === gateId) clearManualLease(jobId);
+};
+
+// Mail a fill opened for this application (codes, verification links), kept across worker rounds until
+// the application is in and it is archived: a code read by an earlier round is archived with the rest.
+const mailKey = (jobId: number) => `fill.mail.${jobId}`;
+const pendingMail = (jobId: number): string[] => JSON.parse(kvGet(mailKey(jobId)) ?? "[]") as string[];
+export const rememberMail = (jobId: number, id: string) => {
+  const ids = pendingMail(jobId);
+  if (!ids.includes(id)) kvSet(mailKey(jobId), JSON.stringify([...ids, id]));
+};
+export const takeMail = (jobId: number) => {
+  const ids = pendingMail(jobId);
+  kvDelete(mailKey(jobId));
+  return ids;
 };

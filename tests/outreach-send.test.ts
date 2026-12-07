@@ -194,7 +194,8 @@ describe("outreach auto-send", () => {
     await sendNext(s, NOW, d);
     await sendNext(s, at(1), d);
     // The second send looked first and found the first bounce; this check finds the second.
-    const found = await checkBounces(s, NOW, d);
+    const { found, complete } = await checkBounces(s, NOW, d);
+    expect(complete).toBe(true);
     expect(found.length).toBe(1);
     expect(found[0]).toContain(b.email);
     expect(s.person(a.id)?.stage).toBe("closed");
@@ -205,7 +206,7 @@ describe("outreach auto-send", () => {
     const listed = seed(s, "public");
     await sendNext(s, at(3), d);
     expect(s.person(listed.id)?.stage).toBe("sent");
-    expect(await checkBounces(s, NOW, d)).toEqual([]);
+    expect(await checkBounces(s, NOW, d)).toEqual({ found: [], complete: true });
   });
 
   const claimed = (s: ReturnType<typeof store>) => s.db.query<{ key: string }, []>("SELECT key FROM kv WHERE key GLOB 'outreach.sending.*'").all();
@@ -506,5 +507,29 @@ describe("outreach auto-send", () => {
     await sendNext(s, NOW, d);
     await sendNext(s, at(1), d);
     expect([s.person(first.id)?.stage, s.person(second.id)?.stage]).toEqual(["sent", "sent"]);
+  });
+
+  it("sends no guessed address while the bounce check could not finish, and says the check failed", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 5 };
+    const s = store();
+    const earlier = seed(s);
+    const { d } = deps(s, ok);
+    await sendNext(s, NOW, d);
+    expect(s.person(earlier.id)?.stage).toBe("sent");
+    const guess = seed(s, "guess");
+    d.findBounce = () => Promise.reject(new Error("Gmail 503"));
+    expect(await checkBounces(s, at(1), d)).toEqual({ found: [], complete: false });
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(guess.id)?.stage).toBe("drafted");
+    // A found address still goes out meanwhile.
+    const listed = seed(s);
+    await sendNext(s, at(2), d);
+    expect(s.person(listed.id)?.stage).toBe("sent");
+    expect(s.person(guess.id)?.stage).toBe("drafted");
+    // Once the check finishes the guess goes out.
+    d.findBounce = () => Promise.resolve(false);
+    expect(await checkBounces(s, at(3), d)).toEqual({ found: [], complete: true });
+    await sendNext(s, at(3), d);
+    expect(s.person(guess.id)?.stage).toBe("sent");
   });
 });

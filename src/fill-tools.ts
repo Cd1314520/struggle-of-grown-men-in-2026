@@ -6,10 +6,11 @@ import { finishPasswordReset, newPassword, normalizeTenantDomain, resolveAccount
 import { config, jobDir, sendsOwnLetter } from "./config";
 import { CAUSE_GUIDE, jobBlockers, recordBlocker, WORKER_CAUSES } from "./blockers";
 import { connectTab } from "./cdp-tab";
+import { companyWords, squash } from "./company-key";
 import type { JobBrowser, SubmitPostRecord } from "./chrome";
 import { db, logEvent, moveJob, notifyJobChange, type Job } from "./db";
 import { errorMessage } from "./errors";
-import { fillPhase, isAmbiguous, isSubmitting, refuseSubmit, resetFillPhase } from "./fill-state";
+import { fillPhase, isAmbiguous, isSubmitting, refuseSubmit, rememberMail, resetFillPhase, takeMail } from "./fill-state";
 import {
   checkpointFrom,
   confirmSubmission,
@@ -39,7 +40,7 @@ import {
   type GateInput,
 } from "./questions";
 import { to } from "./status";
-import { archiveMail, gmailTools } from "./worker-tools";
+import { archiveMail, gmailTools, type ReadMail } from "./worker-tools";
 
 const tenantOf = (domain: string): string | { error: string } => {
   try {
@@ -293,8 +294,12 @@ const askUserFields = {
 export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, HostTool> {
   const { job, session, mailbox, isVerification, jobBrowser } = ctx;
   const { slot } = session;
-  // Mail opened while applying (codes, verification links), archived once the application is in.
-  const opened = new Set<string>();
+  // Mail opened while applying (codes, verification links) is archived once the application is in, but
+  // only mail that names this employer: another posting's mail opened by mistake stays in the inbox.
+  const employer = companyWords(job.company).join(" ");
+  const onRead = (message: ReadMail) => {
+    if (employer && ` ${squash(`${message.from} ${message.subject} ${message.body}`)} `.includes(` ${employer} `)) rememberMail(job.id, message.id);
+  };
   // Where this application's tabs are now (the employer's site may have sent it on to its ATS); none when
   // CDP cannot list them.
   const tabUrls = async () => {
@@ -302,7 +307,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     return tabs.filter(tab => jobBrowser.ownsTarget(tab.id)).map(tab => tab.url);
   };
   const tools: Record<string, HostTool> = {
-    ...gmailTools({ onRead: id => opened.add(id), shouldContinue: () => ownsFill(rt, session) }),
+    ...gmailTools({ onRead, shouldContinue: () => ownsFill(rt, session) }),
     application_tabs: {
       description: "Get actual CDP tab IDs and sanitized navigation URLs owned by this application. Other parked/manual drafts are inaccessible.",
       parameters: schema({}),
@@ -687,7 +692,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         })();
         if (!recorded) return STALE_WORKER;
         notifyJobChange(job.id);
-        if (outcome === "submitted" || outcome === "already_applied") void archiveMail(opened, job.id, "fill");
+        if (outcome === "submitted" || outcome === "already_applied") void archiveMail(takeMail(job.id), job.id, "fill");
         endSession(session, `result reported: ${outcome}`);
         return "Recorded.";
       },

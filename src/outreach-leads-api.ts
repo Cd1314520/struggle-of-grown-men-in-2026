@@ -6,7 +6,7 @@ import * as gmail from "./gmail";
 import { isPersonStage, PERSON_STAGES, type Lead, type OutreachStore, type Person } from "./leads";
 import { followUpsDue, isFresh, todayList } from "./outreach-plan";
 import { leadsStore, outreachSettings, outreachTimeZone } from "./outreach-scout";
-import { unsureSends } from "./outreach-send";
+import { storedDeps, unsureSends, type SentRecord } from "./outreach-send";
 import { dayIn } from "./referral-plan";
 
 const OPEN = new Set<Person["stage"]>(["sent", "followed_up"]);
@@ -91,15 +91,40 @@ export function dropLead(id: number, store: OutreachStore = leadsStore): string 
 export const replyBumps = (people: readonly Person[], from: ReadonlySet<string>): number[] =>
   people.filter(p => OPEN.has(p.stage) && from.has(p.email)).map(p => p.id);
 
-// Searches the connected mailbox, read only, for mail from each person written to. Replies to another
+export interface MailCheck {
+  connected(): boolean;
+  search(query: string, max: number): Promise<{ thread?: string; subject: string; receivedMs?: number }[]>;
+  // The first email the app sent this person, when it sent it (outreach.sent.<id>).
+  sent(id: number): SentRecord | null;
+}
+const mailbox = (): MailCheck => ({ connected: () => gmail.gmailStatus().connected, search: gmail.search, sent: id => storedDeps().sent.get(id) });
+
+// Whether mail from a person answers the email written to them: it came on or after the day that email
+// went out, and is in the thread the app sent it in, or, for an email sent by hand, titled as a reply to
+// it. Mail the person sent before (a newsletter, an earlier exchange) is not a reply.
+const answers =
+  (p: Person, sent: SentRecord | null, tz: string) =>
+  (m: { thread?: string; subject: string; receivedMs?: number }): boolean => {
+    if (!m.receivedMs || dayIn(tz, new Date(m.receivedMs)) < (p.sent_on ?? p.followed_up_on ?? "")) return false;
+    if (sent) return m.thread === sent.threadId;
+    const bare = (t: string) =>
+      t
+        .replace(/^(\s*(re|aw|sv|fwd?)\s*:)+/i, "")
+        .trim()
+        .toLowerCase();
+    return /^\s*re\s*:/i.test(m.subject) && !!bare(p.subject) && bare(m.subject) === bare(p.subject);
+  };
+
+// Searches the connected mailbox, read only, for replies from each person written to. Replies to another
 // address (the owner's school mail) are found only when he forwards them there; otherwise he marks them.
-export async function syncOutreachMail(store: OutreachStore = leadsStore): Promise<{ checked: number; replied: number }> {
-  if (!gmail.gmailStatus().connected) return { checked: 0, replied: 0 };
+// A person the owner moved on meanwhile (closed, say) stays where the owner put them.
+export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: MailCheck = mailbox()): Promise<{ checked: number; replied: number }> {
+  if (!mail.connected()) return { checked: 0, replied: 0 };
+  const tz = outreachTimeZone();
   const open = store.people().filter(p => OPEN.has(p.stage));
   const wrote = new Set<string>();
-  for (const p of open) if ((await gmail.search(`from:${p.email} newer_than:30d`, 1)).length) wrote.add(p.email);
-  const ids = replyBumps(open, wrote);
-  const day = dayIn(outreachTimeZone());
-  for (const id of ids) store.setStage(id, "replied", day);
+  for (const p of open) if ((await mail.search(`from:${p.email} newer_than:30d`, 10)).some(answers(p, mail.sent(p.id), tz))) wrote.add(p.email);
+  const day = dayIn(tz);
+  const ids = replyBumps(open, wrote).filter(id => store.setStage(id, "replied", day, [...OPEN]));
   return { checked: open.length, replied: ids.length };
 }
