@@ -1568,6 +1568,16 @@ ${letter}`),
   assert.equal(must(core.readCheckpoint(1), "SuccessFactors checkpoint").url, "https://career4.successfactors.com/career?company=acme");
   assert.equal((await json({ domain: "career4.successfactors.com?company=acme" }))["password"], "sf-pass");
   assert.equal((await json({ domain: "career4.successfactors.com?company=other" }))["error"], "domain_mismatch");
+  // A later checkpoint on that sign-in page names no company: the tenant stays saved with the application.
+  await call(first, "checkpoint", { ...navigation, url: "https://career4.successfactors.com/career" });
+  assert.equal(must(core.readCheckpoint(1), "later checkpoint").tenant, "career4.successfactors.com?company=acme");
+  assert.equal((await json({ domain: "career4.successfactors.com?company=acme" }))["password"], "sf-pass");
+  assert.equal((await json({ domain: "career4.successfactors.com?company=other" }))["error"], "domain_mismatch");
+  // The browser restarted and the tab was lost: the checkpoint's page is gone, the saved tenant is not.
+  const lost = { ...must(core.readCheckpoint(1), "checkpoint"), tabId: null, url: null };
+  delete lost.tenant;
+  core.recordCheckpoint(1, lost);
+  assert.equal(must(core.readCheckpoint(1), "checkpoint without a page").tenant, "career4.successfactors.com?company=acme");
   // The application is taken from this worker while its tabs are read: no login is handed out.
   onTabs = () => {
     assert.equal(moveJob(1, "filling", to.skipped("taken from the worker"), { quiet: true }), true);

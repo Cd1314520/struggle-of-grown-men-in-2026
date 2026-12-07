@@ -145,6 +145,7 @@ describe("schema migrations", () => {
       "password resets",
       "encrypt passwords",
       "outreach person ids",
+      "password reset email",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();

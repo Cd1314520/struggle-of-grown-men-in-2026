@@ -18,7 +18,7 @@ import { db } from ${JSON.stringify(join(import.meta.dir, "../src/db.ts"))};
 import * as accounts from ${JSON.stringify(join(import.meta.dir, "../src/accounts.ts"))};
 import { decryptPassword, encryptPassword } from ${JSON.stringify(join(import.meta.dir, "../src/account-crypto.ts"))};
 const resolveAccount = (domain, mailbox, allowCreate, rule = {}) => accounts.resolveAccount(domain, mailbox, allowCreate, rule, db);
-const startPasswordReset = (domain, password) => accounts.startPasswordReset(domain, password, db);
+const startPasswordReset = (domain, password, mailbox = "app@example.com") => accounts.startPasswordReset(domain, password, mailbox, db);
 const finishPasswordReset = (domain, candidate, mailbox) => accounts.finishPasswordReset(domain, candidate, mailbox, db);
 // Registers and confirms at once, as when the site accepts the sign-up.
 const register = (domain, mailbox = "app@example.com", rule = {}) => {
@@ -496,7 +496,7 @@ describe("passwords are encrypted at rest", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       old.run("INSERT INTO password_resets (domain, password) VALUES ('a.example', 'plain-reset-1')");
 
-      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords", "outreach person ids"]);
+      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords", "outreach person ids", "password reset email"]);
       const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
       const first = rows().map(r => r.password);
       expect(first.every(isEncrypted)).toBe(true);
@@ -532,7 +532,7 @@ describe("passwords are encrypted at rest", () => {
       const stored = store.query<{ password: string }, []>("SELECT password FROM accounts").get()?.password ?? "";
       expect(isEncrypted(stored)).toBe(true);
       expect(JSON.parse(resolveAccount("reddit.com", "", false, {}, store))).toMatchObject({ existing: true, password: "plain-research-1" });
-      startPasswordReset("reddit.com", "research-reset-2", store);
+      startPasswordReset("reddit.com", "research-reset-2", "r@example.com", store);
       expect(store.query<{ password: string }, []>("SELECT password FROM password_resets").get()?.password).toStartWith("enc1:");
       store.close();
 
@@ -627,11 +627,51 @@ describe("the password key", () => {
     const rows = () => store.query("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
     const before = rows();
     assert.throws(() => resolveAccount("x.com", "", false, {}, store), /no new key is made/i);
-    assert.throws(() => startPasswordReset("x.com", "New-pass-aA1!", store), /no new key is made/i);
+    assert.throws(() => startPasswordReset("x.com", "New-pass-aA1!", "r@example.com", store), /no new key is made/i);
     assert.throws(() => resolveAccount("reddit.com", "r@example.com", true, {}, store), /no new key is made/i);
     assert.deepEqual(rows(), before, "nothing was overwritten");
     assert.ok(!existsSync(secretKeyPath()), "no key was made");
   `).run();
+  });
+
+  // The key file is shared by the job database and the research one: an empty database must not make a new
+  // key while the other one holds passwords saved with the lost key.
+  it("makes no new key for an empty database while the other account database holds ciphertext", () => {
+    keyScenario(`
+    const { Database } = await import("bun:sqlite");
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    const app = new Database(DATA + "/app.db");
+    app.run("CREATE TABLE accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL)");
+    app.run("CREATE TABLE password_resets (domain TEXT PRIMARY KEY, password TEXT NOT NULL, email TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')))");
+    app.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', ?)").run(encryptPassword("Job-login-aA1!", lost));
+    const research = researchAccountStore(DATA + "/research-accounts.db");
+    assert.throws(() => resolveAccount("x.com", "r@example.com", true, {}, research), /app\\.db.*no new key is made/is);
+    assert.throws(() => startPasswordReset("x.com", "New-pass-aA1!", "r@example.com", research), /no new key is made/i);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+    assert.equal(research.query("SELECT COUNT(*) AS n FROM password_resets").get().n, 0);
+
+    // The other way round: the research database holds the ciphertext, the job database is empty.
+    app.run("DELETE FROM accounts");
+    research.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword("Research-aA1!", lost));
+    assert.throws(() => resolveAccount("acme.example", "app@example.com", true, {}, app), /research-accounts\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+  `).run();
+  });
+
+  it.skipIf(!windows)("uses data/accounts.key, never a new key, when the job database holds values saved with it", () => {
+    const legacy = randomBytes(32);
+    const s = keyScenario(`
+    const { Database } = await import("bun:sqlite");
+    const legacy = Buffer.from(${JSON.stringify(legacy.toString("hex"))}, "hex");
+    const app = new Database(DATA + "/app.db");
+    app.run("CREATE TABLE accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL)");
+    app.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', ?)").run(encryptPassword("Job-login-aA1!", legacy));
+    const research = researchAccountStore(DATA + "/research-accounts.db");
+    resolveAccount("x.com", "r@example.com", true, {}, research);
+    assert.equal(accountsKey().toString("hex"), legacy.toString("hex"), "the old key moved into the DPAPI file");
+  `);
+    writeFileSync(join(s.data, "accounts.key"), legacy.toString("base64") + "\n");
+    s.run();
   });
 
   it("never overwrites a stored value the current key cannot read", () => {
@@ -643,11 +683,11 @@ describe("the password key", () => {
       store.query("INSERT INTO password_resets (domain, password) VALUES ('x.com', ?)").run(encryptPassword("Old-pending-aA1!", other));
       const rows = () => store.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
       const before = rows();
-      expect(() => startPasswordReset("x.com", "New-pass-aA1!", store)).toThrow(/Cannot decrypt/);
+      expect(() => startPasswordReset("x.com", "New-pass-aA1!", "r@example.com", store)).toThrow(/Cannot decrypt/);
       expect(rows()).toEqual(before);
 
       store.run("DELETE FROM password_resets");
-      const candidate = startPasswordReset("x.com", "New-pass-aA1!", store);
+      const candidate = startPasswordReset("x.com", "New-pass-aA1!", "r@example.com", store);
       expect(() => finishPasswordReset("x.com", candidate, "r@example.com", store)).toThrow(/Cannot decrypt/);
       expect(rows()[0]).toEqual(before[0]);
       expect(rows()).toHaveLength(2);
@@ -681,8 +721,8 @@ describe("password_reset_done confirms only the candidate its round was given", 
       expect(finish(signUp.candidate)).toMatchObject({ saved: true });
 
       // Round one's reset took effect on the site; round two then started another reset.
-      const one = startPasswordReset("x.com", "Round-one-pass-aA1!", store);
-      const two = startPasswordReset("x.com", "Round-two-pass-aA1!", store);
+      const one = startPasswordReset("x.com", "Round-one-pass-aA1!", "r@example.com", store);
+      const two = startPasswordReset("x.com", "Round-two-pass-aA1!", "r@example.com", store);
       expect(one).not.toBe(two);
       const refused = finish(one);
       expect(refused).toMatchObject({ saved: false, error: "candidate_mismatch" });
@@ -693,13 +733,54 @@ describe("password_reset_done confirms only the candidate its round was given", 
       expect(login()).toBe("Round-two-pass-aA1!");
 
       // A registration with new limits replaces a reset's candidate: the reset's confirmation is refused.
-      const three = startPasswordReset("x.com", "Round-three-long-pass-aA1!", store);
+      const three = startPasswordReset("x.com", "Round-three-long-pass-aA1!", "r@example.com", store);
       const register = JSON.parse(resolveAccount("x.com", "r@example.com", true, { max: 12 }, store)) as { password: string; candidate: string };
       expect(register.password).toHaveLength(12);
       expect(finish(three)).toMatchObject({ saved: false, error: "candidate_mismatch" });
       expect(login()).toBe("Round-two-pass-aA1!");
       expect(finish(register.candidate)).toMatchObject({ saved: true });
       expect(login()).toBe(register.password);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a pending password is bound to the email it was handed out for", () => {
+  it("refuses a first registration's confirmation after the mailbox changed, and saves nothing under the new one", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const finish = (candidate: string, mailbox: string) =>
+      JSON.parse(finishPasswordReset("x.com", candidate, mailbox, store) ?? "null") as Record<string, unknown>;
+    try {
+      const signUp = JSON.parse(resolveAccount("x.com", "old@example.com", true, {}, store)) as { password: string; candidate: string };
+      // RESEARCH_ACCOUNT_EMAIL changed and the server restarted before the sign-up was confirmed.
+      const refused = finish(signUp.candidate, "new@example.com");
+      expect(refused).toMatchObject({ saved: false, error: "email_mismatch" });
+      expect(refused["message"]).toContain("old@example.com");
+      expect(store.query("SELECT 1 FROM accounts").get()).toBeNull();
+      // A registration with the new mailbox gets a password of its own, not the old address's.
+      const again = JSON.parse(resolveAccount("x.com", "new@example.com", true, {}, store)) as { password: string; candidate: string };
+      expect(again.password).not.toBe(signUp.password);
+      expect(finish(signUp.candidate, "old@example.com")).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(finish(again.candidate, "new@example.com")).toEqual({ saved: true, domain: "x.com", email: "new@example.com" });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("saves the confirmation when the mailbox is unchanged", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    try {
+      const signUp = JSON.parse(resolveAccount("x.com", "old@example.com", true, {}, store)) as { candidate: string };
+      expect(JSON.parse(finishPasswordReset("x.com", signUp.candidate, "old@example.com", store) ?? "null")).toEqual({
+        saved: true,
+        domain: "x.com",
+        email: "old@example.com",
+      });
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });
@@ -717,7 +798,7 @@ describe("upgrade backups", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       writeFileSync(backupPath(path, 15), "SQLite format 3\0 cut short");
       const applied = migrate(old);
-      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords", "outreach person ids"]);
+      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords", "outreach person ids", "password reset email"]);
       const backup = connectDatabase(backupPath(path, 15), "readonly");
       expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
       backup.close();

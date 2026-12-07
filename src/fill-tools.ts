@@ -408,10 +408,11 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const domain = arg.str(args, "domain");
         const tenant = tenantOf(domain);
         if (typeof tenant !== "string") return tenant.error;
-        // Only the login of this application's own site, never another employer's: its posting, its tabs, or
-        // its last checkpoint.
+        // Only the login of this application's own site, never another employer's: its posting, its tabs, its
+        // last checkpoint, or the tenant saved with it (a later page may drop SuccessFactors' company=).
         const tabs = await tabUrls();
-        const own = [job.url, ...(session.checkpoint.url ? [session.checkpoint.url] : []), ...tabs];
+        const { url: checkpointUrl, tenant: savedTenant } = session.checkpoint;
+        const own = [job.url, ...(checkpointUrl ? [checkpointUrl] : []), ...(savedTenant ? [savedTenant] : []), ...tabs];
         if (!ownsFill(rt, session)) throw new Error("stale fill worker");
         if (!own.some(url => tenantOf(url) === tenant))
           return JSON.stringify({
@@ -449,7 +450,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const domain = tenantOf(arg.str(args, "domain"));
         if (typeof domain !== "string") return domain.error;
         const password = newPassword({ ...(min ? { min } : {}), ...(max ? { max } : {}) });
-        const candidate = startPasswordReset(domain, password, db);
+        const candidate = startPasswordReset(domain, password, mailbox, db);
         logEvent("auto", `Password reset started for ${domain}`, job.id, "fill");
         return JSON.stringify({ email: mailbox, password, candidate, saved: false });
       },
@@ -474,8 +475,9 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const result = JSON.parse(saved) as { saved?: unknown; error?: unknown };
         if (result.saved !== true) {
           logEvent("error", `Password reset not saved for ${domain}: ${saved}`, job.id, "fill");
-          // Another round's candidate: its own message says what to do, and retrying it cannot help.
-          if (result.error === "candidate_mismatch") return saved;
+          // Another round's candidate, or one handed out for another mailbox: its own message says what to do,
+          // and retrying it cannot help.
+          if (result.error === "candidate_mismatch" || result.error === "email_mismatch") return saved;
           // The site may already have the new password: it stays pending, so the save can be tried again.
           return `ERROR: the new password was not saved: ${saved}. It is kept as pending: call password_reset_done again to retry.`;
         }
