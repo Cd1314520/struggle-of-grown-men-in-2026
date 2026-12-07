@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config, PROFILE, publicUrl } from "./config";
-import { kvDelete, kvGet, kvSet } from "./db";
+import { db, kvDelete, kvGet, kvSet } from "./db";
 import { bodyText, header, type Part } from "./gmail-message";
 
 export { bodyText, header };
@@ -91,15 +91,16 @@ async function tokenRequest(params: Record<string, string>) {
 export async function exchangeCode(code: string, state: string | null) {
   checkOAuthState(state);
   const t = await tokenRequest({ code, grant_type: "authorization_code", redirect_uri: redirectUri() });
-  if (t.refresh_token) kvSet("gmail.refresh", t.refresh_token);
-  kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
-  const profile = (await call("/profile")) as { emailAddress: string };
-  if (config.mailbox && profile.emailAddress.toLowerCase() !== config.mailbox.toLowerCase()) {
-    kvSet("gmail.refresh", "");
-    kvSet("gmail.access", "null");
+  // Check who signed in with the new token before storing anything: a wrong account or a failed
+  // lookup leaves the working connection as it was, and tokens and address change together.
+  const profile = (await call("/profile", undefined, t.access_token)) as { emailAddress: string };
+  if (config.mailbox && profile.emailAddress.toLowerCase() !== config.mailbox.toLowerCase())
     throw new Error(`Signed in as ${profile.emailAddress}, but the application mailbox is ${config.mailbox}. Sign in with that account.`);
-  }
-  kvSet("gmail.address", profile.emailAddress);
+  db.transaction(() => {
+    if (t.refresh_token) kvSet("gmail.refresh", t.refresh_token);
+    kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    kvSet("gmail.address", profile.emailAddress);
+  })();
 }
 
 export const gmailStatus = () => ({ connected: !!kvGet("gmail.refresh"), address: kvGet("gmail.address") });

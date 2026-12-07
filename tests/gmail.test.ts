@@ -97,3 +97,74 @@ describe("the Gmail sign-in", () => {
     expect(kvGet("gmail.refresh")).toBeNull();
   });
 });
+
+describe("reconnecting Gmail", () => {
+  const clientFile = join(PROFILE, "gmail-client.json");
+  const oldAccess = JSON.stringify({ token: "old-access", exp: Date.now() + 3_600_000 });
+  const real = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = real;
+    rmSync(clientFile, { force: true });
+    for (const key of ["gmail.oauth.state", "gmail.refresh", "gmail.access"]) kvDelete(key);
+  });
+  const connected = () => {
+    config.mailbox = "owner@example.com";
+    kvSet("gmail.refresh", "old-refresh");
+    kvSet("gmail.access", oldAccess);
+    kvSet("gmail.address", "owner@example.com");
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "client-1", client_secret: "secret-1" } }));
+    return new URL(authUrl()).searchParams.get("state") ?? "";
+  };
+  const google = (profile: () => Response) => {
+    const tokens: (string | null)[] = [];
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token"))
+          return Promise.resolve(Response.json({ access_token: "new-access", expires_in: 3600, refresh_token: "new-refresh" }));
+        tokens.push(new Headers(init?.headers).get("authorization"));
+        return Promise.resolve(profile());
+      },
+      { preconnect: real.preconnect },
+    );
+    return tokens;
+  };
+  const reconnect = async (state: string) => {
+    try {
+      await exchangeCode("code-1", state);
+      return "";
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  const unchanged = () => {
+    expect(kvGet("gmail.refresh")).toBe("old-refresh");
+    expect(kvGet("gmail.access")).toBe(oldAccess);
+    expect(kvGet("gmail.address")).toBe("owner@example.com");
+  };
+
+  it("keeps the working connection when the new sign-in is another mailbox", async () => {
+    const state = connected();
+    const tokens = google(() => Response.json({ emailAddress: "other@example.com" }));
+    expect(await reconnect(state)).toContain("Signed in as other@example.com");
+    expect(tokens).toEqual(["Bearer new-access"]);
+    unchanged();
+  });
+
+  it("keeps the working connection when the profile lookup fails", async () => {
+    const state = connected();
+    google(() => Response.json({ error: { message: "backend error" } }, { status: 500 }));
+    expect(await reconnect(state)).toContain("Gmail API 500");
+    unchanged();
+  });
+
+  it("stores the new tokens and address together once the mailbox matches", async () => {
+    const state = connected();
+    const tokens = google(() => Response.json({ emailAddress: "Owner@example.com" }));
+    expect(await reconnect(state)).toBe("");
+    expect(tokens).toEqual(["Bearer new-access"]);
+    expect(kvGet("gmail.refresh")).toBe("new-refresh");
+    expect((JSON.parse(kvGet("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+    expect(kvGet("gmail.address")).toBe("Owner@example.com");
+  });
+});
