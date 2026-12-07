@@ -6,7 +6,7 @@
 // counts as sent, so nobody gets the same email twice; a refused one is not tried again. Before each send the
 // mailbox is searched for bounces of the last week's emails: a bounced address is closed, and after
 // GUESS_BOUNCE_LIMIT guessed addresses bounce within 30 days no more guesses go out, since bounces are what
-// get a sender's mail marked as spam. Each send is first claimed in the database, with a delivery token
+// get a sender's mail marked as spam; while that search fails, no guess goes out either. Each send is first claimed in the database, with a delivery token
 // the email carries in its headers, and no claim is taken while another is open or within SEND_GAP_MS of
 // the last one's claim or end, so at most one email is on its way at a time and they go out 15 minutes
 // apart. A claim another run left behind is an email whose outcome never reached the database: it is
@@ -173,8 +173,9 @@ export function guessesLeft(people: readonly Person[], now: Date, deps: Pick<Sen
 }
 
 // Searches the mailbox for bounces of the emails the app sent in the last week, and closes each address
-// that bounced. What it found, for the log; a failed search is left for the next call.
-export async function checkBounces(store: OutreachStore, now: Date, deps: SendDeps): Promise<string[]> {
+// that bounced. What it found, for the log, and whether every search went through: a failed search is
+// left for the next call, and until one finishes no guessed address is written to.
+export async function checkBounces(store: OutreachStore, now: Date, deps: SendDeps): Promise<{ found: string[]; complete: boolean }> {
   const since = dayIn(outreachTimeZone(), new Date(now.getTime() - 7 * DAY_MS));
   const recent = store
     .people()
@@ -184,7 +185,7 @@ export async function checkBounces(store: OutreachStore, now: Date, deps: SendDe
     try {
       if (!(await deps.findBounce(person.email))) continue;
     } catch {
-      return found;
+      return { found, complete: false };
     }
     deps.bounced.add(person.id, now.toISOString());
     store.setStage(person.id, "closed", dayIn(outreachTimeZone(), now));
@@ -196,7 +197,7 @@ export async function checkBounces(store: OutreachStore, now: Date, deps: SendDe
     logEvent("error", what);
     found.push(what);
   }
-  return found;
+  return { found, complete: true };
 }
 
 // Weekdays, 8:00 to 17:59, in the owner's time zone.
@@ -207,21 +208,24 @@ export function sendingHours(now: Date, timeZone: string): boolean {
   return !["Sat", "Sun"].includes(weekday) && hour >= 8 && hour < 18;
 }
 
-// The next email to send: a follow-up that fell due, else the day's first draft it may send.
+// The next email to send: a follow-up that fell due, else the day's first draft it may send. With
+// `guesses` false (the bounce check did not finish) no guessed address the owner has not checked.
 export function nextToSend(
   store: OutreachStore,
   now: Date,
   deps: Pick<SendDeps, "sent" | "refused" | "bounced" | "claims">,
+  { guesses: guessing = true } = {},
 ): { person: Person; followUp: boolean } | null {
   const s = outreachSettings();
   const tz = outreachTimeZone();
   const people = store.people();
   const claimed = new Set(deps.claims.open().map(c => c.person));
+  const unchecked = (p: Person) => !guessing && p.email_source === "guess" && p.promoted !== 1;
   const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(
-    p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id) && !claimed.has(p.id),
+    p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id) && !claimed.has(p.id) && !unchecked(p),
   );
   if (followUp) return { person: followUp, followUp: true };
-  const guesses = guessesLeft(people, now, deps);
+  const guesses = guessing ? guessesLeft(people, now, deps) : 0;
   const first = todayList(people, store.leads(), s.perDay, now, tz, s.resuggestDays, guesses > 0).find(
     p => (p.email_source !== "guess" || p.promoted === 1 || guesses > 0) && !deps.refused.has(p.id) && !claimed.has(p.id),
   );
@@ -287,8 +291,8 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   if (deps.claims.open().length || (last && now.getTime() - Date.parse(last) < SEND_GAP_MS)) return null;
   // Bounces are looked for only when there is something to send.
   if (!nextToSend(store, now, deps)) return null;
-  await checkBounces(store, now, deps);
-  const next = nextToSend(store, now, deps);
+  const { complete } = await checkBounces(store, now, deps);
+  const next = nextToSend(store, now, deps, { guesses: complete });
   if (!next) return null;
   const { person, followUp } = next;
   const lead = store.lead(person.lead_id);

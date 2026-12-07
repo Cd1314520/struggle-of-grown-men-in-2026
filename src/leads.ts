@@ -74,7 +74,7 @@ const SET_STAGE = `
     followed_up_on = CASE WHEN ?2 = 'followed_up_on' THEN ?3 ELSE followed_up_on END,
     replied_on = CASE WHEN ?2 = 'replied_on' THEN ?3 ELSE replied_on END,
     updated_at = datetime('now')
-  WHERE id = ?4`;
+  WHERE id = ?4 AND (?5 IS NULL OR stage IN (SELECT value FROM json_each(?5)))`;
 
 export function outreachStore(db: Database) {
   const lead = (id: number) => db.query<Lead, [number]>("SELECT * FROM outreach_leads WHERE id = ?").get(id);
@@ -143,8 +143,10 @@ export function outreachStore(db: Database) {
       return db.query<Person, [number]>("SELECT * FROM outreach_people WHERE lead_id = ? ORDER BY id").all(leadId);
     },
 
-    setStage(id: number, stage: PersonStage, day: string) {
-      db.query(SET_STAGE).run(stage, DAY_OF[stage] ?? "", day, id);
+    // With `from`, only a person still at one of those stages moves: a check that read the database
+    // before the owner changed it does not undo the change. Whether the person moved.
+    setStage(id: number, stage: PersonStage, day: string, from?: readonly PersonStage[]): boolean {
+      return db.query(SET_STAGE).run(stage, DAY_OF[stage] ?? "", day, id, from ? JSON.stringify(from) : null).changes > 0;
     },
     setFollowUp(id: number, body: string) {
       db.query("UPDATE outreach_people SET followup_body = ?, updated_at = datetime('now') WHERE id = ?").run(body, id);

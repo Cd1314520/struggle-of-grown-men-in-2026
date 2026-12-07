@@ -108,4 +108,52 @@ describe("outreach page state", () => {
     s.setStage(seed(s).person.id, "sent", DAY);
     expect(await syncOutreachMail(s)).toEqual({ checked: 0, replied: 0 });
   });
+
+  // A mailbox holding `mail` from each address, newest first, as the sync searches it.
+  const mailbox = (
+    mail: Record<string, { thread?: string; subject: string; receivedMs?: number }[]>,
+    sent: Record<number, string> = {},
+    onSearch = () => {},
+  ) => ({
+    connected: () => true,
+    search: (query: string) => {
+      onSearch();
+      return Promise.resolve(mail[/^from:(\S+)/.exec(query)?.[1] ?? ""] ?? []);
+    },
+    sent: (id: number) => (sent[id] ? { threadId: sent[id], messageId: "<m@example.com>" } : null),
+  });
+  const before = Date.parse("2026-11-16T18:00:00Z"),
+    after = Date.parse("2026-11-19T18:00:00Z");
+
+  it("counts as a reply only mail after the outreach that answers it", async () => {
+    const s = store();
+    const [a, b, c, d] = [seed(s).person, seed(s).person, seed(s).person, seed(s).person];
+    for (const p of [a, b, c, d]) s.setStage(p.id, "sent", DAY);
+    const mail = mailbox(
+      {
+        // Wrote before the outreach, in another thread: not a reply.
+        [a.email]: [{ thread: "old", subject: "Newsletter", receivedMs: before }],
+        // Answered in the thread the app sent.
+        [b.email]: [{ thread: "tb", subject: "Re: Hi", receivedMs: after }],
+        // Sent by hand (no thread on record): an earlier email is not a reply, a Re: after it is.
+        [c.email]: [{ subject: "Re: Hi", receivedMs: before }],
+        [d.email]: [
+          { subject: "Hello again", receivedMs: after },
+          { subject: "RE: Hi", receivedMs: after },
+        ],
+      },
+      { [a.id]: "ta", [b.id]: "tb" },
+    );
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 4, replied: 2 });
+    expect([a, b, c, d].map(p => s.person(p.id)?.stage)).toEqual(["sent", "replied", "sent", "replied"]);
+  });
+
+  it("leaves a person the owner closed while the mail check ran", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = mailbox({ [p.email]: [{ thread: "t1", subject: "Re: hi", receivedMs: after }] }, { [p.id]: "t1" }, () => s.setStage(p.id, "closed", DAY));
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+    expect(s.person(p.id)?.stage).toBe("closed");
+  });
 });

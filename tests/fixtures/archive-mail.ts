@@ -19,7 +19,7 @@ const { db } = await import("../../src/db");
 const { archiveMail, gmailTools } = await import("../../src/worker-tools");
 
 const opened = new Set<string>();
-const tools = gmailTools({ onRead: id => opened.add(id) });
+const tools = gmailTools({ onRead: message => opened.add(message.id) });
 const read = tools["gmail_read"];
 const wait = tools["wait_for_email_code"];
 assert(read && wait);

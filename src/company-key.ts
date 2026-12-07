@@ -27,8 +27,10 @@ export const squash = (t: string) =>
     .replace(/[^a-z0-9+#]+/g, " ")
     .trim();
 
-export const companyKey = (company: string) =>
+// The words that name the employer: "Acme Robotics, Inc." is "acme robotics".
+export const companyWords = (company: string) =>
   squash(company)
     .split(" ")
-    .filter(w => w && !COMPANY_NOISE.has(w))
-    .join("") || squash(company).replace(/ /g, "");
+    .filter(w => w && !COMPANY_NOISE.has(w));
+
+export const companyKey = (company: string) => companyWords(company).join("") || squash(company).replace(/ /g, "");
