@@ -328,7 +328,7 @@ export function sameRoleJobs(job: Pick<Job, "id" | "company" | "company_key" | "
 }
 export const dedupeKey = (company: string, title: string) => `${companyKey(company)}|${titleTokens(title).join(" ")}`;
 
-const jaccard = (a: Set<string>, b: Set<string>) => {
+const jaccard = (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
   let both = 0;
   for (const x of a) if (b.has(x)) both++;
   return both / (a.size + b.size - both || 1);
@@ -352,16 +352,43 @@ type Twinnable = Pick<Job, "company" | "title" | "description">;
 interface Prepared {
   title: string;
   description: string | null;
-  tokens: Set<string>;
+  tokens: ReadonlySet<string>;
   key: string;
   text?: Set<string>;
 }
+// A title's words and term, kept by the title itself: rows are read fresh for every posting, and an
+// employer with thousands of jobs would otherwise have every title split again each time. The words
+// are shared between rows and never changed. The memo is emptied when it holds TITLE_MEMO_MAX titles.
+export interface TitleWords {
+  tokens: ReadonlySet<string>;
+  key: string;
+  term: string | null;
+}
+export const TITLE_MEMO_MAX = 50_000;
+const titleMemo = new Map<string, TitleWords>();
+let titleMemoMisses = 0;
+export function titleWords(title: string): TitleWords {
+  const hit = titleMemo.get(title);
+  if (hit) return hit;
+  if (titleMemo.size >= TITLE_MEMO_MAX) titleMemo.clear();
+  titleMemoMisses++;
+  const tokens = new Set(titleTokens(title));
+  const words: TitleWords = { tokens, key: [...tokens].join(" "), term: termOf(title) };
+  titleMemo.set(title, words);
+  return words;
+}
+// For tests: how many titles the memo holds and how many it has worked out, and emptying it.
+export const titleMemoStats = () => ({ size: titleMemo.size, misses: titleMemoMisses });
+export const clearTitleMemo = () => {
+  titleMemo.clear();
+};
+
 const prepared = new WeakMap<Twinnable, Prepared>();
 function prepare(j: Twinnable): Prepared {
   const hit = prepared.get(j);
   if (hit?.title === j.title && hit.description === j.description) return hit;
-  const tokens = new Set(titleTokens(j.title));
-  const p: Prepared = { title: j.title, description: j.description, tokens, key: [...tokens].join(" ") };
+  const { tokens, key } = titleWords(j.title);
+  const p: Prepared = { title: j.title, description: j.description, tokens, key };
   prepared.set(j, p);
   return p;
 }
@@ -394,7 +421,7 @@ function descriptionOf(j: Twinnable): string | null {
 export const UNTITLED = "(untitled posting)";
 export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
   if (j.title === UNTITLED) return null;
-  const term = termOf(j.title);
+  const term = titleWords(j.title).term;
   const pool = candidates ?? lightJobsOf(companyKey(j.company));
   if (!pool.length) return null;
   const mine = prepare(j);
@@ -403,7 +430,7 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
   const found = (c: Job) => (candidates ? c : (getJob(c.id) ?? c));
   for (const c of pool) {
     if (c.title === UNTITLED) continue;
-    const theirTerm = term && termOf(c.title);
+    const theirTerm = term && titleWords(c.title).term;
     if (theirTerm && theirTerm !== term) continue;
     const theirs = prepare(c).tokens;
     if (prepare(c).key === mine.key) return found(c);

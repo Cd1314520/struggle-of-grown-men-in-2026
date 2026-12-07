@@ -30,6 +30,31 @@ function feedError(key: string, err: unknown) {
   logEvent("error", `feed ${key}: ${errorMessage(err)}`);
 }
 
+type Postings = Awaited<ReturnType<typeof fetchCompany>>;
+// Saves a source's postings, letting requests through every `sliceMs` of work: one board's postings
+// could otherwise hold the server for minutes. Returns how many were new. The pause is a setImmediate,
+// which serves waiting requests and timers: on Windows Bun.sleep(0) waits for the timer tick, about 30 ms.
+// Batches are saved one at a time, in the order they come in, while sources are still read side by
+// side. A batch that fails leaves the ones after it to run, and its caller hears of the failure.
+let saving: Promise<unknown> = Promise.resolve();
+export function savePostings(postings: Postings, sliceMs = 20) {
+  const turn = saving.then(() => saveBatch(postings, sliceMs));
+  saving = turn.catch(() => {});
+  return turn;
+}
+async function saveBatch(postings: Postings, sliceMs: number) {
+  let n = 0;
+  let since = performance.now();
+  for (const p of postings) {
+    if (performance.now() - since > sliceMs) {
+      await new Promise(resolve => setImmediate(resolve));
+      since = performance.now();
+    }
+    if (p.url && p.title && p.company && insertJob(p)) n++;
+  }
+  return n;
+}
+
 // Reads every source. Cheap when nothing changed: known postings are ignored and duplicates folded,
 // so agents only run for postings never seen before.
 export async function scanSources(run: RunWorker, opts: { discover?: boolean } = {}) {
@@ -41,9 +66,8 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
   }
   let added = 0;
   const from: string[] = [];
-  const take = (label: string, postings: Awaited<ReturnType<typeof fetchCompany>>) => {
-    let n = 0;
-    for (const p of postings) if (p.url && p.title && p.company && insertJob(p)) n++;
+  const take = async (label: string, postings: Postings) => {
+    const n = await savePostings(postings);
     if (n) from.push(`${label} ${n}`);
     added += n;
   };
@@ -56,7 +80,7 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
       for (let group; (group = queue.shift());)
         for (const company of group) {
           try {
-            take(company.name, await fetchCompany(company));
+            await take(company.name, await fetchCompany(company));
           } catch (err) {
             feedError(`${company.ats}/${company.slug}`, err);
           }
@@ -67,7 +91,7 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
     if (!due(`last.feed.${name}`, config.feeds?.[name]?.minutes ?? 0)) continue;
     kvSet(`last.feed.${name}`, new Date().toISOString());
     try {
-      take(name, await fetchFeed(name));
+      await take(name, await fetchFeed(name));
     } catch (err) {
       feedError(name, err);
     }
@@ -76,7 +100,7 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
     if (!due(`last.board.${name}`, boardMinutes(name))) continue;
     kvSet(`last.board.${name}`, new Date().toISOString());
     try {
-      take(name, await fetchBoard(name));
+      await take(name, await fetchBoard(name));
     } catch (err) {
       feedError(name, err);
     }
