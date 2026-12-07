@@ -724,6 +724,9 @@ export function encryptStoredPasswords(db: Database) {
   for (const row of resets) setReset.run(encryptPassword(row.password, key), row.domain);
 }
 
+// The email a pending password was handed out for (accounts.ts startPasswordReset); NULL on older rows.
+const addResetEmail = (db: Database) => db.run("ALTER TABLE password_resets ADD COLUMN email TEXT");
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
   { version: 2, name: "status history", up: statusHistory },
@@ -743,6 +746,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 16, name: "password resets", up: db => db.run(PASSWORD_RESETS_TABLE) },
   { version: 17, name: "encrypt passwords", up: encryptStoredPasswords },
   { version: 18, name: "outreach person ids", up: outreachPersonIds },
+  { version: 19, name: "password reset email", up: addResetEmail },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these
@@ -759,6 +763,7 @@ export const RESEARCH_ACCOUNTS_MIGRATIONS: readonly Migration[] = [
     },
   },
   { version: 2, name: "encrypt passwords", up: encryptStoredPasswords },
+  { version: 3, name: "password reset email", up: addResetEmail },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

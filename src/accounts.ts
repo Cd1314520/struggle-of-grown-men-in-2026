@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { accountsKey, decryptPassword, ENCRYPTED_PREFIX, encryptPassword, isEncrypted } from "./account-crypto";
+import { existsSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { accountsKey, decryptPassword, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
 import { connectDatabase, migrate, plainBackupWarning, plainPasswordBackup, RESEARCH_ACCOUNTS_MIGRATIONS } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
@@ -129,22 +131,66 @@ const breaksRule = (password: string, rule: PasswordRule) =>
   (rule.min !== undefined && password.length < rule.min) || (rule.max !== undefined && password.length > rule.max);
 
 // `store` is the job database (src/db.ts) or the research one (researchAccountStore); this module never
-// opens either itself, so the research tools load without the job database. Passwords go in and come out
+// opens either itself to work on (only read-only, below, to see whether a new key may be made), so the
+// research tools load without the job database. Passwords go in and come out
 // in the clear here; the tables hold them encrypted (account-crypto.ts).
 
-// A new key may be made only while the database holds no encrypted value: one that does needs its own key,
-// and a key made in its place could not read those values and would end up replacing them.
+// A new key may be made only while no account database holds an encrypted value: one that does needs its own
+// key, and a key made in its place could not read those values and would end up replacing them. The job and
+// research databases share the key file, so the other one in the same folder counts too; one that cannot be
+// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
+const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
+const CIPHERTEXT_QUERIES = {
+  accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
+  password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
+} as const;
+const holdsCiphertext = (db: Database) =>
+  db
+    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
+    .all()
+    .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
+
+function otherDatabaseWithCiphertext(store: Database): string | undefined {
+  if (!store.filename || store.filename === ":memory:") return undefined;
+  const own = resolve(store.filename);
+  for (const name of ACCOUNT_DATABASES) {
+    const path = join(dirname(own), name);
+    if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
+    try {
+      const other = connectDatabase(path, "readonly");
+      try {
+        if (holdsCiphertext(other)) return path;
+      } finally {
+        other.close();
+      }
+    } catch {
+      return path;
+    }
+  }
+  return undefined;
+}
+
 const keyFor = (store: Database) =>
   accountsKey({
-    create: !store
-      .query("SELECT 1 FROM accounts WHERE password LIKE ? UNION ALL SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1")
-      .get(`${ENCRYPTED_PREFIX}%`, `${ENCRYPTED_PREFIX}%`),
+    create: () => {
+      if (holdsCiphertext(store)) return false;
+      const other = otherDatabaseWithCiphertext(store);
+      if (other)
+        throw new Error(
+          `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
+        );
+      return true;
+    },
   });
 const reveal = (stored: string, domain: string, store: Database) => (isEncrypted(stored) ? decryptPassword(stored, domain, keyFor(store)) : stored);
 
 // Names one handed-out password, so password_reset_done saves the one its own round was given and never a
 // later round's. Derived, not stored: the same password handed out again (an interrupted sign-up) keeps it.
 export const candidateOf = (domain: string, password: string) => createHash("sha256").update(`${domain}\n${password}`).digest("hex").slice(0, 16);
+
+// The email a login for `domain` is saved under: the stored one, or for a first registration the mailbox.
+const loginEmail = (domain: string, mailbox: string, store: Database) =>
+  store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(domain)?.email ?? mailbox.trim();
 
 function saveLogin(domain: string, mailbox: string, password: string, store: Database): string {
   const existing = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(domain);
@@ -159,24 +205,35 @@ function saveLogin(domain: string, mailbox: string, password: string, store: Dat
 
 // A password handed out by reset_password or a registration is kept in `password_resets` until
 // password_reset_done: the site may already have taken it when the process restarts, and then it is the only
-// way back into the account. Returns the candidate the round confirms with.
-export function startPasswordReset(domain: string, password: string, store: Database): string {
+// way back into the account. The row keeps the email it was handed out for, so a sign-up made with one
+// mailbox is never saved under another. Returns the candidate the round confirms with.
+export function startPasswordReset(domain: string, password: string, mailbox: string, store: Database): string {
   const old = store.query<{ password: string }, [string]>("SELECT password FROM password_resets WHERE domain = ?").get(domain);
   if (old) reveal(old.password, domain, store); // never replace a value the current key cannot read
   store
     .query(
-      "INSERT INTO password_resets (domain, password) VALUES (?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password, started_at = datetime('now')",
+      "INSERT INTO password_resets (domain, password, email) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password, email = excluded.email, started_at = datetime('now')",
     )
-    .run(domain, encryptPassword(password, keyFor(store)));
+    .run(domain, encryptPassword(password, keyFor(store)), loginEmail(domain, mailbox, store));
   return candidateOf(domain, password);
 }
 
 function pendingReset(domain: string, store: Database) {
-  const row = store.query<{ password: string; started_at: string }, [string]>("SELECT password, started_at FROM password_resets WHERE domain = ?").get(domain);
+  const row = store
+    .query<{ password: string; email: string | null; started_at: string }, [string]>("SELECT password, email, started_at FROM password_resets WHERE domain = ?")
+    .get(domain);
   if (!row) return undefined;
   const password = reveal(row.password, domain, store);
-  return { password, candidate: candidateOf(domain, password), started_at: row.started_at };
+  return { password, email: row.email, candidate: candidateOf(domain, password), started_at: row.started_at };
 }
+
+// The email a pending password was handed out for, when the login would now be saved under another (the
+// mailbox changed before the site confirmed it); null for a row kept before emails were, or one handed out
+// with no mailbox.
+const movedEmail = (pending: { email: string | null }, domain: string, mailbox: string, store: Database) => {
+  const now = loginEmail(domain, mailbox, store);
+  return pending.email && now && pending.email.toLowerCase() !== now.toLowerCase() ? pending.email : null;
+};
 
 // Makes the pending password the site's login, when it is the candidate the caller's round was given;
 // null when nothing is pending for the domain.
@@ -191,6 +248,13 @@ export function finishPasswordReset(domain: string, candidate: string, mailbox: 
           error: "candidate_mismatch",
           message:
             "This candidate is no longer the pending password: a later reset_password or registration replaced it. Nothing was saved. If the site took this round's password, sign in with it and run reset_password again so the stored login matches the site; get_account shows the current pending_password and pending_candidate.",
+        });
+      const moved = movedEmail(pending, domain, mailbox, store);
+      if (moved)
+        return JSON.stringify({
+          saved: false,
+          error: "email_mismatch",
+          message: `This password was handed out for ${moved}, but the login would now be saved under ${loginEmail(domain, mailbox, store)}: the mailbox changed before the site confirmed it. Nothing was saved. A sign-up or reset made with ${moved} is not that address's login; register or reset again with the current mailbox.`,
         });
       const result = saveLogin(domain, mailbox, pending.password, store);
       if ((JSON.parse(result) as { saved: boolean }).saved) store.query("DELETE FROM password_resets WHERE domain = ?").run(domain);
@@ -213,12 +277,14 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
 };
 
 // A password to register with: a pending one that fits the rule is handed out again, so an interrupted
-// sign-up finishes with the same password; otherwise a new one replaces it.
-function registration(domain: string, rule: PasswordRule, store: Database) {
+// sign-up finishes with the same password; otherwise (it breaks the rule, or was for another email) a new one
+// replaces it.
+function registration(domain: string, mailbox: string, rule: PasswordRule, store: Database) {
   const pending = pendingReset(domain, store);
-  if (pending && !breaksRule(pending.password, rule)) return { password: pending.password, candidate: pending.candidate };
+  if (pending && !breaksRule(pending.password, rule) && !movedEmail(pending, domain, mailbox, store))
+    return { password: pending.password, candidate: pending.candidate };
   const password = newPassword(rule);
-  return { password, candidate: startPasswordReset(domain, password, store) };
+  return { password, candidate: startPasswordReset(domain, password, mailbox, store) };
 }
 
 export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule, store: Database): string {
@@ -242,7 +308,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   if (existingRow && allowCreate && breaksRule(existingRow.password, rule)) {
     return JSON.stringify({
       email: existingRow.email,
-      ...registration(key, rule, store),
+      ...registration(key, mailbox, rule, store),
       existing: false,
       saved: false,
       replaced:
@@ -279,7 +345,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   // leave credentials that look like an account.
   return JSON.stringify({
     email: cleanMailbox,
-    ...registration(key, rule, store),
+    ...registration(key, mailbox, rule, store),
     existing: false,
     saved: false,
     note: "Register with these. They become the stored login once the site confirms the new account (it says so, or signing in with them works): then call password_reset_done with this candidate. If the sign-up fails, do not call it.",
