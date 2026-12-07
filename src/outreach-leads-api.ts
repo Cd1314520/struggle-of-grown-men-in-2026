@@ -68,7 +68,7 @@ export function changePerson(
   }
   if (b["unsure"] !== undefined) {
     if (b["unsure"] !== "sent" && b["unsure"] !== "not_sent") return "unsure must be sent or not_sent";
-    const claim = unsure.answer(person);
+    const claim = unsure.answer(person, now);
     if (typeof claim === "string") return claim;
     if (b["unsure"] === "sent") store.setStage(id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(claim.at)));
   }
@@ -97,22 +97,36 @@ export interface MailCheck {
   // The first email the app sent this person, when it sent it (outreach.sent.<id>).
   sent(id: number): SentRecord | null;
 }
-const mailbox = (): MailCheck => ({ connected: () => gmail.gmailStatus().connected, search: gmail.search, sent: id => storedDeps().sent.get(id) });
+// Up to `max` messages, across Gmail's pages of 25.
+const searchPages = async (query: string, max: number) => {
+  const out: Awaited<ReturnType<typeof gmail.search>> = [];
+  let page: string | undefined;
+  do {
+    const r = await gmail.searchPage(query, max - out.length, page);
+    out.push(...r.messages);
+    page = r.next ?? undefined;
+  } while (page && out.length < max);
+  return out;
+};
+const mailbox = (): MailCheck => ({ connected: () => gmail.gmailStatus().connected, search: searchPages, sent: id => storedDeps().sent.get(id) });
 
 // Whether mail from a person answers the email written to them: it came on or after the day that email
-// went out, and is in the thread the app sent it in, or, for an email sent by hand, titled as a reply to
-// it. Mail the person sent before (a newsletter, an earlier exchange) is not a reply.
+// went out (after the moment the app sent it, when it did), and is in the thread the app sent it in or
+// titled as a reply to it. Mail the person sent before (a newsletter, an earlier exchange) is not a reply.
 const answers =
-  (p: Person, sent: SentRecord | null, tz: string) =>
+  (p: Person, sent: SentRecord | null, tz: string, threads: ReadonlySet<string> = new Set()) =>
   (m: { thread?: string; subject: string; receivedMs?: number }): boolean => {
     if (!m.receivedMs || dayIn(tz, new Date(m.receivedMs)) < (p.sent_on ?? p.followed_up_on ?? "")) return false;
-    if (sent) return m.thread === sent.threadId;
+    if (sent?.at && m.receivedMs < Date.parse(sent.at)) return false;
+    if (sent && m.thread === sent.threadId) return true;
+    // In a thread the app started with someone else, it answers that email, whatever its title.
+    if (m.thread && threads.has(m.thread)) return false;
     const bare = (t: string) =>
       t
         .replace(/^(\s*(re|aw|sv|fwd?)\s*:)+/i, "")
         .trim()
         .toLowerCase();
-    return /^\s*re\s*:/i.test(m.subject) && !!bare(p.subject) && bare(m.subject) === bare(p.subject);
+    return /^\s*(re|aw)\s*:/i.test(m.subject) && !!bare(p.subject) && bare(m.subject) === bare(p.subject);
   };
 
 // Searches the connected mailbox, read only, for replies from each person written to. Replies to another
@@ -122,9 +136,11 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
   if (!mail.connected()) return { checked: 0, replied: 0 };
   const tz = outreachTimeZone();
   const open = store.people().filter(p => OPEN.has(p.stage));
-  const wrote = new Set<string>();
-  for (const p of open) if ((await mail.search(`from:${p.email} newer_than:30d`, 10)).some(answers(p, mail.sent(p.id), tz))) wrote.add(p.email);
+  // Each person answered on their own: two outreach records to one address are not both replied to.
+  const wrote: number[] = [];
+  const threads = new Set(open.flatMap(p => mail.sent(p.id)?.threadId ?? []));
+  for (const p of open) if ((await mail.search(`from:${p.email} newer_than:30d`, 100)).some(answers(p, mail.sent(p.id), tz, threads))) wrote.push(p.id);
   const day = dayIn(tz);
-  const ids = replyBumps(open, wrote).filter(id => store.setStage(id, "replied", day, [...OPEN]));
+  const ids = wrote.filter(id => store.setStage(id, "replied", day, [...OPEN]));
   return { checked: open.length, replied: ids.length };
 }

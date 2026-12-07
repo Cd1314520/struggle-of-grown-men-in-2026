@@ -42,7 +42,9 @@ const WRITE_TIMEOUT_MS = 60_000;
 async function request<T>(path: string, send?: { method: string; body?: unknown; raw?: boolean; quiet?: boolean }): Promise<T> {
   const init: RequestInit | undefined = send && {
     method: send.method,
-    ...(send.raw ? { body: send.body as BodyInit } : { headers: { "content-type": "application/json" }, body: JSON.stringify(send.body ?? {}) }),
+    ...(send.raw
+      ? { body: send.body as NonNullable<RequestInit["body"]> }
+      : { headers: { "content-type": "application/json" }, body: JSON.stringify(send.body ?? {}) }),
     // A change that gets no answer must not wait forever: the page keeps its buttons locked until it
     // returns, so later clicks did nothing at all. Uploads may take longer and are left to the browser.
     ...(send.raw ? {} : { signal: AbortSignal.timeout(WRITE_TIMEOUT_MS) }),
@@ -52,7 +54,8 @@ async function request<T>(path: string, send?: { method: string; body?: unknown;
       toast.error(
         err instanceof DOMException && err.name === "TimeoutError"
           ? "The app didn't answer in time. Reload to see whether it went through."
-          : "Can't reach the app. Nothing was changed.",
+          : // The app may have taken the change and only its answer was lost.
+            "Lost touch with the app. Reload to see whether it went through.",
       );
     throw err;
   });

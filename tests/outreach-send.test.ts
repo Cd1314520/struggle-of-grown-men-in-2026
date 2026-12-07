@@ -107,7 +107,7 @@ describe("outreach auto-send", () => {
     expect(calls).toEqual([{ to: found.email, subject: found.subject, text: found.body, delivery: expect.stringMatching(/^outreach-[0-9a-f-]+$/) as string }]);
     expect(s.person(found.id)?.stage).toBe("sent");
     expect(s.person(found.id)?.sent_on).toBe(DAY);
-    expect(sent.get(found.id)).toEqual({ threadId: "t1", messageId: "<abc@mail.gmail.com>" });
+    expect(sent.get(found.id)).toEqual({ threadId: "t1", messageId: "<abc@mail.gmail.com>", at: expect.any(String) as string });
     expect(s.person(guess.id)?.stage).toBe("drafted");
     expect(await sendNext(s, at(1), d)).toBeNull();
   });
@@ -170,6 +170,31 @@ describe("outreach auto-send", () => {
     expect(await sendNext(s2, at(1), refusing.d)).toBeNull();
     expect(refusing.calls.length).toBe(1);
   });
+  it("does not let a refused draft hold the day's last place", () => {
+    config.outreach = { ...config.outreach, perDay: 1 };
+    const s = store();
+    const [top, next] = [seed(s), seed(s)];
+    const { d } = deps(s, ok);
+    d.refused.add(top.id);
+    expect(nextToSend(s, NOW, d)?.person.id).toBe(next.id);
+  });
+
+  it("does not wait the send gap after a send Gmail refused", async () => {
+    const s = store();
+    const [bad, good] = [seed(s), seed(s)];
+    let first = true;
+    const { d, calls } = deps(s, m => {
+      if (first) {
+        first = false;
+        return Promise.reject(new GmailSendError("Gmail send rejected (400)", false));
+      }
+      return ok(m);
+    });
+    expect(await sendNext(s, NOW, d)).toContain("could not send");
+    expect(await sendNext(s, new Date(NOW.getTime() + 60_000), d)).toContain("sent the first email");
+    expect(calls.map(c => c.to)).toEqual([bad.email, good.email]);
+  });
+
   it("sends guessed addresses up to guessedPerDay a day", async () => {
     config.outreach = { ...config.outreach, guessedPerDay: 1 };
     const s = store();
@@ -414,6 +439,19 @@ describe("outreach auto-send", () => {
       await sendNext(s, new Date(found.getTime() + 15 * 60_000 + 2000), after);
       expect(calls.map(m => m.to)).toEqual([other.email]);
     }
+  });
+
+  it("paces the next send from when the owner answered for a claim another run left open", async () => {
+    const s = store();
+    const person = seed(s);
+    await crashMidSend(s);
+    seed(s);
+    // Gmail may have taken the leftover email just before the owner said it was sent.
+    const answered = new Date(NOW.getTime() + 14 * 60_000);
+    expect(changePerson(person.id, { unsure: "sent" }, s, answered, unsureSends(s.db, "after-restart"))).toBeNull();
+    const { after, calls } = restart(s, []);
+    expect(await sendNext(s, new Date(NOW.getTime() + 16 * 60_000), after)).toBeNull();
+    expect(calls).toEqual([]);
   });
 
   it("does not delete a stale draft while its email may have gone out", async () => {

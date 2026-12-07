@@ -81,7 +81,10 @@ export function addStep(job: Pick<Job, "id" | "status">, step: NewStep): { id: n
           .get(job.id, step.message_id ?? "", step.kind);
         return { id: existing?.id ?? 0, added: false };
       }
-      if (job.status === "submitted" && !moveJob(job.id, "submitted", to.outcome("interview", title), { quiet: true })) return { id: inserted.id, added: true };
+      // A reminder the owner adds for themselves is not the employer moving the application on.
+      const ownNote = step.source === "user" && step.kind === "other";
+      if (job.status === "submitted" && !ownNote && !moveJob(job.id, "submitted", to.outcome("interview", title), { quiet: true }))
+        return { id: inserted.id, added: true };
       return { id: inserted.id, added: true };
     })
     .immediate();
