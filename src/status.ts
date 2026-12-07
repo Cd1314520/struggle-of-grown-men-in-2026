@@ -56,7 +56,7 @@ export const TRANSITIONS: Readonly<Record<Status, readonly Status[]>> = {
   offer: ["submitted", "interview", "rejected_by_company", "withdrawn"],
   rejected_by_company: ["submitted", "interview", "offer", "withdrawn"],
   withdrawn: ["submitted", "interview", "offer", "rejected_by_company"],
-  held: ["found", "locating", "triaged", "awaiting_approval", "rejected", "submitted"],
+  held: ["found", "locating", "triaged", "awaiting_approval", "needs_manual", "rejected", "submitted"],
   skipped: ["found", "locating", "triaged", "awaiting_approval", "held", "rejected", "submitted"],
   rejected: ["locating", "triaged", "awaiting_approval", "submitted"],
   failed: ["locating", "triaged", "awaiting_approval", "needs_manual", "held", "rejected", "submitted"],

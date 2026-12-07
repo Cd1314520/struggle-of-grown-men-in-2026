@@ -336,6 +336,41 @@ if (scenario === "hold-submitting-resume") {
   assert.equal(openGate(1).kind, "submission_ambiguous");
   process.exit(0);
 }
+// Before hold was refused during the final click, an application could be held with the click
+// authorized and its worker stopped: status held, phase still submitting.
+if (scenario === "restart-held-setup") {
+  addJob(1);
+  const frozen = resume.freezeResume(1);
+  moveJob(1, "approved", to.filling());
+  updateJob(1, { resume_sha: frozen.sha, resume_frozen_at: new Date().toISOString() });
+  core.recordCheckpoint(1, {
+    version: 1,
+    slot: 0,
+    tabId: "draft-tab",
+    url: navigation.url,
+    step: "Requisition 1",
+    notes: "Existing draft",
+    resumeSha: frozen.sha,
+    savedAt: new Date().toISOString(),
+  });
+  authorizeSubmit(1);
+  db.run("UPDATE jobs SET status = 'held', hold_reason = 'user', note = 'held by you' WHERE id = 1");
+  process.exit(0);
+}
+if (scenario === "restart-held-resume") {
+  scheduler.start();
+  await Bun.sleep(100);
+  assert.equal(jobRow(1).status, "needs_manual", "an application held after the final click is shown as unclear, not as held");
+  assert.equal(fillPhase(1), "ambiguous");
+  assert.equal(openGate(1).kind, "submission_ambiguous");
+  assert.equal(core.readCheckpoint(1)?.tabId, "draft-tab");
+  assert.deepEqual(
+    workers.map(worker => worker.options.jobId),
+    [],
+    "nothing fills it again on its own",
+  );
+  process.exit(0);
+}
 
 if (scenario === "restart-verify-setup") {
   for (const id of [1, 2]) {

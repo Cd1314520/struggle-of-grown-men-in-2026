@@ -865,6 +865,26 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("keeps the employer link a folded-away job found while the sweep was paused", () => {
+    scenario(`
+    job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", status: "triaged" });
+    job(2, { company: "Acme", title: "Data Engineer", source: "indeed", url: "https://www.indeed.com/viewjob?jk=2", status: "found" });
+
+    // Pauses come before the employer and before each row. Job 1 is kept and job 2 will fold into it;
+    // before job 2 is decided on, the app finds the employer's own form for it.
+    const sweep = store.dedupeSweep(-1);
+    sweep.next();
+    sweep.next();
+    sweep.next();
+    store.applyThrough(store.getJob(2), "https://boards.example/acme/de", "greenhouse", null);
+    for (const _ of sweep);
+
+    assert.equal(store.getJob(2), null);
+    assert.deepEqual([store.getJob(1).url, store.getJob(1).source], ["https://boards.example/acme/de", "greenhouse"]);
+    assert.deepEqual(store.jobSources(1).map(s => s.url).sort(), ["https://www.indeed.com/viewjob?jk=2", "https://www.linkedin.com/jobs/view/1"]);
+  `);
+  });
+
   it("folds a duplicate whose listing is the better one to apply through", () => {
     scenario(`
     job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", status: "triaged" });

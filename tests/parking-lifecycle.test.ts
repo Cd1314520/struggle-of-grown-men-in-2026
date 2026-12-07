@@ -65,6 +65,8 @@ describe("durable parking lifecycle", () => {
   it("preserves open/answered gates across process restart and quarantines the final-submit marker", () => runScenarios(["restart-setup", "restart-resume"]));
   it("refuses hold and reject while the final submission is under way, and a restart shows it as unclear", () =>
     runScenarios(["hold-submitting-setup", "hold-submitting-resume"]));
+  it("shows an application held after its final click before the upgrade as unclear after a restart", () =>
+    runScenarios(["restart-held-setup", "restart-held-resume"]));
   it("keeps a queued verification across a restart and returns an interrupted one to ambiguity", () =>
     runScenarios(["restart-verify-setup", "restart-verify-resume"]));
   it("does not retry a newer handoff because of a blocker recorded for an older gate", () => runScenarios(["stale-blocker"]));

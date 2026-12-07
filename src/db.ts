@@ -601,8 +601,10 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
         .all()
         .map(g => g.company_key);
   const isChanged = (r: Job) => !swept || changed.has(r.id);
-  type State = Pick<Job, "status" | "resume_sha" | "resume_frozen_at" | "fill_checkpoint" | "submitted_at">;
-  const stateOf = db.query<State, [number]>("SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at FROM jobs WHERE id = ?");
+  type State = Pick<Job, "status" | "resume_sha" | "resume_frozen_at" | "fill_checkpoint" | "submitted_at" | "url" | "source" | "location">;
+  const stateOf = db.query<State, [number]>(
+    "SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at, url, source, location FROM jobs WHERE id = ?",
+  );
   let merged = 0;
   // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
   let since = performance.now();
@@ -636,10 +638,11 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
             const into = getJob(twin.id);
             if (!current || foldRank(current.status) === 9 || started || !into) return { started };
             const description = descriptionOf(r);
-            // Gone before the fold, which may make its URL the one the twin applies through.
+            // Gone before the fold, which may make its URL the one the twin applies through. Its listing as
+            // it is now: the app may have found the employer's own form for it during the pause.
             moveSources(r.id, twin.id);
             deleteJob(r.id);
-            fold(into, r.url, r.source, r.location, description);
+            fold(into, current.url, current.source, current.location, description);
             return null;
           })
           .immediate();

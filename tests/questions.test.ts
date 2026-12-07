@@ -583,6 +583,47 @@ describe("durable questions", () => {
   `);
   });
 
+  it("never settles an unclear submission with a receipt that leaves out the year while the company has the role for another year", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    job(1, "Acme, Inc.", "Software Engineer Intern Summer 2027");
+    job(2, "Acme, Inc.", "Software Engineer Intern Summer 2028");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    // The 2028 posting's receipt, titled without the year.
+    const receipt = { messageId: "msg-2", requisitionId: "", jobTitle: "Software Engineer Intern" };
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /more than one posting/);
+    assert.equal(getOpenGate(1).kind, "submission_ambiguous", "still waiting for a person to confirm");
+    assert.equal(getJob(1).status, "needs_manual");
+
+    confirmSubmittedByMail(1, { ...receipt, messageId: "msg-1", jobTitle: "Software Engineer Intern - Summer 2027" }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
+  it("never settles an unclear submission by title alone when another listing of the role was folded into it", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    // A same-titled posting for another requisition, folded into job 1 as another listing of it.
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/acme/jobs/200', 1, 'greenhouse', 'Austin, TX')");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    const receipt = { messageId: "msg-2", requisitionId: "REQ-200", jobTitle: "Software Engineer Intern" };
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /no recorded requisition id/);
+    assert.equal(getOpenGate(1).kind, "submission_ambiguous", "still waiting for a person to confirm");
+    assert.equal(getJob(1).status, "needs_manual");
+
+    // With the requisition id on record only the receipt naming it settles the application.
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /another posting/);
+    confirmSubmittedByMail(1, { ...receipt, messageId: "msg-1", requisitionId: "REQ-100" }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
   it("never requeues or settles an unclear submission on evidence matched by title alone when the company has a same-titled posting", () => {
     scenario(`
     job(1, "Acme, Inc.", "Software Engineer Intern");
