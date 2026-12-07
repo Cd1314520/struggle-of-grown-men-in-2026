@@ -844,6 +844,27 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("never moves the kept job onto another listing when its application starts while the sweep is paused", () => {
+    scenario(`
+    job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", location: "Berlin", status: "triaged" });
+    job(2, { company: "Acme", title: "Data Engineer", source: "greenhouse", url: "https://boards.example/acme/de", location: "Austin, TX", status: "found" });
+
+    // Pauses come before the employer and before each row. Job 1 is kept and job 2 would fold into it
+    // with the better listing; before job 2 is decided on, the app starts filling job 1 and saves a checkpoint.
+    const sweep = store.dedupeSweep(-1);
+    sweep.next();
+    sweep.next();
+    sweep.next();
+    db.run("UPDATE jobs SET status = 'filling', resume_frozen_at = datetime('now'), fill_checkpoint = '{}' WHERE id = 1");
+    for (const _ of sweep);
+
+    const kept = store.getJob(1);
+    assert.deepEqual([kept.url, kept.source, kept.location, kept.status], ["https://www.linkedin.com/jobs/view/1", "linkedin", "Berlin", "filling"]);
+    assert.equal(kept.fill_checkpoint, "{}");
+    assert.ok(!store.jobSources(1).some(s => s.url === "https://www.linkedin.com/jobs/view/1"), "its own listing is still the one applied through");
+  `);
+  });
+
   it("folds a duplicate whose listing is the better one to apply through", () => {
     scenario(`
     job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", status: "triaged" });

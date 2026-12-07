@@ -310,6 +310,22 @@ export function titleTokens(title: string) {
     .flatMap(w => (TITLE_SYNONYMS[w] ?? w).split(" "));
   return [...new Set(words.filter(w => w && !TITLE_STOP.has(w)))].sort();
 }
+// Two titles name the same role: the same words, and no two different terms ("Summer 2027" vs "Summer 2028").
+export function sameRole(a: string, b: string) {
+  const [ta, tb] = [termOf(a), termOf(b)];
+  return titleTokens(a).join(" ") === titleTokens(b).join(" ") && !(ta && tb && ta !== tb);
+}
+// Other jobs at this job's employer whose title names the same role, whatever their status.
+export function sameRoleJobs(job: Pick<Job, "id" | "company" | "company_key" | "title">): Pick<Job, "id" | "title">[] {
+  const key = job.company_key ?? companyKey(job.company);
+  return db
+    .query<Pick<Job, "id" | "company" | "company_key" | "title">, [number, string]>(
+      "SELECT id, company, company_key, title FROM jobs WHERE id != ? AND (company_key = ? OR company_key IS NULL)",
+    )
+    .all(job.id, key)
+    .filter(r => (r.company_key ?? companyKey(r.company)) === key && sameRole(r.title, job.title))
+    .map(({ id, title }) => ({ id, title }));
+}
 export const dedupeKey = (company: string, title: string) => `${companyKey(company)}|${titleTokens(title).join(" ")}`;
 
 const jaccard = (a: Set<string>, b: Set<string>) => {
@@ -606,25 +622,36 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
         since = performance.now();
       }
       const twin = foldRank(r.status) === 9 ? null : findTwin(r, isChanged(r) ? kept : keptChanged);
-      // Between pauses the app keeps working, so a row may have moved on since it was read: decide on it as it is now.
-      const current = twin && stateOf.get(r.id);
-      // An application already started (frozen resume, checkpoint, submission) is never folded away,
-      // whatever its status: keep both and say so once on the started one.
-      const started = !!current && applicationStarted(current);
-      if (!twin || !current || foldRank(current.status) === 9 || started || !stateOf.get(twin.id)) {
+      // Between pauses the app keeps working, so both rows may have moved on since they were read: decide
+      // on them as they are now, and fold into the kept row as it is now (fold leaves the listing of a job
+      // whose application has started alone), reading and writing in one transaction.
+      const decided =
+        twin &&
+        db
+          .transaction(() => {
+            const current = stateOf.get(r.id);
+            // An application already started (frozen resume, checkpoint, submission) is never folded away,
+            // whatever its status: keep both and say so once on the started one.
+            const started = !!current && applicationStarted(current);
+            const into = getJob(twin.id);
+            if (!current || foldRank(current.status) === 9 || started || !into) return { started };
+            const description = descriptionOf(r);
+            // Gone before the fold, which may make its URL the one the twin applies through.
+            moveSources(r.id, twin.id);
+            deleteJob(r.id);
+            fold(into, r.url, r.source, r.location, description);
+            return null;
+          })
+          .immediate();
+      if (!twin || decided) {
         kept.push(r);
         if (isChanged(r)) keptChanged.push(r);
-        if (twin && started) {
+        if (twin && decided?.started) {
           const note = `Kept apart from duplicate #${twin.id}: an application was already started here`;
           if (!db.query("SELECT 1 FROM events WHERE job_id = ? AND message = ?").get(r.id, note)) logEvent("system", note, r.id);
         }
         continue;
       }
-      const description = descriptionOf(r);
-      // Gone before the fold, which may make its URL the one the twin applies through.
-      moveSources(r.id, twin.id);
-      deleteJob(r.id);
-      fold(twin, r.url, r.source, r.location, description);
       merged++;
     }
   }

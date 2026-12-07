@@ -559,6 +559,53 @@ describe("durable questions", () => {
   `);
   });
 
+  it("never settles an unclear submission by title alone while the company has another posting with the same title", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    // No requisition id was captured for either application: only the title could tell them apart.
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    job(2, "Acme Inc", "Software Engineer Intern (Remote)");
+    job(3, "Acme, Inc.", "Data Science Intern");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    const receipt = { messageId: "msg-2", requisitionId: "REQ-200", jobTitle: "Software Engineer Intern" };
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /more than one posting/);
+    assert.equal(getOpenGate(1).kind, "submission_ambiguous", "still waiting for a person to confirm");
+    assert.equal(isSubmitting(1), true);
+    assert.equal(getJob(1).status, "needs_manual");
+
+    // With the requisition id on record the same receipt names this posting exactly.
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "REQ-100" });
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /another posting/);
+    confirmSubmittedByMail(1, { ...receipt, messageId: "msg-1", requisitionId: "REQ-100" }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
+  it("never requeues or settles an unclear submission on evidence matched by title alone when the company has a same-titled posting", () => {
+    scenario(`
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    job(2, "Acme, Inc.", "Software Engineer Intern");
+    authorizeSubmit(1); markAmbiguous(1); queueVerification(1); beginAttempt(1);
+    const draft = { notes: "Portal shows a draft for the Software Engineer Intern", requisitionId: "REQ-200", jobTitle: "Software Engineer Intern", checkpoint, source: "portal", status: "draft" };
+    assert.throws(() => resolveAmbiguityWithEvidence(1, "not_submitted", draft), /more than one posting/);
+    assert.throws(
+      () => resolveAmbiguityWithEvidence(1, "submitted", { ...draft, source: "confirmation_email", status: "submitted", messageId: "msg-2" }),
+      /more than one posting/,
+    );
+    assert.equal(getJob(1).status, "filling");
+    assert.equal(isSubmitting(1), true, "still waiting for a person to confirm");
+    assert.equal(isVerifying(1), true);
+
+    // A different term is a different opening, so the title still settles it.
+    db.query("UPDATE jobs SET title = 'Software Engineer Intern Summer 2028' WHERE id = 2").run();
+    db.query("UPDATE jobs SET title = 'Software Engineer Intern Summer 2027' WHERE id = 1").run();
+    resolveAmbiguityWithEvidence(1, "not_submitted", { ...draft, jobTitle: "Software Engineer Intern, Summer 2027" });
+    assert.equal(isSubmitting(1), false);
+  `);
+  });
+
   it("lets the mailbox tracker settle an unclear submission only with a receipt naming this posting", () => {
     scenario(`
     const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
@@ -724,14 +771,14 @@ describe("durable questions", () => {
     assert.equal(isVerifying(1), false);
     assert.equal(isRecovering(1), true);
 
-    job(2);
+    job(2, "Acme, Inc.", "Test Engineer");
     recordCheckpoint(2, checkpoint);
     authorizeSubmit(2); markAmbiguous(2); queueVerification(2); beginAttempt(2);
 
     resolveAmbiguityWithEvidence(2, "submitted", {
       notes: "Confirmed submission on portal",
       requisitionId: "REQ-200",
-      jobTitle: "Engineer",
+      jobTitle: "Test Engineer",
       source: "portal",
       status: "submitted",
       checkpoint,

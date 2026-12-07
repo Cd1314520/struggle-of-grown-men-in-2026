@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, termOf, titleTokens, writeJob, type Job } from "./db";
+import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, sameRole, sameRoleJobs, writeJob, type Job } from "./db";
 import {
   clearManualLease,
   confirmNotSubmitted,
@@ -808,9 +808,11 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
     return `the evidence names requisition '${reqId}', but this application is requisition '${recorded}', so it is about another posting.`;
   const title = evidence.jobTitle.trim();
   if (!title) return "job_title, the role as the page or email names it, is required.";
-  const [seen, ours] = [termOf(title), termOf(job.title)];
-  if (titleTokens(title).join(" ") !== titleTokens(job.title).join(" ") || (seen && ours && seen !== ours))
-    return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
+  if (!sameRole(title, job.title)) return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
+  // Without a recorded requisition id the title is all that ties evidence to this application, and it
+  // cannot tell apart two postings of the same role at this employer.
+  if (!recorded && sameRoleJobs(job).length)
+    return `this application has no recorded requisition id and the company has more than one posting titled '${job.title}', so the evidence cannot show which posting it is about.`;
   return null;
 }
 
