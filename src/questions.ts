@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, termOf, titleTokens, writeJob, type Job } from "./db";
+import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, sameRole, sameRoleJobs, writeJob, type Job } from "./db";
 import {
   clearManualLease,
   confirmNotSubmitted,
@@ -43,6 +43,9 @@ export interface FillCheckpoint {
   // The posting's requisition or job id as the page showed it before the final click, so a later
   // verification can tell this application's receipt from another posting's at the same company.
   requisitionId?: string;
+  // The employer on a shared ATS host whose tenant is a query parameter (SuccessFactors' company=), as
+  // accounts.ts normalizeTenantDomain names it: kept once a page showed it, since later pages may drop it.
+  tenant?: string;
 }
 export interface Gate {
   id: string;
@@ -219,6 +222,7 @@ function isCheckpoint(value: unknown): value is FillCheckpoint {
     typeof v.step === "string" &&
     typeof v.notes === "string" &&
     (v.requisitionId === undefined || typeof v.requisitionId === "string") &&
+    (v.tenant === undefined || typeof v.tenant === "string") &&
     typeof v.savedAt === "string" &&
     Number.isFinite(Date.parse(v.savedAt))
   );
@@ -227,23 +231,25 @@ function validateCheckpoint(value: unknown, job: Pick<Job, "resume_sha">): asser
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
-// The requisition id kept with the stored checkpoint, read without validating the rest of it.
-function storedRequisitionId(job: Job): string | undefined {
+// The requisition id or tenant kept with the stored checkpoint, read without validating the rest of it.
+function storedField(job: Job, field: "requisitionId" | "tenant"): string | undefined {
   try {
-    const id: unknown = job.fill_checkpoint ? (JSON.parse(job.fill_checkpoint) as { requisitionId?: unknown }).requisitionId : undefined;
-    return typeof id === "string" && id.trim() ? id : undefined;
+    const value: unknown = job.fill_checkpoint ? (JSON.parse(job.fill_checkpoint) as Record<string, unknown>)[field] : undefined;
+    return typeof value === "string" && value.trim() ? value : undefined;
   } catch {
     return undefined;
   }
 }
 // Every checkpoint write goes through here. A later checkpoint keeps the requisition id recorded
-// before the final click unless it names one itself, so parking or verifying never erases it.
+// before the final click, and the tenant, unless it names one itself, so parking, verifying or a lost tab
+// never erases them.
 function writeCheckpoint(job: Job, checkpoint: FillCheckpoint) {
   validateCheckpoint(checkpoint, job);
   // Select declared fields only; never persist arbitrary worker tool arguments.
   const { version, slot, tabId, url, step, notes, resumeSha, savedAt } = checkpoint;
-  const requisitionId = checkpoint.requisitionId?.trim() ? checkpoint.requisitionId : storedRequisitionId(job);
-  writeJob(job.id, { fill_checkpoint: JSON.stringify({ version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId }) });
+  const requisitionId = checkpoint.requisitionId?.trim() ? checkpoint.requisitionId : storedField(job, "requisitionId");
+  const tenant = checkpoint.tenant?.trim() ? checkpoint.tenant : storedField(job, "tenant");
+  writeJob(job.id, { fill_checkpoint: JSON.stringify({ version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId, tenant }) });
 }
 export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): void {
   db.transaction(() => {
@@ -808,9 +814,11 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
     return `the evidence names requisition '${reqId}', but this application is requisition '${recorded}', so it is about another posting.`;
   const title = evidence.jobTitle.trim();
   if (!title) return "job_title, the role as the page or email names it, is required.";
-  const [seen, ours] = [termOf(title), termOf(job.title)];
-  if (titleTokens(title).join(" ") !== titleTokens(job.title).join(" ") || (seen && ours && seen !== ours))
-    return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
+  if (!sameRole(title, job.title)) return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
+  // Without a recorded requisition id the title is all that ties evidence to this application, and it
+  // cannot tell apart two postings of the same role at this employer.
+  if (!recorded && sameRoleJobs(job).length)
+    return `this application has no recorded requisition id and the company has more than one posting titled '${job.title}', so the evidence cannot show which posting it is about.`;
   return null;
 }
 

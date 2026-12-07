@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 const mockMessages = [];
 const markedRead = [];
+const archived = [];
 await mock.module(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))}, () => ({
   gmailStatus: () => ({ connected: true, address: "candidate@example.com" }),
   applicationMailbox: () => "candidate@example.com",
@@ -24,6 +25,7 @@ await mock.module(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))}, (
     return m;
   },
   markRead: async (id) => { markedRead.push(id); },
+  archive: async (id) => { archived.push(id); },
 }));
 
 const { db, getJob, moveJob, updateJob } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
@@ -87,8 +89,11 @@ function makeContext(id, opts = {}) {
       },
     },
   };
-  const tools = fillTools(rt, { job: getJob(id), session, mailbox: "candidate@example.com", isVerification: !!opts.isVerification, jobBrowser });
-  return { tools, session, jobBrowser, liveTabs, clearedOrigins };
+  const ctx = { job: getJob(id), session, mailbox: "candidate@example.com", isVerification: !!opts.isVerification, jobBrowser };
+  const tools = fillTools(rt, ctx);
+  // A later worker round on the same application: the earlier round's tools (and memory) are gone.
+  const nextRound = () => fillTools(rt, ctx);
+  return { tools, session, jobBrowser, liveTabs, clearedOrigins, nextRound };
 }
 
 ${body}
@@ -190,6 +195,22 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
+  it("allows the hCaptcha skip only when the page being filled is on Lever, not another tab of the application", () => {
+    runScenario(`
+      const { tools: t1, jobBrowser: b1, liveTabs: tabs1 } = makeContext(1);
+      b1.admitTarget("tab-lever-1");
+      tabs1.push({ id: "tab-lever-1", title: "Lever", url: "https://jobs.lever.co/acme/0b1c2d3e/apply", ws: "" });
+      const refused = await t1.skip_application.handler({ requires: "hcaptcha", note: "Three drag puzzles rejected" });
+      assert.match(refused, /only for a form on jobs.lever.co/);
+      assert.equal(getJob(1).status, "filling");
+
+      const { tools: t2, liveTabs: tabs2 } = makeContext(2);
+      tabs2[0].url = "https://jobs.lever.co/acme/0b1c2d3e/apply";
+      assert.match(await t2.skip_application.handler({ requires: "hcaptcha", note: "Three drag puzzles rejected" }), /skipped/);
+      assert.equal(getJob(2).status, "skipped");
+    `);
+  });
+
   it("wait_for_email_code ignores stale messages from earlier jobs and marks fresh code read", () => {
     runScenario(`
       const { tools } = makeContext(1);
@@ -205,4 +226,25 @@ describe("fill resilience tools and guards", () => {
       assert.deepEqual(markedRead, ["new-adp"]);
     `);
   });
+
+  it("archives on submit only the mail tied to this application, including codes read by an earlier round", () => {
+    runScenario(`
+      const { tools: round1, nextRound } = makeContext(1);
+      const now = Date.now();
+      mockMessages.push(
+        { id: "code-1", thread: "t1", from: "no-reply@ats.example", subject: "Your Acme 1 verification code", date: "d", receivedMs: now + 100, unread: true, body: "Code 123456" },
+        { id: "other-job", thread: "t2", from: "no-reply@globex.example", subject: "Globex: confirm your email", date: "d", receivedMs: now - 60_000, unread: true, body: "Confirm your Globex account" },
+        { id: "link-1", thread: "t3", from: "no-reply@ats.example", subject: "Confirm your email", date: "d", receivedMs: now - 30_000, unread: true, body: "Thanks for applying to Acme 1. Confirm here." },
+      );
+      const code = JSON.parse(await round1.wait_for_email_code.handler({ query: "from:ats.example", since_ms: now, timeout_seconds: 5 }));
+      assert.equal(code.message.id, "code-1");
+
+      const round2 = nextRound();
+      await round2.gmail_read.handler({ id: "other-job" });
+      await round2.gmail_read.handler({ id: "link-1" });
+      assert.equal(await round2.report_result.handler({ outcome: "submitted", note: "Confirmation page shown" }), "Recorded.");
+      await Bun.sleep(50);
+      assert.deepEqual(archived.sort(), ["code-1", "link-1"], "the other employer's mail stays in the inbox; the earlier round's code is archived");
+    `);
+  }, 30_000);
 });

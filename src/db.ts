@@ -310,9 +310,25 @@ export function titleTokens(title: string) {
     .flatMap(w => (TITLE_SYNONYMS[w] ?? w).split(" "));
   return [...new Set(words.filter(w => w && !TITLE_STOP.has(w)))].sort();
 }
+// Two titles name the same role: the same words, and no two different terms ("Summer 2027" vs "Summer 2028").
+export function sameRole(a: string, b: string) {
+  const [ta, tb] = [termOf(a), termOf(b)];
+  return titleTokens(a).join(" ") === titleTokens(b).join(" ") && !(ta && tb && ta !== tb);
+}
+// Other jobs at this job's employer whose title names the same role, whatever their status.
+export function sameRoleJobs(job: Pick<Job, "id" | "company" | "company_key" | "title">): Pick<Job, "id" | "title">[] {
+  const key = job.company_key ?? companyKey(job.company);
+  return db
+    .query<Pick<Job, "id" | "company" | "company_key" | "title">, [number, string]>(
+      "SELECT id, company, company_key, title FROM jobs WHERE id != ? AND (company_key = ? OR company_key IS NULL)",
+    )
+    .all(job.id, key)
+    .filter(r => (r.company_key ?? companyKey(r.company)) === key && sameRole(r.title, job.title))
+    .map(({ id, title }) => ({ id, title }));
+}
 export const dedupeKey = (company: string, title: string) => `${companyKey(company)}|${titleTokens(title).join(" ")}`;
 
-const jaccard = (a: Set<string>, b: Set<string>) => {
+const jaccard = (a: ReadonlySet<string>, b: ReadonlySet<string>) => {
   let both = 0;
   for (const x of a) if (b.has(x)) both++;
   return both / (a.size + b.size - both || 1);
@@ -336,16 +352,43 @@ type Twinnable = Pick<Job, "company" | "title" | "description">;
 interface Prepared {
   title: string;
   description: string | null;
-  tokens: Set<string>;
+  tokens: ReadonlySet<string>;
   key: string;
   text?: Set<string>;
 }
+// A title's words and term, kept by the title itself: rows are read fresh for every posting, and an
+// employer with thousands of jobs would otherwise have every title split again each time. The words
+// are shared between rows and never changed. The memo is emptied when it holds TITLE_MEMO_MAX titles.
+export interface TitleWords {
+  tokens: ReadonlySet<string>;
+  key: string;
+  term: string | null;
+}
+export const TITLE_MEMO_MAX = 50_000;
+const titleMemo = new Map<string, TitleWords>();
+let titleMemoMisses = 0;
+export function titleWords(title: string): TitleWords {
+  const hit = titleMemo.get(title);
+  if (hit) return hit;
+  if (titleMemo.size >= TITLE_MEMO_MAX) titleMemo.clear();
+  titleMemoMisses++;
+  const tokens = new Set(titleTokens(title));
+  const words: TitleWords = { tokens, key: [...tokens].join(" "), term: termOf(title) };
+  titleMemo.set(title, words);
+  return words;
+}
+// For tests: how many titles the memo holds and how many it has worked out, and emptying it.
+export const titleMemoStats = () => ({ size: titleMemo.size, misses: titleMemoMisses });
+export const clearTitleMemo = () => {
+  titleMemo.clear();
+};
+
 const prepared = new WeakMap<Twinnable, Prepared>();
 function prepare(j: Twinnable): Prepared {
   const hit = prepared.get(j);
   if (hit?.title === j.title && hit.description === j.description) return hit;
-  const tokens = new Set(titleTokens(j.title));
-  const p: Prepared = { title: j.title, description: j.description, tokens, key: [...tokens].join(" ") };
+  const { tokens, key } = titleWords(j.title);
+  const p: Prepared = { title: j.title, description: j.description, tokens, key };
   prepared.set(j, p);
   return p;
 }
@@ -378,7 +421,7 @@ function descriptionOf(j: Twinnable): string | null {
 export const UNTITLED = "(untitled posting)";
 export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
   if (j.title === UNTITLED) return null;
-  const term = termOf(j.title);
+  const term = titleWords(j.title).term;
   const pool = candidates ?? lightJobsOf(companyKey(j.company));
   if (!pool.length) return null;
   const mine = prepare(j);
@@ -387,7 +430,7 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
   const found = (c: Job) => (candidates ? c : (getJob(c.id) ?? c));
   for (const c of pool) {
     if (c.title === UNTITLED) continue;
-    const theirTerm = term && termOf(c.title);
+    const theirTerm = term && titleWords(c.title).term;
     if (theirTerm && theirTerm !== term) continue;
     const theirs = prepare(c).tokens;
     if (prepare(c).key === mine.key) return found(c);
@@ -606,25 +649,36 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
         since = performance.now();
       }
       const twin = foldRank(r.status) === 9 ? null : findTwin(r, isChanged(r) ? kept : keptChanged);
-      // Between pauses the app keeps working, so a row may have moved on since it was read: decide on it as it is now.
-      const current = twin && stateOf.get(r.id);
-      // An application already started (frozen resume, checkpoint, submission) is never folded away,
-      // whatever its status: keep both and say so once on the started one.
-      const started = !!current && applicationStarted(current);
-      if (!twin || !current || foldRank(current.status) === 9 || started || !stateOf.get(twin.id)) {
+      // Between pauses the app keeps working, so both rows may have moved on since they were read: decide
+      // on them as they are now, and fold into the kept row as it is now (fold leaves the listing of a job
+      // whose application has started alone), reading and writing in one transaction.
+      const decided =
+        twin &&
+        db
+          .transaction(() => {
+            const current = stateOf.get(r.id);
+            // An application already started (frozen resume, checkpoint, submission) is never folded away,
+            // whatever its status: keep both and say so once on the started one.
+            const started = !!current && applicationStarted(current);
+            const into = getJob(twin.id);
+            if (!current || foldRank(current.status) === 9 || started || !into) return { started };
+            const description = descriptionOf(r);
+            // Gone before the fold, which may make its URL the one the twin applies through.
+            moveSources(r.id, twin.id);
+            deleteJob(r.id);
+            fold(into, r.url, r.source, r.location, description);
+            return null;
+          })
+          .immediate();
+      if (!twin || decided) {
         kept.push(r);
         if (isChanged(r)) keptChanged.push(r);
-        if (twin && started) {
+        if (twin && decided?.started) {
           const note = `Kept apart from duplicate #${twin.id}: an application was already started here`;
           if (!db.query("SELECT 1 FROM events WHERE job_id = ? AND message = ?").get(r.id, note)) logEvent("system", note, r.id);
         }
         continue;
       }
-      const description = descriptionOf(r);
-      // Gone before the fold, which may make its URL the one the twin applies through.
-      moveSources(r.id, twin.id);
-      deleteJob(r.id);
-      fold(twin, r.url, r.source, r.location, description);
       merged++;
     }
   }

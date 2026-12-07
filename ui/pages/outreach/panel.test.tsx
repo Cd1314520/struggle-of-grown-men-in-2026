@@ -1,0 +1,57 @@
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { OutreachItem } from "../../../src/api-types";
+import type { Lead, Person } from "../../../src/leads";
+import { Panel } from "./index";
+
+const person = {
+  id: 1,
+  lead_id: 7,
+  name: "Sam Lee",
+  role: "CEO",
+  profile_url: null,
+  email: "sam@example.com",
+  email_source: "public",
+  email_confidence: "high",
+  promoted: 0,
+  subject: "Summer 2027 internship",
+  body: "Hi Sam",
+  followup_body: "Following up",
+  stage: "drafted",
+  drafted_on: "2026-11-18",
+  sent_on: null,
+  followed_up_on: null,
+  replied_on: null,
+  updated_at: "2026-11-18 18:00:00",
+} as Person;
+const lead = { id: 7, kind: "seed", company: "Acme", source_url: "https://news.example.com/1", what_they_do: "", why_fit: "" } as Lead;
+
+// Each button's label, and whether it can be clicked.
+const buttons = (item: OutreachItem, followUp = false) =>
+  Object.fromEntries(
+    [...renderToStaticMarkup(<Panel item={item} followUp={followUp} />).matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attrs = "", inner = ""]) => [
+      inner.replace(/<[^>]+>/g, "").trim(),
+      !/\sdisabled=""/.test(attrs),
+    ]),
+  );
+
+describe("an Early outreach email on the page", () => {
+  it("can be copied and marked sent as a plain draft", () => {
+    expect(buttons({ person, lead })).toMatchObject({ "Copy email": true, "Mark sent": true });
+  });
+
+  it("cannot be copied or marked sent while the app is sending it or may have sent it", () => {
+    const at = "2026-11-18T18:00:00Z";
+    for (const item of [
+      { person, lead, unsure: at, sending: true as const },
+      { person, lead, unsure: at },
+    ]) {
+      expect(buttons(item)).toMatchObject({ "Copy email": false, "Mark sent": false });
+      expect(buttons({ ...item, person: { ...person, stage: "sent" } }, true)).toMatchObject({ "Copy email": false, "Mark follow-up sent": false });
+    }
+    const sending = renderToStaticMarkup(<Panel item={{ person, lead, unsure: at, sending: true }} followUp={false} />);
+    expect(sending).toContain("The app is sending this email");
+    expect(sending).not.toContain("may have gone out already");
+    expect(renderToStaticMarkup(<Panel item={{ person, lead, unsure: at }} followUp={false} />)).toContain("may have gone out already");
+  });
+});

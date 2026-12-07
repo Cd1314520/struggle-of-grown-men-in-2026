@@ -51,9 +51,11 @@ export const addCompanyTool = (also?: (postings: Posting[]) => string): HostTool
   },
 });
 
-// `onRead` sees every message id a worker opens (gmail_read, wait_for_email_code), so a fill can archive
+export type ReadMail = Awaited<ReturnType<typeof gmail.read>>;
+
+// `onRead` sees every message a worker opens (gmail_read, wait_for_email_code), so a fill can archive
 // its codes once the application is in. `shouldContinue` stops wait_for_email_code once the worker lost its job.
-export const gmailTools = (opts?: { onRead?: (id: string) => void; shouldContinue?: () => boolean }): Record<string, HostTool> => ({
+export const gmailTools = (opts?: { onRead?: (message: ReadMail) => void; shouldContinue?: () => boolean }): Record<string, HostTool> => ({
   gmail_search: {
     description:
       "Search the application mailbox with Gmail query syntax (e.g. 'from:greenhouse newer_than:1h'). Returns message summaries with receivedMs/receivedAt timestamps, now_ms, and `next_page` when more match. Pass `since_ms` to filter out older messages (for example, old verification codes from earlier applications).",
@@ -79,7 +81,7 @@ export const gmailTools = (opts?: { onRead?: (id: string) => void; shouldContinu
     handler: async args => {
       const id = arg.str(args, "id");
       const message = await gmail.read(id);
-      opts?.onRead?.(id);
+      opts?.onRead?.(message);
       return JSON.stringify(message, null, 1);
     },
   },
@@ -118,7 +120,7 @@ export const gmailTools = (opts?: { onRead?: (id: string) => void; shouldContinu
         const fresh = messages.filter(m => (m.receivedMs ?? 0) >= sinceMs).sort((a, b) => (b.receivedMs ?? 0) - (a.receivedMs ?? 0))[0];
         if (fresh) {
           const full = await gmail.read(fresh.id);
-          opts?.onRead?.(fresh.id);
+          opts?.onRead?.(full);
           if (markRead) await gmail.markRead(fresh.id).catch(() => {});
           return JSON.stringify({ found: true, now_ms: Date.now(), message: full }, null, 1);
         }

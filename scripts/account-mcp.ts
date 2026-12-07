@@ -70,7 +70,7 @@ const tools: Record<string, HostTool> = {
     handler: args => {
       const domain = tenantOf(args);
       const password = newPassword(ruleOf(args));
-      const candidate = startPasswordReset(domain, password, store);
+      const candidate = startPasswordReset(domain, password, mailbox, store);
       return JSON.stringify({ email: mailbox, password, candidate, saved: false });
     },
   },

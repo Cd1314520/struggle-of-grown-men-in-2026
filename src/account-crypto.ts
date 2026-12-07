@@ -74,8 +74,9 @@ function storeProtected(path: string, key: Buffer): Buffer {
 
 const cache = new Map<string, Buffer>();
 
-// `create`: no stored value needs an existing key, so one may be made when there is none.
-export function accountsKey(options: { create?: boolean } = {}): Buffer {
+// `create`: no stored value needs an existing key, so one may be made when there is none. As a function it
+// is asked only when there is no key to read, and may throw to say why none may be made.
+export function accountsKey(options: { create?: boolean | (() => boolean) } = {}): Buffer {
   const env = process.env[KEY_ENV];
   if (env) return parseKey(env, KEY_ENV);
   const legacy = legacyKeyPath();
@@ -101,7 +102,7 @@ export function accountsKey(options: { create?: boolean } = {}): Buffer {
     key = storeProtected(path, old);
     if (!key.equals(old)) throw new Error(`${path} appeared with a different key while ${legacy} was being moved into it. Nothing was removed.`);
     rmSync(legacy);
-  } else if (options.create) {
+  } else if (typeof options.create === "function" ? options.create() : options.create) {
     key = storeProtected(path, randomBytes(32));
   } else {
     throw new Error(

@@ -65,6 +65,14 @@ function seed(s: ReturnType<typeof store>, source: Person["email_source"] = "pub
   return person;
 }
 
+// The same person drafted again: the same lead and address.
+function again(s: ReturnType<typeof store>, p: Person) {
+  const { lead_id, name, role, profile_url, email, email_source, email_confidence, subject, body, drafted_on } = p;
+  const person = s.addPerson({ lead_id, name, role, profile_url, email, email_source, email_confidence, subject, body, drafted_on });
+  if (!person) throw new Error("not drafted again");
+  return person;
+}
+
 // The app's own deps on the store's database (claims, sent, refused, unsure and bounces in its kv
 // table), with the mailbox replaced.
 function deps(s: ReturnType<typeof store>, send: SendDeps["send"], bouncing: ReadonlySet<string> = new Set()) {
@@ -186,7 +194,8 @@ describe("outreach auto-send", () => {
     await sendNext(s, NOW, d);
     await sendNext(s, at(1), d);
     // The second send looked first and found the first bounce; this check finds the second.
-    const found = await checkBounces(s, NOW, d);
+    const { found, complete } = await checkBounces(s, NOW, d);
+    expect(complete).toBe(true);
     expect(found.length).toBe(1);
     expect(found[0]).toContain(b.email);
     expect(s.person(a.id)?.stage).toBe("closed");
@@ -197,7 +206,7 @@ describe("outreach auto-send", () => {
     const listed = seed(s, "public");
     await sendNext(s, at(3), d);
     expect(s.person(listed.id)?.stage).toBe("sent");
-    expect(await checkBounces(s, NOW, d)).toEqual([]);
+    expect(await checkBounces(s, NOW, d)).toEqual({ found: [], complete: true });
   });
 
   const claimed = (s: ReturnType<typeof store>) => s.db.query<{ key: string }, []>("SELECT key FROM kv WHERE key GLOB 'outreach.sending.*'").all();
@@ -320,15 +329,15 @@ describe("outreach auto-send", () => {
     }
   });
 
-  it("settles a claim whose draft was deleted while the app was down, and never on whoever gets its id", async () => {
+  it("settles a claim whose draft was deleted while the app was down, and never on a new draft to the same address", async () => {
     const s = store();
     const gone = seed(s);
     const handed = await crashMidSend(s);
     // The draft went stale and was deleted some other way than the scout (which keeps it, below); a
-    // new draft then takes the same id.
+    // new draft to the same address on the same lead then comes in, with an id of its own.
     s.db.query("DELETE FROM outreach_people WHERE id = ?").run(gone.id);
-    const fresh = seed(s);
-    expect(fresh.id).toBe(gone.id);
+    const fresh = again(s, gone);
+    expect(fresh.id).not.toBe(gone.id);
     const { after, calls } = restart(s, [handed]);
     expect(await sendNext(s, at(1), after)).toContain("whose draft is gone since; it is in the Sent folder");
     expect(claimed(s)).toEqual([]);
@@ -340,6 +349,71 @@ describe("outreach auto-send", () => {
     await sendNext(s, at(2), after);
     expect(calls.map(m => m.to)).toEqual([fresh.email]);
     expect(s.person(fresh.id)?.stage).toBe("sent");
+  });
+
+  it("does not skip a new draft to an address whose refused draft was deleted", async () => {
+    const s = store();
+    const person = seed(s);
+    await crashMidSend(s);
+    const { after, calls } = restart(s, []);
+    await sendNext(s, NOW, after);
+    // The owner says it never went out; the stale draft is then deleted and drafted again.
+    expect(changePerson(person.id, { unsure: "not_sent" }, s, NOW, unsureSends(s.db, "after-restart"))).toBeNull();
+    expect(after.refused.has(person.id)).toBe(true);
+    s.deleteExpiredDrafts([person.id]);
+    expect(s.person(person.id)).toBeNull();
+    const fresh = again(s, person);
+    expect(fresh.id).not.toBe(person.id);
+    expect(after.refused.has(fresh.id)).toBe(false);
+    expect(nextToSend(s, at(1), after)?.person.id).toBe(fresh.id);
+    await sendNext(s, at(1), after);
+    expect(calls.map(m => m.to)).toEqual([fresh.email]);
+    expect(s.person(fresh.id)?.stage).toBe("sent");
+  });
+
+  it("refuses to mark an email sent while it is being sent or may have gone out", async () => {
+    const s = store();
+    const person = seed(s);
+    await crashMidSend(s);
+    const sending = unsureSends(s.db, "first");
+    const other = unsureSends(s.db, "after-restart");
+    const itemIn = (state: ReturnType<typeof outreachState>) => state.today.find(i => i.person.id === person.id);
+    // This run is sending it: the page says so rather than that the app stopped.
+    expect(itemIn(outreachState(s, NOW, sending))?.sending).toBe(true);
+    expect(itemIn(outreachState(s, NOW, other))?.sending).toBeUndefined();
+    for (const stage of ["sent", "followed_up"]) {
+      expect(changePerson(person.id, { stage }, s, NOW, sending)).toBe("this email is being sent right now; wait a minute");
+      expect(changePerson(person.id, { stage }, s, NOW, other)).toContain("may have gone out");
+    }
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    // Settled as unsure after a restart: still refused until the owner answers.
+    const { after } = restart(s, []);
+    await sendNext(s, NOW, after);
+    expect(changePerson(person.id, { stage: "sent" }, s, NOW, other)).toContain("may have gone out");
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    expect(changePerson(person.id, { unsure: "not_sent" }, s, NOW, other)).toBeNull();
+    expect(changePerson(person.id, { stage: "sent" }, s, NOW, other)).toBeNull();
+    expect(s.person(person.id)?.stage).toBe("sent");
+  });
+
+  it("after a restart, paces the next email from when the left-behind one was found, not from its claim", async () => {
+    for (const sentFolder of ["found", "not found"] as const) {
+      const s = store();
+      const person = seed(s);
+      const other = seed(s);
+      const handed = await crashMidSend(s);
+      // Gmail took the email well after the claim, and the app stopped before it wrote when the send ended.
+      const { after, calls } = restart(s, sentFolder === "found" ? [handed] : []);
+      const found = new Date(NOW.getTime() + 14 * 60_000);
+      await sendNext(s, found, after);
+      expect(claimed(s)).toEqual([]);
+      expect(s.person(person.id)?.stage).toBe(sentFolder === "found" ? "sent" : "drafted");
+      // 15 minutes after the claim, but only 2 after the email was found: nothing goes out yet.
+      expect(await sendNext(s, new Date(NOW.getTime() + 16 * 60_000), after)).toBeNull();
+      expect(calls).toEqual([]);
+      await sendNext(s, new Date(found.getTime() + 15 * 60_000 + 2000), after);
+      expect(calls.map(m => m.to)).toEqual([other.email]);
+    }
   });
 
   it("does not delete a stale draft while its email may have gone out", async () => {
@@ -433,5 +507,29 @@ describe("outreach auto-send", () => {
     await sendNext(s, NOW, d);
     await sendNext(s, at(1), d);
     expect([s.person(first.id)?.stage, s.person(second.id)?.stage]).toEqual(["sent", "sent"]);
+  });
+
+  it("sends no guessed address while the bounce check could not finish, and says the check failed", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 5 };
+    const s = store();
+    const earlier = seed(s);
+    const { d } = deps(s, ok);
+    await sendNext(s, NOW, d);
+    expect(s.person(earlier.id)?.stage).toBe("sent");
+    const guess = seed(s, "guess");
+    d.findBounce = () => Promise.reject(new Error("Gmail 503"));
+    expect(await checkBounces(s, at(1), d)).toEqual({ found: [], complete: false });
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(guess.id)?.stage).toBe("drafted");
+    // A found address still goes out meanwhile.
+    const listed = seed(s);
+    await sendNext(s, at(2), d);
+    expect(s.person(listed.id)?.stage).toBe("sent");
+    expect(s.person(guess.id)?.stage).toBe("drafted");
+    // Once the check finishes the guess goes out.
+    d.findBounce = () => Promise.resolve(false);
+    expect(await checkBounces(s, at(3), d)).toEqual({ found: [], complete: true });
+    await sendNext(s, at(3), d);
+    expect(s.person(guess.id)?.stage).toBe("sent");
   });
 });

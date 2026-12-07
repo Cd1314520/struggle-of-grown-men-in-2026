@@ -144,6 +144,8 @@ describe("schema migrations", () => {
       "outreach applied",
       "password resets",
       "encrypt passwords",
+      "outreach person ids",
+      "password reset email",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
@@ -337,6 +339,33 @@ describe("schema migrations", () => {
       expect(db.query("SELECT id, kind, company, score FROM outreach_leads").all()).toEqual([{ id: 7, kind: "startup", company: "Acme", score: 80 }]);
       expect(db.query("SELECT id, lead_id FROM outreach_people").all()).toEqual([{ id: 3, lead_id: 7 }]);
       db.run("INSERT INTO outreach_leads (kind, company, company_key, source_url, posted_at) VALUES ('applied', 'B', 'b', 'u1', 'x')");
+    });
+  });
+
+  describe("outreach person ids (version 18)", () => {
+    it("keeps every person, and never hands a new draft the id of a deleted one or one the kv table names", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 17));
+      // Person 5 was refused and deleted, and a claim another run left names person 6; 4 is the top id left.
+      db.run(`
+        INSERT INTO outreach_leads (id, kind, company, company_key, source_url, posted_at, score) VALUES (7, 'seed', 'Acme', 'acme', 'https://news.example/acme', '2026-11-17T00:00:00Z', 80);
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on) VALUES (4, 7, 'Sam Lee', 'sam@example.com', 'public', 'high', 'Hi', '2026-11-18');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.5', '2026-11-18T18:00:00Z');
+        INSERT INTO kv (key, value) VALUES ('outreach.sending.outreach-x', '{"person":6,"lead":7,"to":"kim@example.com"}');
+      `);
+      migrate(db);
+      expect(db.query("SELECT id, lead_id, email FROM outreach_people").all()).toEqual([{ id: 4, lead_id: 7, email: "sam@example.com" }]);
+      const add = (email: string) =>
+        db
+          .query<{ id: number }, [string]>(
+            "INSERT INTO outreach_people (lead_id, name, email, email_source, email_confidence, body, drafted_on) VALUES (7, 'Kim', ?, 'public', 'high', 'Hi', '2026-11-18') RETURNING id",
+          )
+          .get(email)?.id;
+      expect(add("kim@example.com")).toBe(7);
+      // The top row deleted: its id is not handed out again.
+      db.run("DELETE FROM outreach_people WHERE id = 7");
+      expect(add("kim@example.com")).toBe(8);
+      expect(() => add("sam@example.com")).toThrow(/UNIQUE/);
     });
   });
 

@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`schema migrations produces exactly the recorded schema 1`] = `
-"version 17
+"version 19
 
 CREATE TRIGGER jobs_blockers_forgotten AFTER DELETE ON jobs
 BEGIN
@@ -180,8 +180,8 @@ status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'active', 'done', 'd
 found_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE outreach_people (
-id INTEGER PRIMARY KEY,
+CREATE TABLE "outreach_people" (
+id INTEGER PRIMARY KEY AUTOINCREMENT,
 lead_id INTEGER NOT NULL REFERENCES outreach_leads(id) ON DELETE CASCADE,
 name TEXT NOT NULL,
 role TEXT NOT NULL DEFAULT '',
@@ -206,7 +206,7 @@ CREATE TABLE password_resets (
 domain TEXT PRIMARY KEY,
 password TEXT NOT NULL,
 started_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
+, email TEXT);
 
 CREATE TABLE "question_digest_deliveries" (
 id TEXT PRIMARY KEY,
@@ -310,6 +310,8 @@ at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE referral_suggestions (key TEXT PRIMARY KEY, day TEXT NOT NULL);
+
+CREATE TABLE sqlite_sequence(name,seq);
 
 CREATE TABLE status_changes (
 id INTEGER PRIMARY KEY,
