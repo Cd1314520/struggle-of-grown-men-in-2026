@@ -2,6 +2,7 @@
 // check that notices replies. Nothing here sends anything (docs/outreach.md). (src/outreach.ts is the
 // Referrals page's module.)
 import type { OutreachItem, OutreachState } from "./api-types";
+import { db, kvOn } from "./db";
 import * as gmail from "./gmail";
 import { isPersonStage, PERSON_STAGES, type Lead, type OutreachStore, type Person } from "./leads";
 import { followUpsDue, isFresh, todayList } from "./outreach-plan";
@@ -77,16 +78,19 @@ export function changePerson(
   }
   // The owner is copying the email to send it by hand: the app keeps off it for a while.
   if (b["hold"] === true) {
-    const why = unsure.hold(person, now);
+    if (!isPersonStage(b["from"])) return "hold needs from: the stage the page copies the email at";
+    const why = unsure.hold(person, now, b["from"]);
     if (why) return why;
   }
   if (b["promote"] === true) store.promote(id);
   if (b["stage"] !== undefined) {
     if (!isPersonStage(b["stage"])) return `stage must be one of ${PERSON_STAGES.join(", ")}`;
+    // When a first email went out by hand, so mail from before it is not taken for its reply: when the
+    // owner first copied it, if he did, since he may mark it sent long after sending it.
+    const copied = unsure.copiedAt(id);
     unsure.drop(id);
     unsure.release(id);
-    // When a first email went out by hand, so mail from before it is not taken for its reply.
-    if (b["stage"] === "sent" && person.stage === "drafted") unsure.markSentByHand(id, now.toISOString());
+    if (b["stage"] === "sent" && person.stage === "drafted") unsure.markSentByHand(id, copied && copied < now.toISOString() ? copied : now.toISOString());
     store.setStage(id, b["stage"], dayIn(outreachTimeZone(), now));
   }
   return null;
@@ -104,11 +108,13 @@ export const replyBumps = (people: readonly Person[], from: ReadonlySet<string>)
 
 export interface MailCheck {
   connected(): boolean;
-  search(query: string, max: number): Promise<{ thread?: string; subject: string; receivedMs?: number }[]>;
+  search(query: string, max: number): Promise<{ id?: string; thread?: string; subject: string; receivedMs?: number }[]>;
   // The first email the app sent this person, when it sent it (outreach.sent.<id>).
   sent(id: number): SentRecord | null;
   // When the owner said the first email went out by hand, or null.
   sentByHand?(id: number): string | null;
+  // The message each person's reply was found in (outreach.reply.<id>), so it stays theirs.
+  replies?: { get(id: number): string | null; set(id: number, message: string): void };
 }
 // Up to `max` messages, across Gmail's pages of 25.
 export const searchPages = async <M>(
@@ -130,6 +136,7 @@ const mailbox = (): MailCheck => ({
   search: (query, max) => searchPages(query, max, gmail.searchPage),
   sent: id => storedDeps().sent.get(id),
   sentByHand: id => unsureSends().sentByHand(id),
+  replies: { get: id => kvOn(db).get(`outreach.reply.${id}`), set: (id, message) => kvOn(db).set(`outreach.reply.${id}`, message) },
 });
 
 // Whether mail from a person answers the email written to them: it came on or after the day that email
@@ -138,8 +145,9 @@ const mailbox = (): MailCheck => ({
 const answers =
   (p: Person, sent: SentRecord | null, tz: string, threads: ReadonlySet<string> = new Set(), sentAt: string | null = sent?.at ?? null) =>
   (m: { thread?: string; subject: string; receivedMs?: number }): boolean => {
-    if (!m.receivedMs || dayIn(tz, new Date(m.receivedMs)) < (p.sent_on ?? p.followed_up_on ?? "")) return false;
-    if (sentAt && m.receivedMs < Date.parse(sentAt)) return false;
+    if (!m.receivedMs) return false;
+    // After the moment it went out, when that is known, else on or after its day.
+    if (sentAt ? m.receivedMs < Date.parse(sentAt) : dayIn(tz, new Date(m.receivedMs)) < (p.sent_on ?? p.followed_up_on ?? "")) return false;
     if (sent && m.thread === sent.threadId) return true;
     // In a thread the app started with someone else, it answers that email, whatever its title.
     if (m.thread && threads.has(m.thread)) return false;
@@ -157,11 +165,12 @@ const answers =
 export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: MailCheck = mailbox()): Promise<{ checked: number; replied: number }> {
   if (!mail.connected()) return { checked: 0, replied: 0 };
   const tz = outreachTimeZone();
-  const open = store.people().filter(p => OPEN.has(p.stage));
+  const people = store.people();
+  const open = people.filter(p => OPEN.has(p.stage));
   // Each person answered on their own: two outreach records to one address are not both replied to. A
   // message answers one record: the one whose thread it is in, else the one sent last before it.
   const wrote = new Set<number>();
-  const threads = new Set(open.flatMap(p => mail.sent(p.id)?.threadId ?? []));
+  const threads = new Set(people.flatMap(p => mail.sent(p.id)?.threadId ?? []));
   const sentAt = (p: Person) => mail.sent(p.id)?.at ?? mail.sentByHand?.(p.id) ?? null;
   // When an email went out, for ordering two to one address: its time, else its day.
   const when = (p: Person) => sentAt(p) ?? p.sent_on ?? "";
@@ -171,17 +180,25 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
     searched.set(p.email, box);
   }
   for (const [email, box] of searched) {
-    const mine = open.filter(p => p.email === email);
-    for (const m of box) {
-      const inThread = mine.find(p => !!m.thread && mail.sent(p.id)?.threadId === m.thread);
+    const all = people.filter(p => p.email === email);
+    // A message already found to be someone's reply stays theirs. One marked replied before replies were
+    // kept still takes the reply it was marked for, so that is not handed to another record.
+    const kept = new Set(all.flatMap(p => mail.replies?.get(p.id) ?? []));
+    const free = new Set(all.filter(p => OPEN.has(p.stage) || (p.stage === "replied" && !mail.replies?.get(p.id))).map(p => p.id));
+    // Oldest first, each to one record, so replies match outreach records one to one and an answer once
+    // given does not move when later mail comes in.
+    for (const m of [...box].filter(m => !m.id || !kept.has(m.id)).sort((x, y) => (x.receivedMs ?? 0) - (y.receivedMs ?? 0))) {
+      const inThread = all.find(p => !!m.thread && mail.sent(p.id)?.threadId === m.thread);
+      const fits = (p: Person) => free.has(p.id) && answers(p, mail.sent(p.id), tz, threads, sentAt(p))(m);
       const by = inThread
-        ? answers(inThread, mail.sent(inThread.id), tz, threads, sentAt(inThread))(m)
+        ? fits(inThread)
           ? inThread
           : undefined
-        : mine
-            .filter(p => answers(p, mail.sent(p.id), tz, threads, sentAt(p))(m))
-            .sort((x, y) => (when(y) > when(x) ? 1 : when(y) < when(x) ? -1 : y.id - x.id))[0];
-      if (by) wrote.add(by.id);
+        : all.filter(fits).sort((x, y) => (when(y) > when(x) ? 1 : when(y) < when(x) ? -1 : y.id - x.id))[0];
+      if (!by) continue;
+      free.delete(by.id);
+      if (m.id) mail.replies?.set(by.id, m.id);
+      if (OPEN.has(by.stage)) wrote.add(by.id);
     }
   }
   const day = dayIn(tz);

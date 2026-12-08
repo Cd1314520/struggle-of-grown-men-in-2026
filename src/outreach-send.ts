@@ -149,20 +149,31 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
     sentByHand: (id: number) => kv.get(`outreach.handSent.${id}`),
     markSentByHand: (id: number, at: string) => kv.set(`outreach.handSent.${id}`, at),
     // Holds this person's email for the owner to send by hand for HAND_HOLD_MS, unless the app is sending it
-    // or may have sent it: why not, or null. Taken in the same kind of transaction as a claim, so the two
-    // never both stand.
-    hold: (p: Person, now: Date): string | null =>
+    // or may have sent it, or it is no longer at the stage `from` the page copies it at (the app sent it
+    // since the page looked): why not, or null. Taken in the same kind of transaction as a claim, so the two
+    // never both stand. The first copy's time is kept: the email cannot have gone out by hand before it.
+    hold: (p: Person, now: Date, from: Person["stage"]): string | null =>
       database
         .transaction(() => {
           if (get(p.id) || openFor(p))
             return openFor(p)?.run === run && !get(p.id)
               ? "this email is being sent right now; wait a minute"
               : "this email may have gone out already: check Gmail's Sent folder and say whether it was sent";
+          const row = database
+            .query<{ stage: string }, [number, number, string]>("SELECT stage FROM outreach_people WHERE id = ? AND lead_id = ? AND email = ?")
+            .get(p.id, p.lead_id, p.email);
+          if (row?.stage !== from) return "this email changed since the page showed it; refresh the page";
           kv.set(`outreach.hand.${p.id}`, new Date(now.getTime() + HAND_HOLD_MS).toISOString());
+          if (!kv.get(`outreach.copied.${p.id}`)) kv.set(`outreach.copied.${p.id}`, now.toISOString());
           return null;
         })
         .immediate(),
-    release: (id: number) => kv.drop(`outreach.hand.${id}`),
+    // When the owner first copied this person's email to send by hand, or null.
+    copiedAt: (id: number) => kv.get(`outreach.copied.${id}`),
+    release: (id: number) => {
+      kv.drop(`outreach.hand.${id}`);
+      kv.drop(`outreach.copied.${id}`);
+    },
     // When an email to this person was claimed whose outcome is not known, or null.
     pending: (p: Person) => get(p.id)?.at ?? openFor(p)?.at ?? null,
     // Whether this run is sending an email to this person right now.

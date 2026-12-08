@@ -193,6 +193,58 @@ describe("outreach page state", () => {
     expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["sent", "replied"]);
   });
 
+  // Two outreach records to one address with one title, sent at 15:00 and 17:00, answered in new threads.
+  const twoToOne = (s: ReturnType<typeof store>) => {
+    const a = seed(s).person;
+    const lead = seed(s).lead;
+    const b = s.addPerson({ ...a, lead_id: lead.id });
+    if (!b) throw new Error("no second person");
+    for (const p of [a, b]) s.setStage(p.id, "sent", DAY);
+    const times: Record<number, string> = { [a.id]: "2026-11-18T15:00:00Z", [b.id]: "2026-11-18T17:00:00Z" };
+    const kept = new Map<number, string>();
+    const box: { id: string; thread: string; subject: string; receivedMs: number }[] = [];
+    const mail = {
+      ...mailbox({ [a.email]: box }),
+      sent: (id: number) => ({ threadId: `t${id}`, messageId: "<m@example.com>", at: times[id] ?? "" }),
+      replies: { get: (id: number) => kept.get(id) ?? null, set: (id: number, m: string) => void kept.set(id, m) },
+    };
+    return { a, b, box, mail, kept };
+  };
+
+  it("gives two replies in new threads to two outreach records to one person, one each", async () => {
+    const s = store();
+    const { a, b, box, mail } = twoToOne(s);
+    box.push({ id: "m2", thread: "n2", subject: "Re: Hi", receivedMs: after + 3_600_000 }, { id: "m1", thread: "n1", subject: "Re: Hi", receivedMs: after });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 2 });
+    expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["replied", "replied"]);
+  });
+
+  it("keeps a reply with the outreach it was given, on later checks too", async () => {
+    const s = store();
+    const { a, b, box, mail, kept } = twoToOne(s);
+    box.push({ id: "m1", thread: "n1", subject: "Re: Hi", receivedMs: after });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 1 });
+    expect(kept.get(b.id)).toBe("m1");
+    // The next check does not hand the same reply to the other record, even once the owner closed this one.
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+    s.setStage(b.id, "closed", DAY);
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+    expect(s.person(a.id)?.stage).toBe("sent");
+    // A second reply is the other record's.
+    box.unshift({ id: "m2", thread: "n2", subject: "Re: Hi", receivedMs: after + 3_600_000 });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
+    expect(kept.get(a.id)).toBe("m2");
+  });
+
+  it("does not move a reply from an outreach marked replied before replies were kept", async () => {
+    const s = store();
+    const { a, b, box, mail } = twoToOne(s);
+    s.setStage(b.id, "replied", DAY);
+    box.push({ id: "m1", thread: "n1", subject: "Re: Hi", receivedMs: after });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+    expect(s.person(a.id)?.stage).toBe("sent");
+  });
+
   it("does not take mail from before an email sent by hand, even the same day", async () => {
     const s = store();
     const p = seed(s).person;

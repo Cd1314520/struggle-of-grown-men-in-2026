@@ -69,9 +69,10 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
       return;
     }
     // The app holds the email from its own sending while the owner sends it by hand; it refuses when it
-    // claimed the email since the check above.
+    // claimed the email, or sent it, since the check above (it checks the stage the page shows), and the
+    // page then shows its error and refreshes.
     try {
-      await api.changeOutreachPerson(p.id, { hold: true });
+      await api.changeOutreachPerson(p.id, { hold: true, from: p.stage });
     } catch {
       void refreshAll();
       return;

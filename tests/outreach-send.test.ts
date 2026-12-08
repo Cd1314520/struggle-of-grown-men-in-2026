@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { config } from "../src/config";
 import { GmailSendError } from "../src/gmail";
 import { outreachStore, type Person } from "../src/leads";
-import { changePerson, outreachState } from "../src/outreach-leads-api";
+import { changePerson, outreachState, syncOutreachMail } from "../src/outreach-leads-api";
 import { checkBounces, nextToSend, sendingHours, sendNext, storedDeps, unsureSends, type SendClaim, type SendDeps } from "../src/outreach-send";
 import { migrate } from "../src/schema";
 
@@ -196,7 +196,7 @@ describe("outreach auto-send", () => {
     const [top, next] = [seed(s), seed(s)];
     const { d, calls } = deps(s, ok);
     const unsure = unsureSends(s.db, "first");
-    expect(changePerson(top.id, { hold: true }, s, NOW, unsure)).toBeNull();
+    expect(changePerson(top.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toBeNull();
     // Even a send already chosen before the copy cannot take it: the claim checks the hold.
     expect(
       d.claims.take({ delivery: "x", person: top.id, lead: top.lead_id, to: top.email, subject: "s", at: NOW.toISOString(), run: "first", followUp: false }),
@@ -225,7 +225,40 @@ describe("outreach auto-send", () => {
         followUp: false,
       }),
     ).toBe(true);
-    expect(changePerson(person.id, { hold: true }, s, NOW, unsureSends(s.db, "first"))).toContain("being sent");
+    expect(changePerson(person.id, { hold: true, from: "drafted" }, s, NOW, unsureSends(s.db, "first"))).toContain("being sent");
+  });
+
+  it("does not hold an email for copying once the app sent it after the page last looked", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d } = deps(s, ok);
+    // The page saw a draft; the app sent it and dropped its claim before the copy reached the app.
+    expect(await sendNext(s, NOW, d)).not.toBeNull();
+    expect(d.claims.open()).toEqual([]);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(person.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toContain("refresh");
+    expect(d.held?.(person.id, NOW)).toBe(false);
+    // Copying the follow-up the page now shows still works.
+    expect(changePerson(person.id, { hold: true, from: "sent" }, s, NOW, unsure)).toBeNull();
+    expect(changePerson(person.id, { hold: true }, s, NOW, unsure)).toContain("from");
+  });
+
+  it("takes a reply that came after the owner copied an email and before he marked it sent", async () => {
+    const s = store();
+    const person = seed(s);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(person.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toBeNull();
+    // Sent by hand right away, marked sent the next day; the reply came in between.
+    const marked = new Date(NOW.getTime() + 86_400_000);
+    expect(changePerson(person.id, { stage: "sent" }, s, marked, unsure)).toBeNull();
+    expect(unsure.sentByHand(person.id)).toBe(NOW.toISOString());
+    const mail = {
+      connected: () => true,
+      search: () => Promise.resolve([{ id: "r1", subject: `Re: ${person.subject}`, receivedMs: NOW.getTime() + 3_600_000 }]),
+      sent: () => null,
+      sentByHand: (id: number) => unsure.sentByHand(id),
+    };
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
   });
 
   it("keeps an email Gmail took as sent when saving it fails, and records it on a later call", async () => {
