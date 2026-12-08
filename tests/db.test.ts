@@ -211,6 +211,67 @@ describe("job queries", () => {
   `);
   });
 
+  it("lists the same board as the old all-but query, off the status index", () => {
+    scenario(`
+    const { OFF_BOARD, STATUSES } = await import(${JSON.stringify(join(import.meta.dir, "../src/status.ts"))});
+    const backlog = ["locating", "triaged", "held", "rejected", "failed"];
+    const at = minutes => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString().replace("T", " ").slice(0, 19);
+    // Three jobs in every status, their updated_at interleaved across statuses and all distinct.
+    let id = 0;
+    for (let round = 0; round < 3; round++)
+      for (const status of STATUSES) {
+        id++;
+        job(id, { status, updated_at: at((id * 7919) % 997) });
+      }
+    // Then one job in every status touched at the same moment, the newest of all.
+    const tied = [];
+    for (const status of STATUSES) {
+      id++;
+      job(id, { status, updated_at: at(2000) });
+      tied.push(id);
+    }
+    // A status the app no longer knows, left from a database older than the status check.
+    db.run("DROP TRIGGER jobs_status_valid_insert");
+    job(++id, { status: "archived", updated_at: at(1) });
+    job(++id, { status: "archived", updated_at: at(2000) });
+    tied.push(id);
+
+    // The query boardJobs ran before it read the board off the status index, with ties broken by id.
+    const before = limit => db.query(\`
+      SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
+      FROM jobs
+      WHERE status NOT IN (SELECT value FROM json_each(?1)) AND status NOT IN (SELECT value FROM json_each(?2))
+      UNION ALL
+      SELECT * FROM (
+        SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
+        FROM jobs WHERE status IN (SELECT value FROM json_each(?2)) ORDER BY updated_at DESC, id DESC LIMIT ?3
+      )
+      ORDER BY updated_at DESC, id DESC\`).all(JSON.stringify(["found", "skipped"]), JSON.stringify(backlog), limit);
+    for (const limit of [0, 1, 4, 15, 500]) assert.deepEqual(store.boardJobs(limit), before(limit), "limit " + limit);
+    assert.deepEqual(store.boardJobs(), before(500));
+    assert.equal(store.boardJobs(4).filter(j => backlog.includes(j.status)).length, 4);
+    assert.ok(!store.boardJobs().some(j => j.status === "found" || j.status === "skipped"));
+    assert.deepEqual(ids(store.boardJobs().filter(j => j.status === "archived")), [id, id - 1]);
+    // Jobs touched at the same moment come newest id first, the backlog's limit cutting the oldest ids.
+    const onBoard = tied.filter(n => n === id || !["found", "skipped"].includes(STATUSES[(n - 1) % STATUSES.length]));
+    assert.deepEqual(ids(store.boardJobs()).slice(0, onBoard.length), onBoard.toReversed());
+    const tiedBacklog = tied.filter(n => n !== id && backlog.includes(STATUSES[(n - 1) % STATUSES.length]));
+    assert.deepEqual(ids(store.boardJobs(2).filter(j => backlog.includes(j.status))), tiedBacklog.toReversed().slice(0, 2));
+
+    // Neither half of the query reads the whole table: the statuses present are found one index step
+    // each, and the jobs in them are read off the index.
+    const query = db.query.bind(db);
+    let sql;
+    db.query = text => { sql = text; return query(text); };
+    store.boardJobs();
+    db.query = query;
+    const plan = db.query("EXPLAIN QUERY PLAN " + sql).all(JSON.stringify(OFF_BOARD), JSON.stringify(backlog), 500).map(row => row.detail);
+    assert.ok(!plan.some(detail => detail === "SCAN jobs" || detail.startsWith("SCAN jobs ")), plan.join(" | "));
+    assert.equal(plan.filter(detail => detail.startsWith("SEARCH jobs USING INDEX jobs_status (status=?)")).length, 2, plan.join(" | "));
+    assert.ok(plan.includes("SEARCH jobs USING COVERING INDEX jobs_status (status>?)"), plan.join(" | "));
+  `);
+  });
+
   it("counts open applications per employer and remembers rejections after an interview", () => {
     scenario(`
     job(1, { status: "triaged", company_key: "acme" });

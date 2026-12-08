@@ -175,21 +175,33 @@ export const countByCompany = (statuses: readonly Status[]) =>
   );
 // Lists that grow with every scan: only their most recently touched `limit` reach the board.
 const BACKLOG: readonly Status[] = ["locating", "triaged", "held", "rejected", "failed"];
-// Everything past triage, most recently touched first. Leaves out the long text columns. Jobs under
-// review, in an application or applied to are always all there, however long the backlog behind them.
+// Everything past triage, most recently touched first (ties newest id first). Leaves out the long text
+// columns. Jobs under review, in an application or applied to are always all there, however long the
+// backlog behind them. "Not off the board and not backlog" cannot be read off the status index, so the
+// query first lists the statuses present, one index step each, and then reads the ones it keeps off the
+// index: a status the app no longer knows, left from an old database, is still listed. INDEXED BY keeps
+// the planner on the index even if ANALYZE statistics would talk it into a full scan.
 export const boardJobs = (limit = 500) =>
   db
     .query<BoardJob, [string, string, number]>(
       `
+      WITH RECURSIVE present(status) AS (
+        SELECT min(status) FROM jobs
+        UNION ALL
+        SELECT (SELECT min(status) FROM jobs WHERE status > present.status) FROM present WHERE present.status IS NOT NULL
+      )
       SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
-      FROM jobs
-      WHERE status NOT IN (SELECT value FROM json_each(?1)) AND status NOT IN (SELECT value FROM json_each(?2))
+      FROM jobs INDEXED BY jobs_status
+      WHERE status IN (
+        SELECT status FROM present
+        WHERE status NOT IN (SELECT value FROM json_each(?1)) AND status NOT IN (SELECT value FROM json_each(?2))
+      )
       UNION ALL
       SELECT * FROM (
         SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
-        FROM jobs WHERE status IN (SELECT value FROM json_each(?2)) ORDER BY updated_at DESC LIMIT ?3
+        FROM jobs INDEXED BY jobs_status WHERE status IN (SELECT value FROM json_each(?2)) ORDER BY updated_at DESC, id DESC LIMIT ?3
       )
-      ORDER BY updated_at DESC`,
+      ORDER BY updated_at DESC, id DESC`,
     )
     .all(JSON.stringify(OFF_BOARD), JSON.stringify(BACKLOG), limit);
 
