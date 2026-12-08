@@ -350,7 +350,13 @@ function UploadExport() {
           void api
             .importLinkedInExport(file)
             .then(r => {
-              toast.success(`${r.connections === null ? "No connections file" : `${r.connections} connections`}, ${r.updates} contact update(s)`);
+              const network =
+                r.connections !== null
+                  ? `${r.connections} connections`
+                  : r.keptNewer
+                    ? "This export is older than your current connections snapshot, so the connections were not replaced"
+                    : "No connections file";
+              toast.success(`${network}, ${r.updates} contact update(s)`);
               void refreshAll();
             })
             .finally(() => {

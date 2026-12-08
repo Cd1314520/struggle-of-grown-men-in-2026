@@ -147,10 +147,13 @@ export interface ExportMessage {
 }
 export interface LinkedInExport {
   connections: ExportConnection[] | null; // null: the upload had no Connections.csv
-  made: string | null; // when the zip says its Connections.csv was written; null for a bare CSV
+  made: string | null; // when the zip says its Connections.csv was written; null for a bare CSV or a zip without times
   invitations: ExportInvitation[];
   messages: ExportMessage[];
 }
+
+// A time the zip keeps, when it is one: a zip written without times holds 1980 (the format's first day) or none.
+const zipTime = (t: string | undefined): string | null => (t && t >= "1981" && /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T/.test(t) ? t : null);
 
 const TABLES = { connections: "connections.csv", invitations: "invitations.csv", messages: "messages.csv" } as const;
 
@@ -166,7 +169,7 @@ export function readExport(name: string, bytes: Uint8Array): LinkedInExport {
       for (const [kind, suffix] of Object.entries(TABLES) as [keyof typeof TABLES, string][])
         if (file.toLowerCase().endsWith(suffix) && !texts[kind]) {
           texts[kind] = utf8.decode(data);
-          if (kind === "connections") made = times.get(file) ?? null;
+          if (kind === "connections") made = zipTime(times.get(file));
         }
   } else {
     const text = utf8.decode(bytes);
