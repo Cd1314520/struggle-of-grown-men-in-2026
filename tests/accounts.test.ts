@@ -496,7 +496,7 @@ describe("passwords are encrypted at rest", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       old.run("INSERT INTO password_resets (domain, password) VALUES ('a.example', 'plain-reset-1')");
 
-      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords", "outreach person ids", "password reset email"]);
+      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords", "outreach person ids", "password reset email", "stats indexes"]);
       const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
       const first = rows().map(r => r.password);
       expect(first.every(isEncrypted)).toBe(true);
@@ -798,7 +798,7 @@ describe("upgrade backups", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       writeFileSync(backupPath(path, 15), "SQLite format 3\0 cut short");
       const applied = migrate(old);
-      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords", "outreach person ids", "password reset email"]);
+      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords", "outreach person ids", "password reset email", "stats indexes"]);
       const backup = connectDatabase(backupPath(path, 15), "readonly");
       expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
       backup.close();

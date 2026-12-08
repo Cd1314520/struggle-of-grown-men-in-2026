@@ -226,19 +226,21 @@ export const employerApplications = (job: Pick<Job, "id" | "company_key">) =>
         .get(job.id, job.company_key, JSON.stringify(OPEN_APPLICATIONS), JSON.stringify(CLOSED_APPLICATIONS))?.n ?? 0)
     : 0;
 
+// Pinned to the per-job index: the (to_status, at) index the Overview uses would otherwise tempt SQLite
+// to walk every rejection in the table for each job.
 export const employerRejectionAfterInterview = (job: Pick<Job, "id" | "company_key">, days: number): string | null =>
   job.company_key && days > 0
     ? (db
         .query<{ at: string | null }, [number, string, number]>(
           `SELECT max(closed) AS at FROM (
             SELECT j.id, COALESCE(
-              (SELECT max(c.at) FROM status_changes c WHERE c.job_id = j.id AND c.to_status = 'rejected_by_company'),
+              (SELECT max(c.at) FROM status_changes c INDEXED BY status_changes_job WHERE c.job_id = j.id AND c.to_status = 'rejected_by_company'),
               j.updated_at
             ) AS closed
             FROM jobs j
             WHERE j.id != ? AND j.company_key = ? AND j.status = 'rejected_by_company'
             AND (
-              EXISTS (SELECT 1 FROM status_changes c WHERE c.job_id = j.id AND c.to_status IN ('interview', 'offer'))
+              EXISTS (SELECT 1 FROM status_changes c INDEXED BY status_changes_job WHERE c.job_id = j.id AND c.to_status IN ('interview', 'offer'))
               OR EXISTS (SELECT 1 FROM application_steps s WHERE s.job_id = j.id AND s.kind = 'interview')
             )
           ) WHERE closed >= datetime('now', '-' || ? || ' days')`,
