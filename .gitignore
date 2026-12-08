@@ -10,3 +10,5 @@ config.local.yml
 artifacts/
 .playwright-mcp/
 reports/auto-apply-journal.md
+
+.eslintcache

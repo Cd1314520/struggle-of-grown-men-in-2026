@@ -381,7 +381,11 @@ describe("drafts", () => {
 // ---- the LinkedIn export
 
 // A zip built the way a zip tool writes one: local headers, deflated data, the central directory.
-function zip(files: Record<string, string>): Uint8Array {
+// `made`: the entries' own time, as a zip keeps it (local time, to the even second).
+function zip(files: Record<string, string>, made?: string): Uint8Array {
+  const [y, mo, d, h, mi, sec] = (made ?? "1980-01-01T00:00:00").split(/[-T:]/).map(Number) as [number, number, number, number, number, number];
+  const dosTime = (h << 11) | (mi << 5) | (sec >> 1),
+    dosDate = ((y - 1980) << 9) | (mo << 5) | d;
   const parts: Buffer[] = [],
     central: Buffer[] = [];
   let offset = 0;
@@ -397,6 +401,8 @@ function zip(files: Record<string, string>): Uint8Array {
     const dir = Buffer.alloc(46);
     dir.writeUInt32LE(0x02014b50, 0);
     dir.writeUInt16LE(8, 10);
+    dir.writeUInt16LE(dosTime, 12);
+    dir.writeUInt16LE(dosDate, 14);
     dir.writeUInt32LE(data.length, 20);
     dir.writeUInt32LE(text.length, 24);
     dir.writeUInt16LE(nameBytes.length, 28);
@@ -483,13 +489,22 @@ describe("the LinkedIn export", () => {
     expect(importLinkedInExport("Basic_LinkedInDataExport_11-20-2026.zip", empty, null).connections).toBe(0);
     expect(importLinkedInExport("Basic_LinkedInDataExport_10-24-2026.zip", zip({ "Connections.csv": CONNECTIONS }), null).connections).toBeNull();
     expect(referralStore(appDb).connections()).toEqual([]);
-    // Two exports made on 11-25, the later one read first; the times are the files' own, in Chicago.
-    const later = Date.parse("2026-11-25T20:00:00Z"),
-      earlier = Date.parse("2026-11-25T15:00:00Z");
+    // Two exports made on 11-25, the later one read first. Their order is the time kept inside each zip:
+    // the earlier one was downloaded again late that day, so the browser's file time would put it last.
     expect(
-      importLinkedInExport("Basic_LinkedInDataExport_11-25-2026.zip", zip({ "Connections.csv": CONNECTIONS.replace(/^Bo,.*\n/m, "") }), later).connections,
+      importLinkedInExport(
+        "Basic_LinkedInDataExport_11-25-2026.zip",
+        zip({ "Connections.csv": CONNECTIONS.replace(/^Bo,.*\n/m, "") }, "2026-11-25T14:00:00"),
+        Date.parse("2026-11-25T20:00:00Z"),
+      ).connections,
     ).toBe(1);
-    expect(importLinkedInExport("Basic_LinkedInDataExport_11-25-2026 (1).zip", zip({ "Connections.csv": CONNECTIONS }), earlier).connections).toBeNull();
+    expect(
+      importLinkedInExport(
+        "Basic_LinkedInDataExport_11-25-2026 (1).zip",
+        zip({ "Connections.csv": CONNECTIONS }, "2026-11-25T09:00:00"),
+        Date.parse("2026-11-25T23:00:00Z"),
+      ).connections,
+    ).toBeNull();
     expect(
       referralStore(appDb)
         .connections()

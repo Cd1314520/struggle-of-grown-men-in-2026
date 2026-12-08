@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
@@ -522,7 +522,13 @@ function interviewBriefs(db: Database) {
   ]);
 }
 
+// A database that ran this as version 23 (before "referral empty network time" took that number) has the columns
+// already: it skips the ALTER and makes up the referral step it never ran.
 function questionnaireTries(db: Database) {
+  if (hasColumn(db, "application_steps", "fill_tries")) {
+    referralEmptyNetworkTime(db);
+    return;
+  }
   runEach(db, ["ALTER TABLE application_steps ADD COLUMN fill_tries INTEGER NOT NULL DEFAULT 0", "ALTER TABLE application_steps ADD COLUMN fill_at TEXT"]);
 }
 
@@ -704,11 +710,12 @@ function outreachPersonIds(db: Database) {
 // Version 18 kept the ids rows already had, so a draft written before it may hold the id of a deleted
 // person, and with it what the kv table kept for that person. Such a mark is dropped: one naming no person;
 // an unsure send whose claim names another lead or address; a send record or bounce on a draft, since the
-// app moves whoever it sent to on from drafted; and a refusal of a draft written, or last changed, after it
-// (unless an unsure send that names this very draft stands behind it).
+// app moves whoever it sent to on from drafted; and a refusal of a draft written on a later day than it, or
+// one whose id an unsure send for another lead or address shows was handed on. A draft's last change is no
+// sign of a new person (promoting a refused draft changes it), so a refusal that may be the draft's own stays.
 function outreachStaleMarks(db: Database) {
-  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string; changed: string }, [number]>(
-    "SELECT lead_id, email, stage, drafted_on, strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) AS changed FROM outreach_people WHERE id = ?",
+  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string }, [number]>(
+    "SELECT lead_id, email, stage, drafted_on FROM outreach_people WHERE id = ?",
   );
   const marks = db.query<{ key: string; value: string }, []>("SELECT key, value FROM kv WHERE key GLOB 'outreach.*'").all();
   const claimFor = (value: string | undefined): { lead?: unknown; to?: unknown } | null => {
@@ -733,8 +740,7 @@ function outreachStaleMarks(db: Database) {
     } else if (m[1] === "sent" || m[1] === "bounced") {
       if (p.stage === "drafted") stale.push(key);
     } else if (p.stage === "drafted" && !unsureIsTheirs) {
-      const at = Date.parse(value);
-      if (Number.isFinite(at) && (p.drafted_on > value.slice(0, 10) || Date.parse(p.changed) > at)) stale.push(key);
+      if (unsure || (Number.isFinite(Date.parse(value)) && p.drafted_on > value.slice(0, 10))) stale.push(key);
     }
   }
   const drop = db.query("DELETE FROM kv WHERE key = ?");
@@ -751,6 +757,14 @@ function referralNetworkTime(db: Database) {
   ]);
 }
 
+// Version 22 gave no time to an earlier export whose network was empty, so an older export read afterwards
+// could bring back the network it emptied: each such export gets its day (or, without one, the day it was
+// read). One that held no Connections.csv cannot be told apart and gets it too: it only keeps an older
+// network from coming back.
+function referralEmptyNetworkTime(db: Database) {
+  db.run("UPDATE referral_imports SET network_at = coalesce(exported_on, date(at)) WHERE kind = 'export' AND network_at IS NULL AND connections = 0");
+}
+
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
 // The research accounts database (RESEARCH_ACCOUNTS_MIGRATIONS below) has the same table.
 const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
@@ -762,25 +776,33 @@ const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
 // A new key may be made only while no account database holds an encrypted value: one that does needs its own
 // key, and a key made in its place could not read those values and would end up replacing them. The job and
 // research databases share the key file, so the other one in the same folder counts too; one that cannot be
-// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
+// read counts as holding ciphertext. Gmail's tokens are encrypted with the same key (gmail.ts in the job
+// database's kv table, scripts/research-gmail.ts in research-gmail-token.json beside the databases), so they
+// count as well. (A legacy data/accounts.key is moved into place, never replaced.)
 const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
+const RESEARCH_GMAIL_TOKEN = "research-gmail-token.json";
 const CIPHERTEXT_QUERIES = {
   accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
   password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
+  kv: "SELECT 1 FROM kv WHERE key LIKE 'gmail.%' AND value LIKE ? LIMIT 1",
 } as const;
 const holdsCiphertext = (db: Database) =>
   db
-    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
+    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets', 'kv')",
+    )
     .all()
     .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
 
-function otherDatabaseWithCiphertext(store: Database): string | undefined {
-  if (!store.filename || store.filename === ":memory:") return undefined;
-  const own = resolve(store.filename);
-  for (const name of ACCOUNT_DATABASES) {
+function fileWithCiphertext(own: string): string | undefined {
+  for (const name of [...ACCOUNT_DATABASES, RESEARCH_GMAIL_TOKEN]) {
     const path = join(dirname(own), name);
     if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
     try {
+      if (name === RESEARCH_GMAIL_TOKEN) {
+        if (readFileSync(path, "utf8").includes(`"${ENCRYPTED_PREFIX}`)) return path;
+        continue;
+      }
       const other = connectDatabase(path, "readonly");
       try {
         if (holdsCiphertext(other)) return path;
@@ -794,15 +816,21 @@ function otherDatabaseWithCiphertext(store: Database): string | undefined {
   return undefined;
 }
 
-// For accountsKey's `create`: false when this database holds ciphertext; throws when the other one does.
-export function mayMakeKey(store: Database): boolean {
-  if (holdsCiphertext(store)) return false;
-  const other = otherDatabaseWithCiphertext(store);
+// For accountsKey's `create` when the value goes to the file at `own` (scripts/research-gmail.ts): true, or
+// throws when a database or token file beside it holds ciphertext.
+export function mayMakeKeyBeside(own: string): boolean {
+  const other = fileWithCiphertext(resolve(own));
   if (other)
     throw new Error(
-      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
+      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords or Gmail tokens (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
     );
   return true;
+}
+
+// For accountsKey's `create`: false when this database holds ciphertext; throws when another one beside it does.
+export function mayMakeKey(store: Database): boolean {
+  if (holdsCiphertext(store)) return false;
+  return !store.filename || store.filename === ":memory:" || mayMakeKeyBeside(store.filename);
 }
 
 // Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values
@@ -861,7 +889,8 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 20, name: "stats indexes", up: statsIndexes },
   { version: 21, name: "outreach stale marks", up: outreachStaleMarks },
   { version: 22, name: "referral network time", up: referralNetworkTime },
-  { version: 23, name: "questionnaire tries", up: questionnaireTries },
+  { version: 23, name: "referral empty network time", up: referralEmptyNetworkTime },
+  { version: 24, name: "questionnaire tries", up: questionnaireTries },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these

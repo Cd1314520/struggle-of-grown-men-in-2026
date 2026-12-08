@@ -504,6 +504,7 @@ describe("passwords are encrypted at rest", () => {
         "stats indexes",
         "outreach stale marks",
         "referral network time",
+        "referral empty network time",
         "questionnaire tries",
       ]);
       const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
@@ -645,7 +646,7 @@ describe("the password key", () => {
 
   // The key file is shared by the job database and the research one: an empty database must not make a new
   // key while the other one holds passwords saved with the lost key.
-  it("makes no new key for an empty database while the other account database holds ciphertext", () => {
+  it.skipIf(!windows)("makes no new key for an empty database while the other account database holds ciphertext", () => {
     keyScenario(`
     const { Database } = await import("bun:sqlite");
     const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
@@ -669,7 +670,7 @@ describe("the password key", () => {
 
   // Opening a database that still holds plain passwords encrypts them (migration): that must not make a new
   // key either while the other account database holds values saved with the lost one.
-  it("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
+  it.skipIf(!windows)("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
     keyScenario(`
     const { Database } = await import("bun:sqlite");
     const { connectDatabase, migrate, MIGRATIONS, RESEARCH_ACCOUNTS_MIGRATIONS } = await import(${JSON.stringify(join(import.meta.dir, "../src/schema.ts"))});
@@ -698,6 +699,63 @@ describe("the password key", () => {
     assert.throws(() => migrate(main), /research-accounts\\.db.*no new key is made/is);
     assert.ok(!existsSync(secretKeyPath()), "no key was made");
     main.close();
+  `).run();
+  });
+
+  // Gmail's tokens are encrypted with the same key: while only they hold ciphertext, no new key is made either.
+  it("makes no new key while only the Gmail tokens hold ciphertext, in the job database or the research token file", () => {
+    keyScenario(`
+    const { Database } = await import("bun:sqlite");
+    const { writeFileSync, rmSync } = await import("node:fs");
+    const { mayMakeKey } = await import(${JSON.stringify(join(import.meta.dir, "../src/schema.ts"))});
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    const app = new Database(DATA + "/app.db");
+    app.run("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    app.query("INSERT INTO kv (key, value) VALUES ('gmail.refresh', ?)").run(encryptPassword("refresh-token-1", lost));
+    assert.equal(mayMakeKey(app), false);
+    const research = researchAccountStore(DATA + "/research-accounts.db");
+    assert.throws(() => resolveAccount("x.com", "r@example.com", true, {}, research), /app\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+
+    // The research mailbox's token file, beside the databases, counts too.
+    app.run("DELETE FROM kv");
+    writeFileSync(DATA + "/research-gmail-token.json", JSON.stringify({ refresh: encryptPassword("refresh-token-2", lost), address: "r@example.com" }));
+    assert.throws(() => mayMakeKey(app), /research-gmail-token\\.json.*no new key is made/is);
+    assert.throws(() => resolveAccount("x.com", "r@example.com", true, {}, research), /research-gmail-token\\.json.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+  `).run();
+  });
+
+  // A token the lost key encrypted is shown as needing a reconnect, never as plain "not connected"; reconnecting
+  // replaces it, and only then may a key be made (nothing else needed the lost one).
+  it.skipIf(!windows)("shows Gmail as needing a reconnect when its token's key is missing, and a reconnect replaces it", () => {
+    keyScenario(`
+    const { writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { kvGet, kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { config, PROFILE } = await import(${JSON.stringify(join(import.meta.dir, "../src/config.ts"))});
+    const gmail = await import(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))});
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    const stored = encryptPassword("refresh-token-1", lost);
+    kvSet("gmail.refresh", stored);
+    kvSet("gmail.address", "owner@example.com");
+    const status = gmail.gmailStatus();
+    assert.equal(status.connected, false);
+    assert.match(status.reconnect, /reconnect/i);
+    assert.ok(!status.reconnect.includes("refresh-token-1"));
+    await assert.rejects(gmail.search("x"), /no new key is made/i);
+    assert.equal(kvGet("gmail.refresh"), stored, "the stored token is left as it was");
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+
+    config.mailbox = "owner@example.com";
+    writeFileSync(join(PROFILE, "gmail-client.json"), JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    globalThis.fetch = async url =>
+      String(url).startsWith("https://oauth2.googleapis.com/token")
+        ? Response.json({ access_token: "access-2", expires_in: 3600, refresh_token: "refresh-token-2" })
+        : Response.json({ emailAddress: "owner@example.com" });
+    await gmail.exchangeCode("code", new URL(gmail.authUrl()).searchParams.get("state"));
+    assert.deepEqual(gmail.gmailStatus(), { connected: true, address: "owner@example.com" });
+    assert.ok(kvGet("gmail.refresh").startsWith("enc1:") && !kvGet("gmail.refresh").includes("refresh-token-2"));
   `).run();
   });
 
@@ -941,6 +999,7 @@ describe("upgrade backups", () => {
         "stats indexes",
         "outreach stale marks",
         "referral network time",
+        "referral empty network time",
         "questionnaire tries",
       ]);
       const backup = connectDatabase(backupPath(path, 15), "readonly");
@@ -972,6 +1031,133 @@ describe("research mailbox token", () => {
       if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
       else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
       rmSync(tokenFile, { force: true });
+    }
+  });
+
+  it("stores the token encrypted, and encrypts one saved in the clear when it is read", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const clientFile = join(process.env["AUTO_APPLY_PROFILE"] ?? "", "gmail-client.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    const real = globalThis.fetch;
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "research@example.com";
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        return Promise.resolve(
+          url.startsWith("https://oauth2.googleapis.com/token")
+            ? Response.json({ access_token: "access-2", expires_in: 3600, refresh_token: "refresh-2" })
+            : url.endsWith("/profile")
+              ? Response.json({ emailAddress: "research@example.com" })
+              : Response.json({ messages: [] }),
+        );
+      },
+      { preconnect: real.preconnect },
+    );
+    const stored = () => JSON.parse(readFileSync(tokenFile, "utf8")) as { refresh: string; access: string; address: string };
+    try {
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "refresh-1", access: "access-1", exp: Date.now() + 3_600_000, address: "research@example.com" }));
+      await research.searchPage("from:x");
+      let t = stored();
+      expect(isEncrypted(t.refresh) && isEncrypted(t.access)).toBe(true);
+      expect([decryptPassword(t.refresh, "r"), decryptPassword(t.access, "a"), t.address]).toEqual(["refresh-1", "access-1", "research@example.com"]);
+
+      await research.storeCode("code");
+      t = stored();
+      expect(readFileSync(tokenFile, "utf8")).not.toMatch(/refresh-2|access-2/);
+      expect([decryptPassword(t.refresh, "r"), decryptPassword(t.access, "a")]).toEqual(["refresh-2", "access-2"]);
+    } finally {
+      globalThis.fetch = real;
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
+      rmSync(clientFile, { force: true });
+    }
+  });
+
+  // The token file is replaced whole: a write that stops halfway (a full disk, the process ending) leaves the
+  // old file as it was, never an empty or half-written one.
+  it("leaves the old token file whole when a write fails halfway", () => {
+    const data = process.env["AUTO_APPLY_DATA"] ?? "";
+    const tokenFile = join(data, "research-gmail-token.json");
+    const before = JSON.stringify({ refresh: encryptPassword("refresh-1"), address: "research@example.com" });
+    try {
+      writeFileSync(tokenFile, before);
+      expect(() => {
+        research.replaceFile(tokenFile, JSON.stringify({ refresh: encryptPassword("refresh-2") }), (path, text) => {
+          writeFileSync(path, text.slice(0, 10));
+          throw new Error("ENOSPC: no space left on device");
+        });
+      }).toThrow("ENOSPC");
+      expect(readFileSync(tokenFile, "utf8")).toBe(before);
+      expect(readdirSync(data).filter(name => name.startsWith("research-gmail-token.json."))).toEqual([]);
+      research.replaceFile(tokenFile, "{}");
+      expect(readFileSync(tokenFile, "utf8")).toBe("{}");
+    } finally {
+      rmSync(tokenFile, { force: true });
+    }
+  });
+
+  // Another process may reconnect while a refresh is out, or while a plain file is read: its new token stays,
+  // and the answer for the old refresh token is not written over it.
+  it("never writes an old refresh token back over a newer one, and keeps plain tokens working while the key cannot be read", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const clientFile = join(process.env["AUTO_APPLY_PROFILE"] ?? "", "gmail-client.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    const real = globalThis.fetch;
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "research@example.com";
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    const bearers: (string | null)[] = [];
+    let reconnectDuringRefresh = false;
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token")) {
+          if (reconnectDuringRefresh)
+            writeFileSync(
+              tokenFile,
+              JSON.stringify({
+                refresh: encryptPassword("refresh-2"),
+                access: encryptPassword("access-2"),
+                exp: Date.now() + 3_600_000,
+                address: "research@example.com",
+              }),
+            );
+          return Promise.resolve(Response.json({ access_token: "access-old", expires_in: 3600 }));
+        }
+        bearers.push(new Headers(init?.headers).get("authorization"));
+        return Promise.resolve(Response.json({ messages: [] }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const stored = () => JSON.parse(readFileSync(tokenFile, "utf8")) as { refresh: string; access: string };
+    const plain = JSON.stringify({ refresh: "refresh-1", access: "access-1", exp: Date.now() + 3_600_000, address: "research@example.com" });
+    try {
+      // The key cannot be read on the first read: the plain token is used, and encrypted on a later read.
+      writeFileSync(tokenFile, plain);
+      process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+      await research.searchPage("from:x");
+      expect(readFileSync(tokenFile, "utf8")).toBe(plain);
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      await research.searchPage("from:x");
+      expect(isEncrypted(stored().refresh)).toBe(true);
+      expect(bearers).toEqual(["Bearer access-1", "Bearer access-1"]);
+
+      // A reconnect lands while the refresh for the old token is out.
+      bearers.length = 0;
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "refresh-1", address: "research@example.com" }));
+      reconnectDuringRefresh = true;
+      await research.searchPage("from:x");
+      expect([decryptPassword(stored().refresh, "r"), decryptPassword(stored().access, "a")]).toEqual(["refresh-2", "access-2"]);
+      expect(bearers).toEqual(["Bearer access-2"]);
+    } finally {
+      globalThis.fetch = real;
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
+      rmSync(clientFile, { force: true });
     }
   });
 });

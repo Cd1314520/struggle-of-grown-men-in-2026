@@ -75,10 +75,16 @@ export function changePerson(
       if (!claim.followUp) unsure.markSentByHand(id, claim.at);
     }
   }
+  // The owner is copying the email to send it by hand: the app keeps off it for a while.
+  if (b["hold"] === true) {
+    const why = unsure.hold(person, now);
+    if (why) return why;
+  }
   if (b["promote"] === true) store.promote(id);
   if (b["stage"] !== undefined) {
     if (!isPersonStage(b["stage"])) return `stage must be one of ${PERSON_STAGES.join(", ")}`;
     unsure.drop(id);
+    unsure.release(id);
     // When a first email went out by hand, so mail from before it is not taken for its reply.
     if (b["stage"] === "sent" && person.stage === "drafted") unsure.markSentByHand(id, now.toISOString());
     store.setStage(id, b["stage"], dayIn(outreachTimeZone(), now));
