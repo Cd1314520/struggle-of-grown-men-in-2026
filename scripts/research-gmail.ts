@@ -5,7 +5,8 @@
 // clear by an earlier version is encrypted in place when it is read.
 // The address comes from RESEARCH_ACCOUNT_EMAIL (set it where the MCP server is configured, or in the shell
 // that runs research-gmail-auth.ts); there is no default, so no real address lives in the repository.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { accountsKey, decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { bodyText, header } from "../src/gmail-message";
@@ -54,16 +55,42 @@ function open(value: string) {
     );
   }
 }
+// Written to a file of its own beside the old one, then renamed over it: a write that stops halfway (a full
+// disk, the process ending) leaves the old file whole. `write` is replaceable for the tests.
+export function replaceFile(
+  path: string,
+  text: string,
+  write = (draft: string, body: string) => {
+    writeFileSync(draft, body, { mode: 0o600, flag: "wx" });
+  },
+) {
+  const draft = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    write(draft, text);
+    renameSync(draft, path);
+  } finally {
+    rmSync(draft, { force: true });
+  }
+}
 const writeToken = (t: Token) => {
   const key = tokenKey();
   const sealed = { ...t, refresh: encryptPassword(t.refresh, key), ...(t.access ? { access: encryptPassword(t.access, key) } : {}) };
-  writeFileSync(TOKEN_FILE, JSON.stringify(sealed), { mode: 0o600 });
+  replaceFile(TOKEN_FILE, JSON.stringify(sealed));
 };
+const fileText = () => (existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8") : null);
+// A plain file from an earlier version is encrypted in place, unless another process changed it since it was
+// read (a reconnect) or the key cannot be read just now: the plain token is used, and encrypted on a later read.
 function readToken(): Token | null {
-  if (!existsSync(TOKEN_FILE)) return null;
-  const stored = JSON.parse(readFileSync(TOKEN_FILE, "utf8")) as Token;
+  const text = fileText();
+  if (text === null) return null;
+  const stored = JSON.parse(text) as Token;
   const token = { ...stored, refresh: open(stored.refresh), ...(stored.access ? { access: open(stored.access) } : {}) };
-  if (!isEncrypted(stored.refresh) || (stored.access && !isEncrypted(stored.access))) writeToken(token);
+  if (!isEncrypted(stored.refresh) || (stored.access && !isEncrypted(stored.access)))
+    try {
+      if (fileText() === text) writeToken(token);
+    } catch {
+      // left in the clear for now
+    }
   return token;
 }
 
@@ -116,7 +143,10 @@ async function accessToken() {
     );
   if (t.access && t.exp && t.exp > Date.now()) return t.access;
   const n = await tokenRequest({ refresh_token: t.refresh, grant_type: "refresh_token" });
-  writeToken({ ...t, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 });
+  // Another process may have reconnected while the refresh was out: its token stays, and is read again.
+  const now = readToken();
+  if (now?.refresh !== t.refresh) return accessToken();
+  writeToken({ ...now, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 });
   return n.access_token;
 }
 

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { decryptPassword, isEncrypted } from "../src/account-crypto";
+import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
 import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, gmailStatus, search } from "../src/gmail";
@@ -218,5 +219,41 @@ describe("reconnecting Gmail", () => {
     expect(kvGet("gmail.access")).toStartWith("enc1:");
     expect(token("gmail.refresh")).toBe("old-refresh");
     expect(token("gmail.access")).toBe(oldAccess);
+  });
+
+  // The first read after the upgrade encrypts the plain tokens; when the key cannot be read just then (a key
+  // file that will not open, DPAPI failing), the plain tokens still work and are encrypted on a later read.
+  it("keeps using plain tokens, and shows Gmail connected, while the key cannot be read to encrypt them", async () => {
+    connected();
+    const tokens = google(() => Response.json({ messages: [] }));
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+    try {
+      expect(gmailStatus()).toEqual({ connected: true, address: "owner@example.com" });
+      await search("from:someone");
+      expect(tokens).toEqual(["Bearer old-access"]);
+      expect(kvGet("gmail.refresh")).toBe("old-refresh");
+      expect(kvGet("gmail.access")).toBe(oldAccess);
+    } finally {
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+    }
+    expect(gmailStatus()).toEqual({ connected: true, address: "owner@example.com" });
+    expect(kvGet("gmail.refresh")).toStartWith("enc1:");
+    expect(token("gmail.refresh")).toBe("old-refresh");
+  });
+
+  // The access token is only a cache: one the key cannot open, or a damaged one, gives way to a new one
+  // fetched with the refresh token.
+  it("gets a new access token with the refresh token when the cached one cannot be read", async () => {
+    connected();
+    const tokens = google(() => Response.json({ messages: [] }));
+    for (const unreadable of [encryptPassword(oldAccess, randomBytes(32)), "enc1:damaged", "{damaged"]) {
+      kvSet("gmail.access", unreadable);
+      await search("from:someone");
+      expect((JSON.parse(token("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+      expect(kvGet("gmail.access")).toStartWith("enc1:");
+    }
+    expect(tokens).toEqual(["Bearer new-access", "Bearer new-access", "Bearer new-access"]);
+    expect(token("gmail.refresh")).toBe("old-refresh");
   });
 });

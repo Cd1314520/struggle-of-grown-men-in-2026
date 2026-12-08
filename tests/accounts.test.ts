@@ -1072,4 +1072,90 @@ describe("research mailbox token", () => {
       rmSync(clientFile, { force: true });
     }
   });
+
+  // The token file is replaced whole: a write that stops halfway (a full disk, the process ending) leaves the
+  // old file as it was, never an empty or half-written one.
+  it("leaves the old token file whole when a write fails halfway", () => {
+    const data = process.env["AUTO_APPLY_DATA"] ?? "";
+    const tokenFile = join(data, "research-gmail-token.json");
+    const before = JSON.stringify({ refresh: encryptPassword("refresh-1"), address: "research@example.com" });
+    try {
+      writeFileSync(tokenFile, before);
+      expect(() => {
+        research.replaceFile(tokenFile, JSON.stringify({ refresh: encryptPassword("refresh-2") }), (path, text) => {
+          writeFileSync(path, text.slice(0, 10));
+          throw new Error("ENOSPC: no space left on device");
+        });
+      }).toThrow("ENOSPC");
+      expect(readFileSync(tokenFile, "utf8")).toBe(before);
+      expect(readdirSync(data).filter(name => name.startsWith("research-gmail-token.json."))).toEqual([]);
+      research.replaceFile(tokenFile, "{}");
+      expect(readFileSync(tokenFile, "utf8")).toBe("{}");
+    } finally {
+      rmSync(tokenFile, { force: true });
+    }
+  });
+
+  // Another process may reconnect while a refresh is out, or while a plain file is read: its new token stays,
+  // and the answer for the old refresh token is not written over it.
+  it("never writes an old refresh token back over a newer one, and keeps plain tokens working while the key cannot be read", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const clientFile = join(process.env["AUTO_APPLY_PROFILE"] ?? "", "gmail-client.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    const real = globalThis.fetch;
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "research@example.com";
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    const bearers: (string | null)[] = [];
+    let reconnectDuringRefresh = false;
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token")) {
+          if (reconnectDuringRefresh)
+            writeFileSync(
+              tokenFile,
+              JSON.stringify({
+                refresh: encryptPassword("refresh-2"),
+                access: encryptPassword("access-2"),
+                exp: Date.now() + 3_600_000,
+                address: "research@example.com",
+              }),
+            );
+          return Promise.resolve(Response.json({ access_token: "access-old", expires_in: 3600 }));
+        }
+        bearers.push(new Headers(init?.headers).get("authorization"));
+        return Promise.resolve(Response.json({ messages: [] }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const stored = () => JSON.parse(readFileSync(tokenFile, "utf8")) as { refresh: string; access: string };
+    const plain = JSON.stringify({ refresh: "refresh-1", access: "access-1", exp: Date.now() + 3_600_000, address: "research@example.com" });
+    try {
+      // The key cannot be read on the first read: the plain token is used, and encrypted on a later read.
+      writeFileSync(tokenFile, plain);
+      process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+      await research.searchPage("from:x");
+      expect(readFileSync(tokenFile, "utf8")).toBe(plain);
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      await research.searchPage("from:x");
+      expect(isEncrypted(stored().refresh)).toBe(true);
+      expect(bearers).toEqual(["Bearer access-1", "Bearer access-1"]);
+
+      // A reconnect lands while the refresh for the old token is out.
+      bearers.length = 0;
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "refresh-1", address: "research@example.com" }));
+      reconnectDuringRefresh = true;
+      await research.searchPage("from:x");
+      expect([decryptPassword(stored().refresh, "r"), decryptPassword(stored().access, "a")]).toEqual(["refresh-2", "access-2"]);
+      expect(bearers).toEqual(["Bearer access-2"]);
+    } finally {
+      globalThis.fetch = real;
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
+      rmSync(clientFile, { force: true });
+    }
+  });
 });

@@ -89,9 +89,15 @@ function readToken(name: TokenKey): string | null {
   const stored = kvGet(name);
   if (stored === null) return null;
   if (isEncrypted(stored)) return decryptPassword(stored, name, tokenKey());
-  db.transaction(() => {
-    if (kvGet(name) === stored) storeToken(name, stored);
-  })();
+  // A plain token works as it is: when the key cannot be read just now or the write fails, it is encrypted on
+  // a later read instead.
+  try {
+    db.transaction(() => {
+      if (kvGet(name) === stored) storeToken(name, stored);
+    })();
+  } catch {
+    // left in the clear for now
+  }
   return stored;
 }
 
@@ -141,8 +147,22 @@ export function gmailStatus(): { connected: boolean; address: string | null; rec
 // connected the configured mailbox (codes sent there then wait for the candidate).
 export const applicationMailbox = () => gmailStatus().address ?? config.mailbox?.trim() ?? "";
 
+// The access token is only a cache: one that cannot be read (another key, damaged) is dropped, and the refresh
+// token fetches a new one.
+function cachedAccess() {
+  try {
+    return JSON.parse(readToken("gmail.access") ?? "null") as { token: string; exp: number } | null;
+  } catch {
+    const stored = kvGet("gmail.access");
+    db.transaction(() => {
+      if (stored !== null && kvGet("gmail.access") === stored) kvDelete("gmail.access");
+    })();
+    return null;
+  }
+}
+
 async function accessToken() {
-  const cached = JSON.parse(readToken("gmail.access") ?? "null") as { token: string; exp: number } | null;
+  const cached = cachedAccess();
   if (cached && cached.exp > Date.now()) return cached.token;
   const refresh = readToken("gmail.refresh");
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
