@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
-import { applicationMailbox, authUrl, checkOAuthState, exchangeCode } from "../src/gmail";
+import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, search } from "../src/gmail";
 
 const initial = config.mailbox;
 afterEach(() => {
@@ -166,5 +166,36 @@ describe("reconnecting Gmail", () => {
     expect(kvGet("gmail.refresh")).toBe("new-refresh");
     expect((JSON.parse(kvGet("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
     expect(kvGet("gmail.address")).toBe("Owner@example.com");
+  });
+
+  // A read that began refreshing the old mailbox's token before the reconnect must not store or use it after.
+  it("never lets a refresh of the old token overwrite the reconnected one", async () => {
+    const state = connected();
+    kvSet("gmail.access", JSON.stringify({ token: "old-access", exp: Date.now() - 1000 }));
+    let release = () => {};
+    const held = new Promise<void>(resolve => (release = resolve));
+    const tokens: (string | null)[] = [];
+    globalThis.fetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token")) {
+          const form = init?.body as URLSearchParams;
+          if (form.get("refresh_token") === "old-refresh") {
+            await held;
+            return Response.json({ access_token: "stale-access", expires_in: 3600 });
+          }
+          return Response.json({ access_token: "new-access", expires_in: 3600, refresh_token: "new-refresh" });
+        }
+        tokens.push(new Headers(init?.headers).get("authorization"));
+        return url.endsWith("/profile") ? Response.json({ emailAddress: "owner@example.com" }) : Response.json({ messages: [] });
+      },
+      { preconnect: real.preconnect },
+    );
+    const reading = search("from:someone");
+    expect(await reconnect(state)).toBe("");
+    release();
+    await reading;
+    expect((JSON.parse(kvGet("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+    expect(tokens).toEqual(["Bearer new-access", "Bearer new-access"]);
   });
 });

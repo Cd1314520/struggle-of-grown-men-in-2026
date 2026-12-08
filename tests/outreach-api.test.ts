@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { outreachStore, type Person } from "../src/leads";
-import { changePerson, dropLead, outreachState, replyBumps, syncOutreachMail } from "../src/outreach-leads-api";
+import { changePerson, dropLead, outreachState, replyBumps, searchPages, syncOutreachMail } from "../src/outreach-leads-api";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -146,6 +146,98 @@ describe("outreach page state", () => {
     );
     expect(await syncOutreachMail(s, mail)).toEqual({ checked: 4, replied: 2 });
     expect([a, b, c, d].map(p => s.person(p.id)?.stage)).toEqual(["sent", "replied", "sent", "replied"]);
+  });
+
+  it("marks only the outreach a reply answers when two share an address", async () => {
+    const s = store();
+    const a = seed(s).person;
+    const lead = seed(s).lead;
+    const b = s.addPerson({ ...a, lead_id: lead.id });
+    if (!b) throw new Error("no second person");
+    for (const p of [a, b]) s.setStage(p.id, "sent", DAY);
+    const mail = mailbox({ [a.email]: [{ thread: "ta", subject: "Re: Hi", receivedMs: after }] }, { [a.id]: "ta", [b.id]: "tb" });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 1 });
+    expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["replied", "sent"]);
+  });
+
+  it("does not take mail from before the app sent the email, even the same day", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = mailbox({ [p.email]: [{ thread: "tp", subject: "Re: Hi", receivedMs: after - 3_600_000 }] }, { [p.id]: "tp" });
+    mail.sent = () => ({ threadId: "tp", messageId: "<m@example.com>", at: new Date(after).toISOString() });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+  });
+
+  it("takes a Re: reply to an email the app sent that came in a new thread", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = mailbox({ [p.email]: [{ thread: "new", subject: "Re: Hi", receivedMs: after }] }, { [p.id]: "tp" });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
+  });
+
+  it("gives a reply in a new thread to one outreach only, the one sent last before it", async () => {
+    const s = store();
+    const a = seed(s).person;
+    const lead = seed(s).lead;
+    const b = s.addPerson({ ...a, lead_id: lead.id });
+    if (!b) throw new Error("no second person");
+    for (const p of [a, b]) s.setStage(p.id, "sent", DAY);
+    const times: Record<number, string> = { [a.id]: "2026-11-18T15:00:00Z", [b.id]: "2026-11-18T17:00:00Z" };
+    const mail = {
+      ...mailbox({ [a.email]: [{ thread: "new", subject: "AW: Hi", receivedMs: after }] }),
+      sent: (id: number) => ({ threadId: `t${id}`, messageId: "<m@example.com>", at: times[id] ?? "" }),
+    };
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 1 });
+    expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["sent", "replied"]);
+  });
+
+  it("does not take mail from before an email sent by hand, even the same day", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = { ...mailbox({ [p.email]: [{ subject: "Re: Hi", receivedMs: NOW.getTime() - 3_600_000 }] }), sentByHand: () => NOW.toISOString() };
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
+  });
+
+  it("reads the second page of a person's mail", async () => {
+    const pages: (string | undefined)[] = [];
+    const got = await searchPages("from:sam@example.com", 100, (_q, max, page) => {
+      pages.push(page);
+      return Promise.resolve(
+        page
+          ? { messages: [{ id: "2", from: "", subject: "Re: Hi", snippet: "", date: "" }], next: null }
+          : { messages: Array.from({ length: Math.min(25, max) }, (_, i) => ({ id: `1-${i}`, from: "", subject: "x", snippet: "", date: "" })), next: "p2" },
+      );
+    });
+    expect(pages).toEqual([undefined, "p2"]);
+    expect(got.length).toBe(26);
+    expect(got.at(-1)?.subject).toBe("Re: Hi");
+  });
+
+  it("asks for more than one page of mail from a person", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const asked: number[] = [];
+    const mail = {
+      ...mailbox({}),
+      search: (_q: string, max: number) => {
+        asked.push(max);
+        return Promise.resolve([]);
+      },
+    };
+    await syncOutreachMail(s, mail);
+    expect(asked[0]).toBeGreaterThan(10);
+  });
+
+  it("takes an AW: reply to an email sent by hand", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = mailbox({ [p.email]: [{ subject: "AW: Hi", receivedMs: after }] });
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
   });
 
   it("leaves a person the owner closed while the mail check ran", async () => {

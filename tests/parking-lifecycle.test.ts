@@ -49,6 +49,7 @@ describe("durable parking lifecycle", () => {
   it("still parks on the queued questions at the last checkpoint when the page has just moved on", () => runScenarios(["batch-known-last-moved"]));
   it("skips after the approved click only for what the site demands then, and an hCaptcha only on Lever", () => runScenarios(["skip-after-submit"]));
   it("retries a site outage after a few hours", () => runScenarios(["retry-site-down"]));
+  it("retries a hand-off that a thousand older ones waiting on the user sort before", () => runScenarios(["retry-backlog"]));
   it("keeps a new application to a stopped blocker's employer waiting until that one is finished", () => runScenarios(["manual-same-employer"]));
   it("applies to the most recently opened posting first", () => runScenarios(["freshest-first"]));
   it("spreads new applications to older postings over the day, but not one opened today", () => runScenarios(["paced"]));
@@ -65,6 +66,8 @@ describe("durable parking lifecycle", () => {
   it("preserves open/answered gates across process restart and quarantines the final-submit marker", () => runScenarios(["restart-setup", "restart-resume"]));
   it("refuses hold and reject while the final submission is under way, and a restart shows it as unclear", () =>
     runScenarios(["hold-submitting-setup", "hold-submitting-resume"]));
+  it("shows an application held after its final click before the upgrade as unclear after a restart", () =>
+    runScenarios(["restart-held-setup", "restart-held-resume"]));
   it("keeps a queued verification across a restart and returns an interrupted one to ambiguity", () =>
     runScenarios(["restart-verify-setup", "restart-verify-resume"]));
   it("does not retry a newer handoff because of a blocker recorded for an older gate", () => runScenarios(["stale-blocker"]));

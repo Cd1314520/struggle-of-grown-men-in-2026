@@ -684,6 +684,17 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("leads with the US listing's place when it switches a job not yet assessed", () => {
+    scenario(`
+    const role = { source: "lever", company: "Acme", title: "Data Engineer" };
+    const id = store.insertJob({ ...role, url: "https://jobs.example/acme/london", location: "London, United Kingdom", description: null });
+    assert.equal(store.insertJob({ ...role, url: "https://jobs.example/acme/nyc", location: "New York, NY", description: "Build pipelines." }), null);
+    const row = store.getJob(id);
+    assert.deepEqual([row.url, row.location, row.description, row.status], ["https://jobs.example/acme/nyc", "New York, NY | London, United Kingdom", "Build pipelines.", "found"]);
+    assert.equal(store.appliedLocation(row), "New York, NY");
+  `);
+  });
+
   it("moves existing jobs off a listing abroad at start, except ones that cannot move", () => {
     scenario(`
     const { preferUsListings } = await import(${JSON.stringify(join(import.meta.dir, "../src/listings.ts"))});
@@ -923,6 +934,26 @@ describe("postings, duplicates and sources", () => {
     assert.deepEqual([kept.url, kept.source, kept.location, kept.status], ["https://www.linkedin.com/jobs/view/1", "linkedin", "Berlin", "filling"]);
     assert.equal(kept.fill_checkpoint, "{}");
     assert.ok(!store.jobSources(1).some(s => s.url === "https://www.linkedin.com/jobs/view/1"), "its own listing is still the one applied through");
+  `);
+  });
+
+  it("keeps the employer link a folded-away job found while the sweep was paused", () => {
+    scenario(`
+    job(1, { company: "Acme", title: "Data Engineer", source: "linkedin", url: "https://www.linkedin.com/jobs/view/1", status: "triaged" });
+    job(2, { company: "Acme", title: "Data Engineer", source: "indeed", url: "https://www.indeed.com/viewjob?jk=2", status: "found" });
+
+    // Pauses come before the employer and before each row. Job 1 is kept and job 2 will fold into it;
+    // before job 2 is decided on, the app finds the employer's own form for it.
+    const sweep = store.dedupeSweep(-1);
+    sweep.next();
+    sweep.next();
+    sweep.next();
+    store.applyThrough(store.getJob(2), "https://boards.example/acme/de", "greenhouse", null);
+    for (const _ of sweep);
+
+    assert.equal(store.getJob(2), null);
+    assert.deepEqual([store.getJob(1).url, store.getJob(1).source], ["https://boards.example/acme/de", "greenhouse"]);
+    assert.deepEqual(store.jobSources(1).map(s => s.url).sort(), ["https://www.indeed.com/viewjob?jk=2", "https://www.linkedin.com/jobs/view/1"]);
   `);
   });
 

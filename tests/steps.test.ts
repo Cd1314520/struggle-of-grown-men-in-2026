@@ -32,6 +32,15 @@ function scenario(body: string) {
 }
 
 describe("application steps", () => {
+  it("keeps a sent application where it is when the owner adds a reminder for themselves", () => {
+    scenario(`
+    job(1);
+    assert.equal(steps.addStep(getJob(1), { kind: "other", title: "Check portal Friday", source: "user" }).added, true);
+    assert.equal(getJob(1).status, "submitted");
+    assert.equal(statusHistory(1).filter(c => c.to_status === "interview").length, 0);
+    `);
+  });
+
   it("moves a sent application into process with its first step, and adds a message's request once", () => {
     scenario(`
     job(1);

@@ -107,6 +107,9 @@ export interface ImportRecord {
   connections: number;
   updates: number;
   at: string;
+  // When an export whose network replaced the stored one (empty or not) was made: its day, and the time
+  // of day when the file tells it; null when its network was not read.
+  network_at: string | null;
 }
 
 // A LinkedIn profile's id from its URL (linkedin.com/in/<id>), lower case; "" when there is none.
@@ -304,16 +307,20 @@ export function referralStore(db: Database) {
 
     lastExport: () =>
       db.query<ImportRecord, []>("SELECT * FROM referral_imports WHERE kind = 'export' ORDER BY exported_on DESC, id DESC LIMIT 1").get() ?? null,
+    // When the newest export whose network replaced the stored one was made (network_at).
+    lastConnectionsExport: () =>
+      db.query<{ at: string | null }, []>("SELECT max(network_at) AS at FROM referral_imports WHERE kind = 'export'").get()?.at ?? null,
     imported: (fingerprint: string) =>
       !!db.query<{ id: number }, [string]>("SELECT id FROM referral_imports WHERE kind = 'internscouter' AND fingerprint = ?").get(fingerprint),
-    recordImport(r: Omit<ImportRecord, "id" | "at">) {
-      db.query("INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections, updates) VALUES (?, ?, ?, ?, ?, ?)").run(
+    recordImport(r: Omit<ImportRecord, "id" | "at" | "network_at"> & { network_at?: string | null }) {
+      db.query("INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections, updates, network_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
         r.kind,
         r.file,
         r.fingerprint,
         r.exported_on,
         r.connections,
         r.updates,
+        r.network_at ?? null,
       );
     },
 

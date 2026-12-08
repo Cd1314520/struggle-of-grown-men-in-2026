@@ -5,12 +5,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
-import { finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import { candidateOf, finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
 import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS, plainPasswordBackup } from "../src/schema";
 import * as research from "../scripts/research-gmail";
 
 // Most cases start child processes (one per restart, or a DPAPI call through PowerShell): more than 5 s on a busy machine.
-setDefaultTimeout(30_000);
+// Same cap as the --timeout 60000 in the "test" script, so a plain `bun test` of this file gets it too.
+setDefaultTimeout(60_000);
 
 const prelude = `
 import assert from "node:assert/strict";
@@ -496,7 +497,14 @@ describe("passwords are encrypted at rest", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       old.run("INSERT INTO password_resets (domain, password) VALUES ('a.example', 'plain-reset-1')");
 
-      expect(migrate(old).map(m => m.name)).toEqual(["encrypt passwords", "outreach person ids", "password reset email", "stats indexes"]);
+      expect(migrate(old).map(m => m.name)).toEqual([
+        "encrypt passwords",
+        "outreach person ids",
+        "password reset email",
+        "stats indexes",
+        "outreach stale marks",
+        "referral network time",
+      ]);
       const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
       const first = rows().map(r => r.password);
       expect(first.every(isEncrypted)).toBe(true);
@@ -658,6 +666,40 @@ describe("the password key", () => {
   `).run();
   });
 
+  // Opening a database that still holds plain passwords encrypts them (migration): that must not make a new
+  // key either while the other account database holds values saved with the lost one.
+  it("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
+    keyScenario(`
+    const { Database } = await import("bun:sqlite");
+    const { connectDatabase, migrate, MIGRATIONS, RESEARCH_ACCOUNTS_MIGRATIONS } = await import(${JSON.stringify(join(import.meta.dir, "../src/schema.ts"))});
+    const { rmSync } = await import("node:fs");
+    const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
+    const app = new Database(DATA + "/app.db");
+    app.run("CREATE TABLE accounts (domain TEXT PRIMARY KEY, email TEXT NOT NULL, password TEXT NOT NULL)");
+    app.query("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', ?)").run(encryptPassword("Job-login-aA1!", lost));
+    app.close();
+    const old = connectDatabase(DATA + "/research-accounts.db", "create");
+    migrate(old, RESEARCH_ACCOUNTS_MIGRATIONS.slice(0, 1));
+    old.run("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', 'Plain-research-aA1!')");
+    old.close();
+    assert.throws(() => researchAccountStore(DATA + "/research-accounts.db"), /app\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+
+    // The other way round: the job database upgrades with plain passwords, the research one holds ciphertext.
+    rmSync(DATA + "/app.db");
+    const research = new Database(DATA + "/research-accounts.db");
+    research.run("DELETE FROM accounts");
+    research.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'r@example.com', ?)").run(encryptPassword("Research-aA1!", lost));
+    research.close();
+    const main = connectDatabase(DATA + "/app.db", "create");
+    migrate(main, MIGRATIONS.slice(0, 16));
+    main.run("INSERT INTO accounts (domain, email, password) VALUES ('acme.example', 'app@example.com', 'Plain-job-aA1!')");
+    assert.throws(() => migrate(main), /research-accounts\\.db.*no new key is made/is);
+    assert.ok(!existsSync(secretKeyPath()), "no key was made");
+    main.close();
+  `).run();
+  });
+
   it.skipIf(!windows)("uses data/accounts.key, never a new key, when the job database holds values saved with it", () => {
     const legacy = randomBytes(32);
     const s = keyScenario(`
@@ -771,6 +813,98 @@ describe("a pending password is bound to the email it was handed out for", () =>
     }
   });
 
+  // Rows kept before pending passwords recorded their email have none: the address the sign-up was made with
+  // is unknown, so a first registration's row is never saved under whatever the mailbox is now.
+  it("refuses a first registration's pending password kept without an email, and registers afresh", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    try {
+      store.query("INSERT INTO password_resets (domain, password, email) VALUES ('x.com', ?, NULL)").run(encryptPassword("Legacy-pending-aA1!"));
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-pending-aA1!"), "new@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(store.query("SELECT 1 FROM accounts").get()).toBeNull();
+      const again = JSON.parse(resolveAccount("x.com", "new@example.com", true, {}, store)) as { password: string; candidate: string };
+      expect(again.password).not.toBe("Legacy-pending-aA1!");
+      expect(JSON.parse(finishPasswordReset("x.com", again.candidate, "new@example.com", store) ?? "null")).toMatchObject({
+        saved: true,
+        email: "new@example.com",
+      });
+
+      // A reset of a stored login is saved under that login's own email, so an old row without one still confirms.
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, datetime('now', '+1 second'))")
+        .run(encryptPassword("Legacy-reset-aA1!"));
+      expect(JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-reset-aA1!"), "other@example.com", store) ?? "null")).toEqual({
+        saved: true,
+        domain: "x.com",
+        email: "new@example.com",
+      });
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The tenant got a login for another address after the old row was handed out: the row is not a reset of it.
+  it("refuses a pending password kept without an email that is older than the tenant's login for another address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const login = () => store.query<{ email: string; password: string }, []>("SELECT email, password FROM accounts WHERE domain = 'x.com'").get();
+    try {
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Legacy-pending-aA1!"));
+      store.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'b@example.com', ?)").run(encryptPassword("Current-login-aA1!"));
+      const before = login();
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-pending-aA1!"), "b@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(login()).toEqual(before);
+      // A new round with the current mailbox confirms as usual.
+      const candidate = startPasswordReset("x.com", "New-login-pass-aA1!", "b@example.com", store);
+      expect(JSON.parse(finishPasswordReset("x.com", candidate, "b@example.com", store) ?? "null")).toEqual({
+        saved: true,
+        domain: "x.com",
+        email: "b@example.com",
+      });
+      expect(login()?.password).not.toBe(before?.password);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Both times keep only the second: a row handed out in the same second as another address's login is not
+  // shown to be that login's own reset.
+  it("refuses a pending password kept without an email that was handed out in the same second as the tenant's login for another address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const login = () => store.query<{ email: string; password: string }, []>("SELECT email, password FROM accounts WHERE domain = 'x.com'").get();
+    try {
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Mailbox-a-pending-aA1!"));
+      store
+        .query("INSERT INTO accounts (domain, email, password, created_at) VALUES ('x.com', 'b@example.com', ?, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Mailbox-b-login-aA1!"));
+      const before = login();
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Mailbox-a-pending-aA1!"), "b@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(login()).toEqual(before);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("saves the confirmation when the mailbox is unchanged", () => {
     const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
     const store = researchAccountStore(join(dir, "research-accounts.db"));
@@ -798,7 +932,15 @@ describe("upgrade backups", () => {
       old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
       writeFileSync(backupPath(path, 15), "SQLite format 3\0 cut short");
       const applied = migrate(old);
-      expect(applied.map(m => m.name)).toEqual(["password resets", "encrypt passwords", "outreach person ids", "password reset email", "stats indexes"]);
+      expect(applied.map(m => m.name)).toEqual([
+        "password resets",
+        "encrypt passwords",
+        "outreach person ids",
+        "password reset email",
+        "stats indexes",
+        "outreach stale marks",
+        "referral network time",
+      ]);
       const backup = connectDatabase(backupPath(path, 15), "readonly");
       expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
       backup.close();

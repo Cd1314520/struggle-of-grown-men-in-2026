@@ -212,8 +212,9 @@ function verifyAmbiguous(job: Job, gate: Gate) {
   }
 }
 
+// Every hand-off, not the first thousand: older ones waiting on the user must not hide one that can be retried.
 export function retryPassingHandoffs() {
-  for (const job of jobsByStatus("needs_manual")) {
+  for (const job of jobsInStatuses(["needs_manual"])) {
     const gate = getOpenGate(job.id);
     if (!gate || manualLeaseGate(job.id) || !readCheckpoint(job.id)) continue;
     if (gate.kind === "submission_ambiguous") {
@@ -311,8 +312,14 @@ function pruneOldChatter() {
 // What a restart finds in the fill stage. Open gates remain parked; answered gates remain queued. A
 // marker is never cleared by startup, generic retry, or the act of requesting approval.
 function recoverInterruptedFills() {
-  for (const j of jobsInStatuses(FILL_STAGE)) {
-    if (fillPhase(j.id) === "verify_queued") continue;
+  for (const j of jobsInStatuses([...FILL_STAGE, "held"])) {
+    // Before hold was refused during the final click, an application could be held with the click
+    // authorized: it may have been sent, so it is shown as unclear rather than as held.
+    if (j.status === "held") {
+      if (!isSubmitting(j.id)) continue;
+      if (!moveJob(j.id, "held", { status: "needs_manual", note: "Held after its final submission was authorized; it may have been sent" })) continue;
+      j.status = "needs_manual";
+    } else if (fillPhase(j.id) === "verify_queued") continue;
     const checkpoint = readCheckpoint(j.id) ?? defaultCheckpoint(j, lastSlot(j.id) ?? 0);
     const gate = getOpenGate(j.id);
     if (isSubmitting(j.id)) {

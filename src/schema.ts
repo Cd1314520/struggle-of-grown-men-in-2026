@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted } from "./account-crypto";
+import { basename, dirname, join, resolve } from "node:path";
+import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
 
 export interface Migration {
   version: number;
@@ -351,7 +352,7 @@ function answerBank(db: Database) {
 // companies and people the daily list suggested on which day, and each file read. Nothing here is ever
 // sent anywhere: the owner sends every message by hand.
 function referrals(db: Database) {
-  // Made already, under the fork's numbering (renumberForkReferrals).
+  // Made already, under the fork's numbering (see migrate).
   if (hasTable(db, "referral_contacts")) return;
   runEach(db, [
     `CREATE TABLE referral_contacts (
@@ -696,6 +697,56 @@ function outreachPersonIds(db: Database) {
   if (top > 0) db.query("INSERT INTO sqlite_sequence (name, seq) VALUES ('outreach_people', ?)").run(top);
 }
 
+// Version 18 kept the ids rows already had, so a draft written before it may hold the id of a deleted
+// person, and with it what the kv table kept for that person. Such a mark is dropped: one naming no person;
+// an unsure send whose claim names another lead or address; a send record or bounce on a draft, since the
+// app moves whoever it sent to on from drafted; and a refusal of a draft written, or last changed, after it
+// (unless an unsure send that names this very draft stands behind it).
+function outreachStaleMarks(db: Database) {
+  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string; changed: string }, [number]>(
+    "SELECT lead_id, email, stage, drafted_on, strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) AS changed FROM outreach_people WHERE id = ?",
+  );
+  const marks = db.query<{ key: string; value: string }, []>("SELECT key, value FROM kv WHERE key GLOB 'outreach.*'").all();
+  const claimFor = (value: string | undefined): { lead?: unknown; to?: unknown } | null => {
+    try {
+      return value === undefined ? null : (JSON.parse(value) as { lead?: unknown; to?: unknown } | null);
+    } catch {
+      return null;
+    }
+  };
+  const values = new Map(marks.map(m => [m.key, m.value]));
+  const stale: string[] = [];
+  for (const { key, value } of marks) {
+    const m = /^outreach\.(sent|refused|unsure|bounced)\.(\d+)$/.exec(key);
+    if (!m) continue;
+    const id = Number(m[2]);
+    const p = person.get(id);
+    const unsure = claimFor(values.get(`outreach.unsure.${id}`));
+    const unsureIsTheirs = !!p && !!unsure && unsure.lead === p.lead_id && unsure.to === p.email;
+    if (!p) stale.push(key);
+    else if (m[1] === "unsure") {
+      if (!unsureIsTheirs) stale.push(key);
+    } else if (m[1] === "sent" || m[1] === "bounced") {
+      if (p.stage === "drafted") stale.push(key);
+    } else if (p.stage === "drafted" && !unsureIsTheirs) {
+      const at = Date.parse(value);
+      if (Number.isFinite(at) && (p.drafted_on > value.slice(0, 10) || Date.parse(p.changed) > at)) stale.push(key);
+    }
+  }
+  const drop = db.query("DELETE FROM kv WHERE key = ?");
+  for (const key of stale) drop.run(key);
+}
+
+// When each LinkedIn export whose network replaced the stored one was made, finer than its day, so an
+// older export read afterwards, the same day or after an empty one, never brings the old network back.
+// Earlier imports kept only the day, and only a network that was not empty counted.
+function referralNetworkTime(db: Database) {
+  runEach(db, [
+    "ALTER TABLE referral_imports ADD COLUMN network_at TEXT",
+    "UPDATE referral_imports SET network_at = exported_on WHERE kind = 'export' AND connections > 0",
+  ]);
+}
+
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
 // The research accounts database (RESEARCH_ACCOUNTS_MIGRATIONS below) has the same table.
 const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
@@ -704,20 +755,65 @@ const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
   started_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`;
 
+// A new key may be made only while no account database holds an encrypted value: one that does needs its own
+// key, and a key made in its place could not read those values and would end up replacing them. The job and
+// research databases share the key file, so the other one in the same folder counts too; one that cannot be
+// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
+const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
+const CIPHERTEXT_QUERIES = {
+  accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
+  password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
+} as const;
+const holdsCiphertext = (db: Database) =>
+  db
+    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
+    .all()
+    .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
+
+function otherDatabaseWithCiphertext(store: Database): string | undefined {
+  if (!store.filename || store.filename === ":memory:") return undefined;
+  const own = resolve(store.filename);
+  for (const name of ACCOUNT_DATABASES) {
+    const path = join(dirname(own), name);
+    if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
+    try {
+      const other = connectDatabase(path, "readonly");
+      try {
+        if (holdsCiphertext(other)) return path;
+      } finally {
+        other.close();
+      }
+    } catch {
+      return path;
+    }
+  }
+  return undefined;
+}
+
+// For accountsKey's `create`: false when this database holds ciphertext; throws when the other one does.
+export function mayMakeKey(store: Database): boolean {
+  if (holdsCiphertext(store)) return false;
+  const other = otherDatabaseWithCiphertext(store);
+  if (other)
+    throw new Error(
+      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
+    );
+  return true;
+}
+
 // Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values
 // already encrypted are left as they are, so running it again changes nothing. The key is read only when a
-// row needs it, so a database without plain passwords never makes one; and one is made only when no row is
-// encrypted yet, since a new key could not read those.
+// row needs it, so a database without plain passwords never makes one; and one is made only when no account
+// database holds an encrypted value yet (mayMakeKey), since a new key could not read those.
 export function encryptStoredPasswords(db: Database) {
-  let all = 0;
-  const plain = (rows: { domain: string; password: string }[]) => ((all += rows.length), rows.filter(row => !isEncrypted(row.password)));
+  const plain = (rows: { domain: string; password: string }[]) => rows.filter(row => !isEncrypted(row.password));
   const logins = hasTable(db, "accounts") ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM accounts").all()) : [];
   const resets = hasTable(db, "password_resets")
     ? plain(db.query<{ domain: string; password: string }, []>("SELECT domain, password FROM password_resets").all())
     : [];
   if (!logins.length && !resets.length) return;
   db.run("PRAGMA secure_delete = ON"); // the plain values are overwritten with zeros, not left in free pages
-  const key = accountsKey({ create: logins.length + resets.length === all });
+  const key = accountsKey({ create: () => mayMakeKey(db) });
   const setLogin = db.query("UPDATE accounts SET password = ? WHERE domain = ?");
   for (const row of logins) setLogin.run(encryptPassword(row.password, key), row.domain);
   const setReset = db.query("UPDATE password_resets SET password = ? WHERE domain = ?");
@@ -759,6 +855,8 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 18, name: "outreach person ids", up: outreachPersonIds },
   { version: 19, name: "password reset email", up: addResetEmail },
   { version: 20, name: "stats indexes", up: statsIndexes },
+  { version: 21, name: "outreach stale marks", up: outreachStaleMarks },
+  { version: 22, name: "referral network time", up: referralNetworkTime },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these
@@ -786,19 +884,18 @@ const hasTable = (db: Database, name: string) => db.query("SELECT 1 FROM sqlite_
 
 // Databases from an earlier fork ran "referrals" as migration 8, so its gate reasons, state
 // machines and interview briefs were 9 to 11. Here referrals is 12, after site blocks (11). A database at 8
-// to 11 that already has the referral tables is this numbering's version one lower, plus referrals: step it
-// back, so the migrations it lacks (site blocks) run, and referrals finds its tables in place. Below 12 a
-// database numbered here never has those tables, so nothing else is touched.
-function renumberForkReferrals(db: Database) {
-  const version = schemaVersion(db);
-  if (version >= 8 && version <= 11 && hasTable(db, "referral_contacts")) db.run(`PRAGMA user_version = ${version - 1}`);
-}
+// to 11 that already has the referral tables is this numbering's version one lower, plus referrals: it is
+// stepped back, so the migrations it lacks (site blocks) run, and referrals finds its tables in place. Below
+// 12 a database numbered here never has those tables, so nothing else is touched. The step back and every
+// migration up to referrals commit together: a version between 8 and 11 with the referral tables is then
+// always the fork's, and an upgrade that fails or stops leaves the fork's database as it was.
+const FORK_REFERRALS = MIGRATIONS.findIndex(m => m.up === referrals) + 1;
+const isForkReferrals = (db: Database, version: number) => version >= 8 && version <= 11 && hasTable(db, "referral_contacts");
 
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): Migration[] {
   migrations.forEach((migration, index) => {
     if (migration.version !== index + 1) throw new Error(`Migration "${migration.name}" must be version ${index + 1}, not ${migration.version}`);
   });
-  if (migrations === MIGRATIONS) renumberForkReferrals(db);
   const latest = migrations.length;
   const tooNew = (version: number) =>
     new Error(`Database schema is version ${version}, but this code only knows up to version ${latest}. Run the newer code, or restore a backup.`);
@@ -808,26 +905,31 @@ export function migrate(db: Database, migrations: readonly Migration[] = MIGRATI
     const current = schemaVersion(db);
     if (current > latest) throw tooNew(current);
     if (current === latest) return applied;
-    const step = db
+    const steps = db
       .transaction(() => {
         const version = schemaVersion(db);
         if (version > latest) throw tooNew(version);
-        const next = migrations[version];
-        if (!next) return null;
-        if (!backedUp) backUpBeforeUpgrade(db, version);
+        const fork = migrations === MIGRATIONS && isForkReferrals(db, version);
+        const from = fork ? version - 1 : version;
+        const steps = migrations.slice(from, fork ? FORK_REFERRALS : from + 1);
+        if (!steps.length) return [];
+        // A fork's copy is taken before the step back and named for the version it is stepped back to.
+        if (!backedUp) backUpBeforeUpgrade(db, from, version);
         backedUp = true;
-        try {
-          next.up(db);
-        } catch (error) {
-          throw new Error(`Migration ${next.version} (${next.name}) failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`, {
-            cause: error,
-          });
+        for (const next of steps) {
+          try {
+            next.up(db);
+          } catch (error) {
+            throw new Error(`Migration ${next.version} (${next.name}) failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`, {
+              cause: error,
+            });
+          }
+          db.run(`PRAGMA user_version = ${next.version}`);
         }
-        db.run(`PRAGMA user_version = ${next.version}`);
-        return next;
+        return steps;
       })
       .immediate();
-    if (step) applied.push(step);
+    applied.push(...steps);
   }
 }
 
@@ -835,12 +937,12 @@ export const backupPath = (path: string, version: number) => `${path}.v${version
 
 // The first backup of a version is kept. It is written under a name of its own and linked into place, so an
 // interrupted copy never sits under the backup's name; one an earlier version left half-written is replaced.
-function backUpBeforeUpgrade(db: Database, version: number) {
+function backUpBeforeUpgrade(db: Database, version: number, holds = version) {
   const path = db.filename;
   if (!path || path === ":memory:") return;
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get()) return;
   const target = backupPath(path, version);
-  if (existsSync(target) && !isWholeDatabase(target, version)) rmSync(target);
+  if (existsSync(target) && !isWholeDatabase(target, holds)) rmSync(target);
   const draft = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(draft, db.serialize(), { flag: "wx" });

@@ -29,6 +29,18 @@ async function copy(text: string, what: string) {
   }
 }
 
+// Why an email opened on the page may no longer be copied, by what the app says now: the app claimed it
+// to send it meanwhile, or it moved on or is gone. Null when it still may be.
+export function copyRefusal(now: OutreachState, p: OutreachItem["person"]): string | null {
+  const lists = [now.today, now.followUps, now.checkFirst, now.waiting, now.replied, now.done];
+  const fresh = lists.flat().find(i => i.person.id === p.id);
+  if (!fresh) return "This draft is gone; the page was refreshed";
+  if (fresh.unsure)
+    return fresh.sending ? "The app is sending this email right now: don't send it by hand" : "This email may have gone out already: check Gmail's Sent folder";
+  if (fresh.person.stage !== p.stage) return `This email was marked ${stageLabel(fresh.person.stage).toLowerCase()} meanwhile; the page was refreshed`;
+  return null;
+}
+
 const age = (iso: string) => {
   const hours = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 3_600_000));
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
@@ -43,6 +55,21 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
     void refreshAll();
   };
   const text = followUp && p.followup_body ? p.followup_body : `Subject: ${p.subject}\n\n${p.body}`;
+  // The page may have been opened before the app claimed this email: ask the app first.
+  const copyEmail = async () => {
+    let why: string | null;
+    try {
+      why = copyRefusal(await api.outreach(), p);
+    } catch {
+      why = "Could not reach the app to check this email is still yours to send";
+    }
+    if (why) {
+      toast.error(why);
+      void refreshAll();
+      return;
+    }
+    await copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email");
+  };
   return (
     <div className="space-y-3 pb-4">
       {item.sending && (
@@ -75,12 +102,7 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
           <Button size="sm" icon={<Copy />} onClick={() => void copy(p.email, "Address")}>
             Copy address
           </Button>
-          <Button
-            size="sm"
-            icon={<Copy />}
-            disabled={!!item.unsure}
-            onClick={() => void copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email")}
-          >
+          <Button size="sm" icon={<Copy />} disabled={!!item.unsure} onClick={() => void copyEmail()}>
             Copy email
           </Button>
         </div>

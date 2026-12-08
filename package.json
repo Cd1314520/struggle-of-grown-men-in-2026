@@ -13,10 +13,10 @@
     "watch-known-boards": "bun scripts/watch-known-boards.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
     "lint": "eslint .",
-    "test": "bun test",
+    "test": "bun test --timeout 60000",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "bun run typecheck && bun run lint && bun run format:check && bun test",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test",
     "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {

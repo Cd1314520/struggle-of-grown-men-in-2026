@@ -1,5 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, getJobCheckpoint, moveJob, notifyJobChange, openedAt, sameRole, sameRoleJobs, writeJob, type Job } from "./db";
+import {
+  AGGREGATORS,
+  db,
+  getJob,
+  getJobCheckpoint,
+  jobSources,
+  moveJob,
+  notifyJobChange,
+  openedAt,
+  sameRole,
+  sameRoleJobs,
+  termOf,
+  writeJob,
+  type Job,
+} from "./db";
+import { urlTenant } from "./accounts";
 import {
   clearManualLease,
   confirmNotSubmitted,
@@ -231,8 +246,8 @@ function validateCheckpoint(value: unknown, job: Pick<Job, "resume_sha">): asser
   if (!isCheckpoint(value)) throw new Error("Invalid version 1 fill checkpoint");
   if (job.resume_sha && value.resumeSha !== job.resume_sha) throw new Error("Checkpoint must refer to the immutable frozen resume");
 }
-// The requisition id or tenant kept with the stored checkpoint, read without validating the rest of it.
-function storedField(job: Job, field: "requisitionId" | "tenant"): string | undefined {
+// The requisition id, tenant or URL kept with the stored checkpoint, read without validating the rest of it.
+function storedField(job: Job, field: "requisitionId" | "tenant" | "url"): string | undefined {
   try {
     const value: unknown = job.fill_checkpoint ? (JSON.parse(job.fill_checkpoint) as Record<string, unknown>)[field] : undefined;
     return typeof value === "string" && value.trim() ? value : undefined;
@@ -241,14 +256,14 @@ function storedField(job: Job, field: "requisitionId" | "tenant"): string | unde
   }
 }
 // Every checkpoint write goes through here. A later checkpoint keeps the requisition id recorded
-// before the final click, and the tenant, unless it names one itself, so parking, verifying or a lost tab
-// never erases them.
+// before the final click, and the tenant (from an older checkpoint's URL when it kept none), unless it names
+// one itself, so parking, verifying or a lost tab never erases them.
 function writeCheckpoint(job: Job, checkpoint: FillCheckpoint) {
   validateCheckpoint(checkpoint, job);
   // Select declared fields only; never persist arbitrary worker tool arguments.
   const { version, slot, tabId, url, step, notes, resumeSha, savedAt } = checkpoint;
   const requisitionId = checkpoint.requisitionId?.trim() ? checkpoint.requisitionId : storedField(job, "requisitionId");
-  const tenant = checkpoint.tenant?.trim() ? checkpoint.tenant : storedField(job, "tenant");
+  const tenant = checkpoint.tenant?.trim() ? checkpoint.tenant : (storedField(job, "tenant") ?? urlTenant(storedField(job, "url")));
   writeJob(job.id, { fill_checkpoint: JSON.stringify({ version, slot, tabId, url, step, notes, resumeSha, savedAt, requisitionId, tenant }) });
 }
 export function recordCheckpoint(jobId: number, checkpoint: FillCheckpoint): void {
@@ -816,10 +831,64 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
   if (!title) return "job_title, the role as the page or email names it, is required.";
   if (!sameRole(title, job.title)) return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
   // Without a recorded requisition id the title is all that ties evidence to this application, and it
-  // cannot tell apart two postings of the same role at this employer.
-  if (!recorded && sameRoleJobs(job).length)
-    return `this application has no recorded requisition id and the company has more than one posting titled '${job.title}', so the evidence cannot show which posting it is about.`;
+  // cannot tell apart two postings of the same role at this employer: any other posting the evidence's
+  // title also names (a title without the year names each year's), or another listing folded into this job.
+  if (!recorded && sameRoleJobs({ ...job, title }).length)
+    return `this application has no recorded requisition id and the company has more than one posting titled '${title}', so the evidence cannot show which posting it is about.`;
+  // With folded listings, evidence naming a requisition must name the one of the listing applied through;
+  // the year cannot stand in for that. Evidence naming none settles it only by the job's year, and only
+  // while no other employer form, which may be another requisition of the same role and year, was folded in.
+  const sources = jobSources(job.id);
+  if (!recorded && sources.length) {
+    const term = termOf(title);
+    const forms = [job, ...sources].filter(s => !AGGREGATORS.has(s.source)).length;
+    const settles = reqId ? namesAppliedListing(job, reqId) : !!term && term === termOf(job.title) && forms <= 1;
+    if (!settles)
+      return `this application has no recorded requisition id and other listings of '${job.title}' were folded into it, so the evidence cannot show which posting it is about.`;
+  }
   return null;
+}
+
+// Query parameters that carry a posting's id.
+const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
+// Whether an employer's listing URL names this requisition id: a whole path segment, or part of one after
+// an underscore ("/jobs/REQ-100", "/Hardware-Intern_R12345"), or an id parameter ("?gh_jid=100"). The last
+// segment and id parameters may also give it without its letter prefix ("/jobs/100" for "REQ-100"). Other
+// digits in the URL, such as a year in its path or a tracking number in its query, never count.
+function urlNamesRequisition(url: string, reqId: string) {
+  const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const id = compact(reqId);
+  if (!id) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const segments = parsed.pathname
+    .split("/")
+    .filter(Boolean)
+    .map(s => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    });
+  const pieces = segments.flatMap(s => [s, ...s.split("_")]).map(compact);
+  const exact = [...parsed.searchParams].filter(([name]) => ID_PARAMS.test(name)).map(([, value]) => compact(value));
+  const last = segments.at(-1);
+  const number = /^[a-z]+(\d{3,})$/.exec(id)?.[1];
+  const bare = [...exact, ...(last === undefined ? [] : [compact(last)])];
+  return pieces.includes(id) || exact.includes(id) || (number !== undefined && bare.includes(number));
+}
+// Whether the requisition id belongs to the listing this job is applied through: it is the employer's form
+// and its URL names it, or it is an aggregator's link on to the employer's form and the only employer form
+// folded in names it. An aggregator's own URL carries the aggregator's numbers, never the employer's id.
+function namesAppliedListing(job: Pick<Job, "id" | "url" | "source">, reqId: string) {
+  if (!AGGREGATORS.has(job.source)) return urlNamesRequisition(job.url, reqId);
+  const forms = jobSources(job.id).filter(s => !AGGREGATORS.has(s.source));
+  return forms.length === 1 && urlNamesRequisition(forms[0]?.url ?? "", reqId);
 }
 
 export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted" | "closed", evidence: AmbiguityEvidence): void {

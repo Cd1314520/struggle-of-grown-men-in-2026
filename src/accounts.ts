@@ -1,9 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { accountsKey, decryptPassword, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
-import { connectDatabase, migrate, plainBackupWarning, plainPasswordBackup, RESEARCH_ACCOUNTS_MIGRATIONS } from "./schema";
+import { accountsKey, decryptPassword, encryptPassword, isEncrypted } from "./account-crypto";
+import { connectDatabase, mayMakeKey, migrate, plainBackupWarning, plainPasswordBackup, RESEARCH_ACCOUNTS_MIGRATIONS } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
   "boards.greenhouse.io": true,
@@ -108,6 +106,16 @@ export function tenantQuery(url: URL): string {
   return entry ? `?${new URLSearchParams([entry]).toString()}` : "";
 }
 
+// The tenant a URL names in its query (tenantQuery), normalized; undefined when it names none. Checkpoints
+// saved before the tenant was kept name it only in their URL.
+export function urlTenant(url: string | null | undefined): string | undefined {
+  try {
+    return url && tenantQuery(new URL(url)) ? normalizeTenantDomain(url) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface PasswordRule {
   min?: number;
   max?: number;
@@ -135,53 +143,7 @@ const breaksRule = (password: string, rule: PasswordRule) =>
 // research tools load without the job database. Passwords go in and come out
 // in the clear here; the tables hold them encrypted (account-crypto.ts).
 
-// A new key may be made only while no account database holds an encrypted value: one that does needs its own
-// key, and a key made in its place could not read those values and would end up replacing them. The job and
-// research databases share the key file, so the other one in the same folder counts too; one that cannot be
-// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
-const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
-const CIPHERTEXT_QUERIES = {
-  accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
-  password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
-} as const;
-const holdsCiphertext = (db: Database) =>
-  db
-    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
-    .all()
-    .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
-
-function otherDatabaseWithCiphertext(store: Database): string | undefined {
-  if (!store.filename || store.filename === ":memory:") return undefined;
-  const own = resolve(store.filename);
-  for (const name of ACCOUNT_DATABASES) {
-    const path = join(dirname(own), name);
-    if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
-    try {
-      const other = connectDatabase(path, "readonly");
-      try {
-        if (holdsCiphertext(other)) return path;
-      } finally {
-        other.close();
-      }
-    } catch {
-      return path;
-    }
-  }
-  return undefined;
-}
-
-const keyFor = (store: Database) =>
-  accountsKey({
-    create: () => {
-      if (holdsCiphertext(store)) return false;
-      const other = otherDatabaseWithCiphertext(store);
-      if (other)
-        throw new Error(
-          `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
-        );
-      return true;
-    },
-  });
+const keyFor = (store: Database) => accountsKey({ create: () => mayMakeKey(store) });
 const reveal = (stored: string, domain: string, store: Database) => (isEncrypted(stored) ? decryptPassword(stored, domain, keyFor(store)) : stored);
 
 // Names one handed-out password, so password_reset_done saves the one its own round was given and never a
@@ -235,6 +197,18 @@ const movedEmail = (pending: { email: string | null }, domain: string, mailbox: 
   return pending.email && now && pending.email.toLowerCase() !== now.toLowerCase() ? pending.email : null;
 };
 
+// A pending password kept before rows recorded their email, unless it is a reset of the tenant's stored login
+// (handed out once that login existed, and saved under its own email): the address it was made with is
+// unknown, so it is never saved, whether or not the tenant has a login for some address now. Without the
+// login's creation time there is no telling, so it counts as unknown. Both times keep only the second, so a
+// row handed out in the same second as the login may predate it and counts as unknown too.
+const unknownEmail = (pending: { email: string | null; started_at: string }, domain: string, store: Database) => {
+  if (pending.email !== null) return false;
+  if (!store.query("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'created_at'").get()) return true;
+  const login = store.query<{ created_at: string }, [string]>("SELECT created_at FROM accounts WHERE domain = ?").get(domain);
+  return !login || pending.started_at <= login.created_at;
+};
+
 // Makes the pending password the site's login, when it is the candidate the caller's round was given;
 // null when nothing is pending for the domain.
 export function finishPasswordReset(domain: string, candidate: string, mailbox: string, store: Database): string | null {
@@ -248,6 +222,13 @@ export function finishPasswordReset(domain: string, candidate: string, mailbox: 
           error: "candidate_mismatch",
           message:
             "This candidate is no longer the pending password: a later reset_password or registration replaced it. Nothing was saved. If the site took this round's password, sign in with it and run reset_password again so the stored login matches the site; get_account shows the current pending_password and pending_candidate.",
+        });
+      if (unknownEmail(pending, domain, store))
+        return JSON.stringify({
+          saved: false,
+          error: "email_unknown",
+          message:
+            "This password was handed out by an older version that did not record which email the sign-up used, so it may belong to another mailbox. Nothing was saved. Register again with get_account register:true (or reset the password) using the current mailbox.",
         });
       const moved = movedEmail(pending, domain, mailbox, store);
       if (moved)
@@ -277,11 +258,11 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
 };
 
 // A password to register with: a pending one that fits the rule is handed out again, so an interrupted
-// sign-up finishes with the same password; otherwise (it breaks the rule, or was for another email) a new one
-// replaces it.
+// sign-up finishes with the same password; otherwise (it breaks the rule, or was for another or an unknown
+// email) a new one replaces it.
 function registration(domain: string, mailbox: string, rule: PasswordRule, store: Database) {
   const pending = pendingReset(domain, store);
-  if (pending && !breaksRule(pending.password, rule) && !movedEmail(pending, domain, mailbox, store))
+  if (pending && !breaksRule(pending.password, rule) && !movedEmail(pending, domain, mailbox, store) && !unknownEmail(pending, domain, store))
     return { password: pending.password, candidate: pending.candidate };
   const password = newPassword(rule);
   return { password, candidate: startPasswordReset(domain, password, mailbox, store) };

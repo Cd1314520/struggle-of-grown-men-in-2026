@@ -491,7 +491,7 @@ const mergeLocation = (existing: string | null, extra: string | null) => {
 };
 
 // Aggregator listings only link on to the employer's form; a company board is the form itself.
-const AGGREGATORS = new Set(["remotive", "jobicy", "remoteok", "linkedin", "indeed"]);
+export const AGGREGATORS = new Set(["remotive", "jobicy", "remoteok", "linkedin", "indeed"]);
 
 // Where the listing a job is applied through is. `location` leads with it; the places of the other
 // listings folded into the job follow, each after " | ".
@@ -516,16 +516,18 @@ export function betterListing(job: Pick<Job, "source" | "location">, listing: { 
 
 function fold(into: Job, url: string, source: string, location: string | null, description: string | null) {
   // Only a job no application was ever started for changes where it applies here; see preferUsListings.
-  if (NOT_STARTED.includes(into.status) && !applicationStarted(into) && betterListing(into, { source, location })) {
+  const switched = NOT_STARTED.includes(into.status) && !applicationStarted(into) && betterListing(into, { source, location });
+  if (switched) {
     const cameHome = AGGREGATORS.has(into.source) === AGGREGATORS.has(source);
     applyThrough(into, url, source, location);
     // What was decided about the listing abroad says nothing about this one: assess the job again.
     if (cameHome && !UNASSESSED.includes(into.status)) moveJob(into.id, NOT_STARTED, { status: "found", note: null });
   } else addSource(into.id, url, source, location);
   // Until it has been assessed, let the extra listing widen the location and fill a missing description.
+  // A switch has already put the new listing's place first: `into.location` is the old one.
   if (UNASSESSED.includes(into.status))
-    db.query("UPDATE jobs SET location = ?, description = COALESCE(description, ?) WHERE id = ?").run(
-      mergeLocation(into.location, location),
+    db.query("UPDATE jobs SET location = COALESCE(?, location), description = COALESCE(description, ?) WHERE id = ?").run(
+      switched ? null : mergeLocation(into.location, location),
       description,
       into.id,
     );
@@ -642,8 +644,10 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
         .all()
         .map(g => g.company_key);
   const isChanged = (r: Job) => !swept || changed.has(r.id);
-  type State = Pick<Job, "status" | "resume_sha" | "resume_frozen_at" | "fill_checkpoint" | "submitted_at">;
-  const stateOf = db.query<State, [number]>("SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at FROM jobs WHERE id = ?");
+  type State = Pick<Job, "status" | "resume_sha" | "resume_frozen_at" | "fill_checkpoint" | "submitted_at" | "url" | "source" | "location">;
+  const stateOf = db.query<State, [number]>(
+    "SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at, url, source, location FROM jobs WHERE id = ?",
+  );
   let merged = 0;
   // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
   let since = performance.now();
@@ -677,10 +681,11 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
             const into = getJob(twin.id);
             if (!current || foldRank(current.status) === 9 || started || !into) return { started };
             const description = descriptionOf(r);
-            // Gone before the fold, which may make its URL the one the twin applies through.
+            // Gone before the fold, which may make its URL the one the twin applies through. Its listing as
+            // it is now: the app may have found the employer's own form for it during the pause.
             moveSources(r.id, twin.id);
             deleteJob(r.id);
-            fold(into, r.url, r.source, r.location, description);
+            fold(into, current.url, current.source, current.location, description);
             return null;
           })
           .immediate();

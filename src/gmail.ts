@@ -114,7 +114,14 @@ async function accessToken() {
   const refresh = kvGet("gmail.refresh");
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
-  kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+  // A reconnect may have stored another mailbox's tokens while this refresh was out: its answer belongs to
+  // the old one, so it is neither stored nor used, and the token is read again.
+  const current = db.transaction(() => {
+    if (kvGet("gmail.refresh") !== refresh) return false;
+    kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    return true;
+  })();
+  if (!current) return accessToken();
   return t.access_token;
 }
 
@@ -345,15 +352,18 @@ export async function sendOutreach(m: {
 
 // The outreach email sendOutreach sent with this delivery token, when the Sent folder holds it. Only the
 // exact token header counts, never another email to the same address with the same subject.
-export async function findSentOutreach(delivery: string, to: string, since: Date): Promise<{ threadId: string; messageId: string } | null> {
+export async function findSentOutreach(delivery: string, to: string, since: Date): Promise<{ threadId: string; messageId: string; at?: string } | null> {
   const q = `in:sent to:${mailboxAddress(to)} after:${Math.floor(since.getTime() / 1000) - 60}`;
   const list = (await call(`/messages?${new URLSearchParams({ q, maxResults: "100" }).toString()}`, { signal: AbortSignal.timeout(30_000) })) as MessageList;
   for (const item of list.messages ?? []) {
     const msg = (await call(`/messages/${encodeURIComponent(item.id)}?format=metadata&metadataHeaders=X-Auto-Apply-Delivery-ID&metadataHeaders=Message-ID`, {
       signal: AbortSignal.timeout(30_000),
     })) as Message;
-    if ((msg.labelIds ?? []).includes("SENT") && header(msg, "X-Auto-Apply-Delivery-ID").trim() === delivery)
-      return { threadId: msg.threadId, messageId: header(msg, "Message-ID").trim() };
+    if ((msg.labelIds ?? []).includes("SENT") && header(msg, "X-Auto-Apply-Delivery-ID").trim() === delivery) {
+      // When Gmail took it, so mail from before then is not taken for its reply.
+      const sentMs = Number(msg.internalDate ?? 0) || 0;
+      return { threadId: msg.threadId, messageId: header(msg, "Message-ID").trim(), ...(sentMs > 0 ? { at: new Date(sentMs).toISOString() } : {}) };
+    }
   }
   return null;
 }

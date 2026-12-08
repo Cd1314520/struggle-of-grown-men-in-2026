@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { OutreachItem } from "../../../src/api-types";
+import type { OutreachItem, OutreachState } from "../../../src/api-types";
 import type { Lead, Person } from "../../../src/leads";
-import { Panel } from "./index";
+import { copyRefusal, Panel } from "./index";
 
 const person = {
   id: 1,
@@ -53,5 +53,13 @@ describe("an Early outreach email on the page", () => {
     expect(sending).toContain("The app is sending this email");
     expect(sending).not.toContain("may have gone out already");
     expect(renderToStaticMarkup(<Panel item={{ person, lead, unsure: at }} followUp={false} />)).toContain("may have gone out already");
+  });
+
+  it("is not copied from a page opened before the app claimed it", () => {
+    const state = (item: OutreachItem) => ({ today: [item], followUps: [], checkFirst: [], waiting: [], replied: [], done: [] }) as unknown as OutreachState;
+    expect(copyRefusal(state({ person, lead }), person)).toBeNull();
+    expect(copyRefusal(state({ person, lead, unsure: "2026-11-18T18:00:00Z", sending: true }), person)).toContain("sending");
+    expect(copyRefusal(state({ person: { ...person, stage: "sent" }, lead }), person)).toContain("marked");
+    expect(copyRefusal(state({ person: { ...person, id: 2 }, lead }), person)).toContain("gone");
   });
 });

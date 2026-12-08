@@ -147,12 +147,36 @@ describe("schema migrations", () => {
       "outreach person ids",
       "password reset email",
       "stats indexes",
+      "outreach stale marks",
+      "referral network time",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
     migrate(fresh);
     expect(shape(fork)).toEqual(shape(fresh));
     expect(fork.query("SELECT fingerprint FROM referral_imports").all()).toEqual([{ fingerprint: "kept" }]);
+  });
+
+  it("leaves a fork's database as it was when its upgrade fails, and copies it before renumbering", () => {
+    // The fork's version 9: everything up to gate reasons (8 here), plus the referral tables.
+    const path = tempPath();
+    const fork = track(connectDatabase(path, "create"));
+    migrate(fork, MIGRATIONS.slice(0, 8));
+    MIGRATIONS[11]?.up(fork);
+    fork.run("PRAGMA user_version = 9");
+    const trigger = fork.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'jobs_fill_state_forgotten'").get()?.sql ?? "";
+    fork.run("DROP TRIGGER jobs_fill_state_forgotten");
+    expect(() => migrate(fork)).toThrow(/state machines/);
+    expect(schemaVersion(fork)).toBe(9);
+    fork.run(trigger);
+    migrate(fork);
+    expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
+    const fresh = memory();
+    migrate(fresh);
+    expect(shape(fork)).toEqual(shape(fresh));
+    const copy = track(connectDatabase(backupPath(path, 8), "readonly"));
+    expect(schemaVersion(copy)).toBe(9);
+    expect(tableNames(copy)).toContain("referral_contacts");
   });
 
   it("does nothing the second time", () => {
@@ -370,6 +394,42 @@ describe("schema migrations", () => {
     });
   });
 
+  describe("outreach stale marks (version 21)", () => {
+    it("drops what the kv table kept for a deleted person whose id a new draft took before version 18", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 17));
+      // Person 5 was refused and deleted; a draft written afterwards took id 5. Person 4 was refused and is still the same draft.
+      db.run(`
+        INSERT INTO outreach_leads (id, kind, company, company_key, source_url, posted_at, score) VALUES (7, 'seed', 'Acme', 'acme', 'https://news.example/acme', '2026-11-17T00:00:00Z', 80);
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on, updated_at) VALUES (4, 7, 'Sam Lee', 'sam@example.com', 'public', 'high', 'Hi', '2026-11-18', '2026-11-18 10:00:00');
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on, updated_at) VALUES (5, 7, 'Kim Park', 'kim@example.com', 'public', 'high', 'Hi', '2026-11-18', '2026-11-18 19:00:00');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.4', '2026-11-18T12:00:00Z');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.5', '2026-11-18T18:00:00Z');
+        INSERT INTO kv (key, value) VALUES ('outreach.unsure.5', '{"person":5,"lead":7,"to":"old@example.com","at":"2026-11-18T18:00:00Z"}');
+        INSERT INTO kv (key, value) VALUES ('outreach.sent.5', '{"threadId":"t","messageId":"m"}');
+        INSERT INTO kv (key, value) VALUES ('outreach.bounced.9', '2026-11-18T18:00:00Z');
+      `);
+      migrate(db);
+      expect(db.query("SELECT key FROM kv WHERE key GLOB 'outreach.*' ORDER BY key").all()).toEqual([{ key: "outreach.refused.4" }]);
+    });
+  });
+
+  describe("referral network time (version 22)", () => {
+    it("keeps the day of each earlier export whose network replaced the stored one", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 21));
+      db.run(`
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'a.zip', 'a', '2026-10-01', 3);
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'b.zip', 'b', '2026-10-05', 0);
+      `);
+      migrate(db);
+      expect(db.query("SELECT file, network_at FROM referral_imports ORDER BY id").all()).toEqual([
+        { file: "a.zip", network_at: "2026-10-01" },
+        { file: "b.zip", network_at: null },
+      ]);
+    });
+  });
+
   describe("stats indexes (version 20)", () => {
     const STATS_INDEXES = [
       { name: "jobs_found_stats", sql: "CREATE INDEX jobs_found_stats ON jobs(found_at, submitted_at, status, score, approved_by)" },
@@ -395,10 +455,11 @@ describe("schema migrations", () => {
       db.run("INSERT INTO jobs (id, url, source, company, title, status) VALUES (1, 'https://a.example/1', 'test', 'Acme', 'Engineer', 'found')");
       db.run("UPDATE jobs SET status = 'skipped' WHERE id = 1");
       expect(statsIndexes(db)).toEqual([]);
-      expect(migrate(db).map(m => m.name)).toEqual(["stats indexes"]);
+      expect(migrate(db, MIGRATIONS.slice(0, 20)).map(m => m.name)).toEqual(["stats indexes"]);
       expect(schemaVersion(db)).toBe(20);
       expect(statsIndexes(db)).toEqual(STATS_INDEXES);
       expect(db.query("SELECT job_id, to_status FROM status_changes").all()).toEqual([{ job_id: 1, to_status: "skipped" }]);
+      migrate(db);
       expect(shape(db)).toEqual(freshShape());
     });
   });
