@@ -105,6 +105,7 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
       ...(messageId ? { messageId } : {}),
       checkpoint: cp,
     });
+    void archiveMail(takeMail(job.id), job.id, "fill");
     endSession(session, "verified as submitted");
     await session.handle?.done;
     return "Recorded: Application verified as submitted. Worker exiting.";

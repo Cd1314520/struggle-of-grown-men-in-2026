@@ -164,9 +164,10 @@ function requeueCapacityFailures() {
   if (requeued) logEvent("system", `Requeued ${requeued} assessments the model provider refused for capacity`);
 }
 
-// Fill workers a capacity refusal stopped before final submit was authorized resume their drafts.
+// Fill workers a capacity refusal stopped before final submit was authorized resume their drafts: every
+// hand-off, not the first thousand, or older ones waiting on the user hide those that can resume.
 function recoverCapacityHandoffs() {
-  for (const job of jobsByStatus("needs_manual")) {
+  for (const job of jobsInStatuses(["needs_manual"])) {
     const gate = getOpenGate(job.id);
     if (gate?.kind !== "manual" || !isCapacityError(gate.text) || isSubmitting(job.id) || !readCheckpoint(job.id)) continue;
     queueRecovery(job.id, gate.id);

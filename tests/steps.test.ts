@@ -220,6 +220,35 @@ describe("the mailbox agent's brief", () => {
     assert.deepEqual(steps.jobSteps(1).map(s => s.state), ["closed"]);
   `);
   });
+
+  it("archives the application's mail when the employer's receipt settles an unclear submit", () => {
+    scenario(`
+    const { mock } = await import("bun:test");
+    const archived = [];
+    mock.module(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))}, () => ({
+      gmailStatus: () => ({ connected: true, address: "candidate@example.com" }),
+      applicationMailbox: () => "candidate@example.com",
+      archive: async id => { archived.push(id); },
+    }));
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    const { parkGate } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    const { rememberMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-state.ts"))});
+    job(1, "filling");
+    db.query("UPDATE jobs SET submitted_at = NULL WHERE id = 1").run();
+    const checkpoint = { version: 1, slot: 0, tabId: "draft-tab", url: "https://ats.example/jobs/1", step: "Submit", notes: "Clicked submit", resumeSha: null, savedAt: new Date().toISOString() };
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    rememberMail(1, "code-1");
+    const replies = [];
+    await trackMailbox(opts => {
+      replies.push(opts.tools.confirm_received.handler({ job_id: 1, message_id: "receipt-1", job_title: "Engineer 1", requisition_id: "", note: "Acme receipt" }));
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.equal(replies[0], "Recorded as submitted.");
+    assert.equal(getJob(1).status, "submitted");
+    await Bun.sleep(50);
+    assert.deepEqual(archived, ["code-1"], "mail read before the submit timed out is archived once the receipt settles it");
+  `);
+  });
 });
 
 describe("the application steps migration", () => {

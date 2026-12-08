@@ -93,7 +93,12 @@ function makeContext(id, opts = {}) {
   const tools = fillTools(rt, ctx);
   // A later worker round on the same application: the earlier round's tools (and memory) are gone.
   const nextRound = () => fillTools(rt, ctx);
-  return { tools, session, jobBrowser, liveTabs, clearedOrigins, nextRound };
+  // The verification worker a submit timeout queues for the same application.
+  const verifyRound = () => {
+    session.browser = jobBrowser;
+    return fillTools(rt, { ...ctx, isVerification: true });
+  };
+  return { tools, session, jobBrowser, liveTabs, clearedOrigins, nextRound, verifyRound };
 }
 
 ${body}
@@ -245,6 +250,29 @@ describe("fill resilience tools and guards", () => {
       assert.equal(await round2.report_result.handler({ outcome: "submitted", note: "Confirmation page shown" }), "Recorded.");
       await Bun.sleep(50);
       assert.deepEqual(archived.sort(), ["code-1", "link-1"], "the other employer's mail stays in the inbox; the earlier round's code is archived");
+    `);
+  }, 30_000);
+
+  it("archives the application's mail when the verification worker finds an unclear submit was sent", () => {
+    runScenario(`
+      const { tools, verifyRound } = makeContext(1);
+      mockMessages.push(
+        { id: "link-1", thread: "t1", from: "no-reply@ats.example", subject: "Confirm your email", date: "d", receivedMs: Date.now(), unread: true, body: "Thanks for applying to Acme 1. Confirm here." },
+      );
+      await tools.gmail_read.handler({ id: "link-1" });
+      authorizeSubmit(1);
+      markAmbiguous(1);
+      queueVerification(1);
+      beginAttempt(1);
+      const res = await verifyRound().verify_status.handler({
+        outcome: "submitted", evidence: "Candidate home lists the application as Submitted", source: "portal", status: "submitted",
+        requisition_id: "R-1", job_title: "Software Engineer",
+        tab_id: "tab-1", url: "https://ats.example/jobs/1", step: "Candidate home", notes: "Status page",
+      });
+      assert.match(res, /verified as submitted/);
+      assert.equal(getJob(1).status, "submitted");
+      await Bun.sleep(50);
+      assert.deepEqual(archived, ["link-1"], "mail read before the submit timed out is archived once the verification settles it");
     `);
   }, 30_000);
 });

@@ -409,6 +409,38 @@ if (scenario === "restart-verify-resume") {
   process.exit(0);
 }
 
+// A thousand older hand-offs waiting on the user sort before a draft a capacity refusal stopped; a
+// restart must still resume it.
+if (scenario === "capacity-backlog") {
+  const backlog = db.query("INSERT INTO jobs (id,url,source,company,title,status,found_at) VALUES (?,?,'fixture',?,'Backlog','needs_manual',?)");
+  db.transaction(() => {
+    for (let id = -1000; id < 0; id++) backlog.run(id, `https://fixture.invalid/backlog/${-id}`, `Backlog ${-id}`, FOUND_AT);
+  })();
+  addJob(1);
+  const frozen = resume.freezeResume(1);
+  moveJob(1, "approved", to.filling());
+  updateJob(1, { resume_sha: frozen.sha, resume_frozen_at: new Date().toISOString() });
+  core.parkGate(
+    1,
+    { kind: "manual", text: "Codex error event: Codex is at capacity, please try again later", context: "", options: [] },
+    {
+      version: 1,
+      slot: 0,
+      tabId: "draft-tab",
+      url: navigation.url,
+      step: "Requisition 1",
+      notes: "Existing draft",
+      resumeSha: frozen.sha,
+      savedAt: new Date().toISOString(),
+    },
+  );
+  assert.equal(jobRow(1).status, "needs_manual");
+  scheduler.start();
+  await until(() => workers.length === 1);
+  assert.equal(workerAt(0).options.jobId, 1, "a capacity hand-off behind a thousand older ones still resumes");
+  process.exit(0);
+}
+
 if (scenario === "blocked-prefix") {
   const insert = db.query(
     "INSERT INTO jobs (id,url,source,company,title,status,approved_by,fill_checkpoint) VALUES (?,?, 'fixture', ?,?, 'approved','user',?)",
