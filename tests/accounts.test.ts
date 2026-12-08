@@ -501,6 +501,7 @@ describe("passwords are encrypted at rest", () => {
         "encrypt passwords",
         "outreach person ids",
         "password reset email",
+        "stats indexes",
         "outreach stale marks",
         "referral network time",
       ]);
@@ -936,6 +937,7 @@ describe("upgrade backups", () => {
         "encrypt passwords",
         "outreach person ids",
         "password reset email",
+        "stats indexes",
         "outreach stale marks",
         "referral network time",
       ]);

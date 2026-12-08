@@ -823,6 +823,17 @@ export function encryptStoredPasswords(db: Database) {
 // The email a pending password was handed out for (accounts.ts startPasswordReset); NULL on older rows.
 const addResetEmail = (db: Database) => db.run("ALTER TABLE password_resets ADD COLUMN email TEXT");
 
+// The Overview's numbers (stats.ts) read postings by when they were found or sent, and the status history by
+// what a job moved to. jobs_found_stats holds every column that pass reads, so it never touches the rows
+// themselves (descriptions and all).
+function statsIndexes(db: Database) {
+  runEach(db, [
+    "CREATE INDEX IF NOT EXISTS jobs_found_stats ON jobs(found_at, submitted_at, status, score, approved_by)",
+    "CREATE INDEX IF NOT EXISTS jobs_submitted ON jobs(submitted_at) WHERE submitted_at IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS status_changes_to ON status_changes(to_status, at)",
+  ]);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: "baseline", up: baseline },
   { version: 2, name: "status history", up: statusHistory },
@@ -843,8 +854,9 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 17, name: "encrypt passwords", up: encryptStoredPasswords },
   { version: 18, name: "outreach person ids", up: outreachPersonIds },
   { version: 19, name: "password reset email", up: addResetEmail },
-  { version: 20, name: "outreach stale marks", up: outreachStaleMarks },
-  { version: 21, name: "referral network time", up: referralNetworkTime },
+  { version: 20, name: "stats indexes", up: statsIndexes },
+  { version: 21, name: "outreach stale marks", up: outreachStaleMarks },
+  { version: 22, name: "referral network time", up: referralNetworkTime },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these

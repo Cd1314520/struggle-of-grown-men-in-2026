@@ -50,7 +50,7 @@ export function calibration(): Band[] {
           OR EXISTS (SELECT 1 FROM status_changes c WHERE c.job_id = j.id AND c.to_status IN (SELECT value FROM json_each(?1)))
           OR EXISTS (SELECT 1 FROM application_steps s WHERE s.job_id = j.id AND s.kind IN (SELECT value FROM json_each(?2))) AS advanced,
         status = 'rejected_by_company' AS rejected
-      FROM jobs j WHERE submitted_at IS NOT NULL`,
+      FROM jobs j INDEXED BY jobs_submitted WHERE submitted_at IS NOT NULL`,
     )
     .all(JSON.stringify(MOVED_ON), JSON.stringify(MOVED_ON_STEPS));
   const bands: Band[] = BANDS.map(label => ({ label, sent: 0, advanced: 0, rejected: 0 }));
@@ -72,8 +72,10 @@ const sqliteTime = (ms: number) => new Date(ms).toISOString().slice(0, 19).repla
 const dayOf = (hour: string) => localDay(new Date(`${hour.slice(0, 10)}T${hour.slice(11, 13)}:00:00Z`));
 
 // One group per (hour found, hour sent): every posting found in the window and every application ever
-// sent, in a single pass over jobs. The stage columns are each a subset of the one before, so the
-// funnel never widens.
+// sent. The stage columns are each a subset of the one before, so the funnel never widens. The two halves
+// (found in the window; sent, and found before it) are read off their own indexes (schema.ts, "stats
+// indexes") rather than one OR, which SQLite answers by reading every row; INDEXED BY keeps it so whatever
+// ANALYZE later says. found_at is NOT NULL, so the halves never miss or double a row.
 interface JobGroup {
   found_hour: string;
   sent_hour: string | null;
@@ -109,7 +111,12 @@ export function computeStats(now = Date.now()): Stats {
               status IN (SELECT value FROM json_each(?1)) AS answered,
               score IS NOT NULL AS assessed,
               score IS NOT NULL AND status NOT IN (SELECT value FROM json_each(?2)) AS recommended
-            FROM jobs WHERE found_at >= ?3 OR submitted_at IS NOT NULL
+            FROM (
+              SELECT found_at, submitted_at, status, score, approved_by FROM jobs INDEXED BY jobs_found_stats WHERE found_at >= ?3
+              UNION ALL
+              SELECT found_at, submitted_at, status, score, approved_by FROM jobs INDEXED BY jobs_submitted
+                WHERE submitted_at IS NOT NULL AND found_at < ?3
+            )
           )
         )
       )
@@ -146,7 +153,7 @@ export function computeStats(now = Date.now()): Stats {
   // An application moving on twice in a day (an interview, then an offer) is one answer that day.
   const answers = db
     .query<{ hour: string; job_id: number }, [string, string]>(
-      "SELECT DISTINCT substr(at, 1, 13) AS hour, job_id FROM status_changes WHERE at >= ? AND to_status IN (SELECT value FROM json_each(?))",
+      "SELECT DISTINCT substr(at, 1, 13) AS hour, job_id FROM status_changes INDEXED BY status_changes_to WHERE at >= ? AND to_status IN (SELECT value FROM json_each(?))",
     )
     .all(since, responded);
   for (const key of new Set(answers.map(a => `${dayOf(a.hour)}|${a.job_id}`))) {
@@ -157,7 +164,7 @@ export function computeStats(now = Date.now()): Stats {
   const approvals = { auto: 0, user: 0 };
   const approvers = db
     .query<{ by: string | null; n: number }, [string]>(
-      "SELECT approved_by AS by, count(DISTINCT job_id) AS n FROM status_changes WHERE to_status = 'approved' AND at >= ? GROUP BY approved_by",
+      "SELECT approved_by AS by, count(DISTINCT job_id) AS n FROM status_changes INDEXED BY status_changes_to WHERE to_status = 'approved' AND at >= ? GROUP BY approved_by",
     )
     .all(since);
   for (const r of approvers) if (r.by === "auto" || r.by === "user") approvals[r.by] = r.n;
@@ -165,7 +172,7 @@ export function computeStats(now = Date.now()): Stats {
   return { days, found, applied, responses, funnel, response, approvals, calibration: calibration() };
 }
 
-// The pass over jobs reads every posting's row, descriptions and all (~150ms on 80k), and the Overview
+// The pass over jobs still takes a while on a big database (~0.5s on 350k postings), and the Overview
 // refetches on every change the server streams. So the numbers are kept until a job changes, and then
 // for at least FRESH_MS more: a day's chart can trail the event that moved it by that much.
 const FRESH_MS = 20_000;

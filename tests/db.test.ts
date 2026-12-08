@@ -211,6 +211,67 @@ describe("job queries", () => {
   `);
   });
 
+  it("lists the same board as the old all-but query, off the status index", () => {
+    scenario(`
+    const { OFF_BOARD, STATUSES } = await import(${JSON.stringify(join(import.meta.dir, "../src/status.ts"))});
+    const backlog = ["locating", "triaged", "held", "rejected", "failed"];
+    const at = minutes => new Date(Date.UTC(2026, 0, 1) + minutes * 60_000).toISOString().replace("T", " ").slice(0, 19);
+    // Three jobs in every status, their updated_at interleaved across statuses and all distinct.
+    let id = 0;
+    for (let round = 0; round < 3; round++)
+      for (const status of STATUSES) {
+        id++;
+        job(id, { status, updated_at: at((id * 7919) % 997) });
+      }
+    // Then one job in every status touched at the same moment, the newest of all.
+    const tied = [];
+    for (const status of STATUSES) {
+      id++;
+      job(id, { status, updated_at: at(2000) });
+      tied.push(id);
+    }
+    // A status the app no longer knows, left from a database older than the status check.
+    db.run("DROP TRIGGER jobs_status_valid_insert");
+    job(++id, { status: "archived", updated_at: at(1) });
+    job(++id, { status: "archived", updated_at: at(2000) });
+    tied.push(id);
+
+    // The query boardJobs ran before it read the board off the status index, with ties broken by id.
+    const before = limit => db.query(\`
+      SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
+      FROM jobs
+      WHERE status NOT IN (SELECT value FROM json_each(?1)) AND status NOT IN (SELECT value FROM json_each(?2))
+      UNION ALL
+      SELECT * FROM (
+        SELECT id, url, source, company, title, location, status, score, pending, note, found_at, posted_at, updated_at, submitted_at
+        FROM jobs WHERE status IN (SELECT value FROM json_each(?2)) ORDER BY updated_at DESC, id DESC LIMIT ?3
+      )
+      ORDER BY updated_at DESC, id DESC\`).all(JSON.stringify(["found", "skipped"]), JSON.stringify(backlog), limit);
+    for (const limit of [0, 1, 4, 15, 500]) assert.deepEqual(store.boardJobs(limit), before(limit), "limit " + limit);
+    assert.deepEqual(store.boardJobs(), before(500));
+    assert.equal(store.boardJobs(4).filter(j => backlog.includes(j.status)).length, 4);
+    assert.ok(!store.boardJobs().some(j => j.status === "found" || j.status === "skipped"));
+    assert.deepEqual(ids(store.boardJobs().filter(j => j.status === "archived")), [id, id - 1]);
+    // Jobs touched at the same moment come newest id first, the backlog's limit cutting the oldest ids.
+    const onBoard = tied.filter(n => n === id || !["found", "skipped"].includes(STATUSES[(n - 1) % STATUSES.length]));
+    assert.deepEqual(ids(store.boardJobs()).slice(0, onBoard.length), onBoard.toReversed());
+    const tiedBacklog = tied.filter(n => n !== id && backlog.includes(STATUSES[(n - 1) % STATUSES.length]));
+    assert.deepEqual(ids(store.boardJobs(2).filter(j => backlog.includes(j.status))), tiedBacklog.toReversed().slice(0, 2));
+
+    // Neither half of the query reads the whole table: the statuses present are found one index step
+    // each, and the jobs in them are read off the index.
+    const query = db.query.bind(db);
+    let sql;
+    db.query = text => { sql = text; return query(text); };
+    store.boardJobs();
+    db.query = query;
+    const plan = db.query("EXPLAIN QUERY PLAN " + sql).all(JSON.stringify(OFF_BOARD), JSON.stringify(backlog), 500).map(row => row.detail);
+    assert.ok(!plan.some(detail => detail === "SCAN jobs" || detail.startsWith("SCAN jobs ")), plan.join(" | "));
+    assert.equal(plan.filter(detail => detail.startsWith("SEARCH jobs USING INDEX jobs_status (status=?)")).length, 2, plan.join(" | "));
+    assert.ok(plan.includes("SEARCH jobs USING COVERING INDEX jobs_status (status>?)"), plan.join(" | "));
+  `);
+  });
+
   it("counts open applications per employer and remembers rejections after an interview", () => {
     scenario(`
     job(1, { status: "triaged", company_key: "acme" });
@@ -908,6 +969,114 @@ describe("postings, duplicates and sources", () => {
     assert.deepEqual(store.jobSources(1).map(s => s.url), ["https://www.linkedin.com/jobs/view/1"]);
   `);
   });
+});
+
+describe("title words kept by title", () => {
+  it("splits each title once, however often its rows are read", () => {
+    scenario(`
+    job(1, { company: "Acme", company_key: "acme", title: "Platform Engineer" });
+    job(2, { company: "Acme", company_key: "acme", title: "Platform Engineer", url: "https://ats.example/jobs/2b" });
+    job(3, { company: "Acme", company_key: "acme", title: "Security Engineer, Summer 2027" });
+    store.clearTitleMemo();
+    // A posting naming no term: only matching its words splits titles.
+    const posting = () => ({ company: "Acme", title: "Product Manager Intern", description: null });
+    const before = store.titleMemoStats().misses;
+    assert.equal(store.findTwin(posting()), null);
+    // The posting's title and the two titles of three rows.
+    assert.equal(store.titleMemoStats().misses - before, 3);
+    assert.equal(store.titleMemoStats().size, 3);
+    // Rows read again are new objects, and their titles are not split again.
+    assert.equal(store.findTwin(posting()), null);
+    assert.equal(store.titleMemoStats().misses - before, 3);
+    // Rows with one title share its words.
+    assert.equal(store.titleWords("Platform Engineer"), store.titleWords("Platform Engineer"));
+  `);
+  });
+
+  it("empties the memo when it is full", () => {
+    scenario(`
+    store.clearTitleMemo();
+    for (let i = 0; i < store.TITLE_MEMO_MAX; i++) store.titleWords("Role " + i);
+    assert.equal(store.titleMemoStats().size, store.TITLE_MEMO_MAX);
+    const before = store.titleMemoStats().misses;
+    store.titleWords("Role 0");
+    assert.equal(store.titleMemoStats().misses, before);
+    store.titleWords("One more role");
+    assert.equal(store.titleMemoStats().size, 1);
+    store.titleWords("Role 0");
+    assert.equal(store.titleMemoStats().misses, before + 2);
+  `);
+  });
+
+  it("finds the same twins with the memo as without it", () => {
+    scenario(`
+    const titles = ["Senior Software Engineer", "Sr. Software Engineer (Remote)", "Software Engineer 1", "Software Engineer 2",
+      "Software Engineer Intern, Summer 2027", "Software Engineer Intern - Fall '27", "Software Engineer Intern Summer 2028",
+      "DevOps Engineer", "Dev Ops Engineer (Hybrid)", "QA Analyst", "Quality Assurance Analyst", "Data Engineer Analytics Platform",
+      "Data Engineer Analytics Platform Team", "Machine Learning Engineer", "AI Engineer", "Artificial Intelligence Engineer", store.UNTITLED];
+    const body = word => Array.from({ length: 120 }, (_, i) => word + i).join(" ");
+    titles.forEach((title, i) => job(i + 1, { company: "Acme", company_key: "acme", title, description: i % 3 ? null : body("w" + (i % 2)) }));
+    const candidates = titles.map((title, i) => ({ id: i + 1, company: "Acme", title, description: i % 3 ? null : body("w" + (i % 2)) }));
+    // Each title as a posting, against rows read from the database and against a list, as new objects every time.
+    const matches = cold => titles.flatMap((title, i) => {
+      const posting = () => ({ company: "Acme", title: title + " ", description: i % 2 ? body("w1") : null });
+      if (cold) store.clearTitleMemo();
+      const read = store.findTwin(posting())?.id ?? null;
+      if (cold) store.clearTitleMemo();
+      const listed = store.findTwin(posting(), candidates.map(c => ({ ...c })))?.id ?? null;
+      return [read, listed];
+    });
+    const cold = matches(true);
+    store.clearTitleMemo();
+    const warm = (matches(false), matches(false));
+    assert.deepEqual(warm, cold);
+    assert.ok(cold.some(id => id !== null) && cold.some(id => id === null));
+    // The words kept are the words worked out.
+    for (const title of titles) {
+      const words = store.titleWords(title);
+      assert.deepEqual([...words.tokens], store.titleTokens(title));
+      assert.equal(words.key, store.titleTokens(title).join(" "));
+      assert.equal(words.term, store.termOf(title));
+    }
+  `);
+  });
+});
+
+describe("postings saved by a scan", () => {
+  const scanModule = JSON.stringify(join(import.meta.dir, "../src/scan.ts"));
+
+  it("lets timers run while it saves a large batch", () => {
+    scenario(`
+    const { savePostings } = await import(${scanModule});
+    const postings = Array.from({ length: 20 }, (_, i) => ({ url: "https://boards.example/acme/" + i, source: "greenhouse", company: "Acme", title: "Role " + i + " Engineer", location: null, description: null }));
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 0);
+    // A slice of 0 ms pauses between every posting.
+    const added = await savePostings(postings, 0);
+    clearInterval(timer);
+    assert.equal(added, 20);
+    assert.ok(ticks > 0, "a timer fired while postings were saved");
+  `);
+    // The scenario process loads the whole scanner (sources, boards, config) before it starts.
+  }, 30_000);
+
+  it("saves batches from sources read side by side one after another, and goes on after a batch fails", () => {
+    scenario(`
+    const { savePostings } = await import(${scanModule});
+    job(1, { company: "Acme", company_key: "acme", title: "Platform Engineer" });
+    const batch = tag => Array.from({ length: 5 }, (_, i) => ({ url: "https://boards.example/acme/" + tag + i, source: "greenhouse", company: "Acme", title: tag + " Role " + i + " Engineer", location: null, description: null }));
+    // Two lanes hand in their batches at once; a slice of 0 ms pauses between every posting.
+    const [a, b] = await Promise.all([savePostings(batch("Alpha"), 0), savePostings(batch("Beta"), 0)]);
+    assert.deepEqual([a, b], [5, 5]);
+    const urls = db.query("SELECT url FROM jobs WHERE id > 1 ORDER BY id").all().map(r => r.url);
+    assert.deepEqual(urls, [...batch("Alpha"), ...batch("Beta")].map(p => p.url));
+    // A batch that fails leaves the next to run, and its caller hears of the failure.
+    const failed = savePostings(null, 0);
+    const next = savePostings(batch("Gamma"), 0);
+    await assert.rejects(failed);
+    assert.equal(await next, 5);
+  `);
+  }, 30_000);
 });
 
 describe("where SQL lives", () => {

@@ -669,7 +669,10 @@ export function createHandler(scheduler: Scheduler) {
       return json({ ok: true });
     }
 
-    if (path === "/api/setup" && req.method === "GET") return json(setupStatus(await modelCatalog(url.searchParams.has("refresh"))));
+    if (path === "/api/setup" && req.method === "GET") {
+      const refresh = url.searchParams.has("refresh");
+      return json(setupStatus(await modelCatalog(refresh), refresh));
+    }
 
     if (path === "/api/models" && req.method === "GET")
       return json({ catalog: await modelCatalog(url.searchParams.has("refresh")), stages: stageModels(), localConfig: LOCAL_CONFIG } satisfies ModelsResult);
