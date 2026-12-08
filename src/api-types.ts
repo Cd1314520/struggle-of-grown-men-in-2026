@@ -197,8 +197,9 @@ export interface ReferralsState {
   areas: string[];
 }
 export interface ReferralImportResult {
-  connections: number | null; // null: the upload had no Connections.csv
+  connections: number | null; // null: the upload had no Connections.csv, or keptNewer
   updates: number;
+  keptNewer?: true; // its Connections.csv was not read: the stored network comes from a newer export
 }
 export type { AtsReport, Dimension, Keyword } from "./ats-score";
 

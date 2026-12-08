@@ -512,6 +512,53 @@ describe("the LinkedIn export", () => {
     ).toEqual(["Ana Diaz"]);
   });
 
+  it("orders exports by the time inside the zip, not the file name or the browser's file time", () => {
+    const names = () =>
+      referralStore(appDb)
+        .connections()
+        .map(c => c.name);
+    // A zip with no time of its own (the DOS minimum) has none to go by.
+    expect(readExport("x.zip", zip({ "Connections.csv": CONNECTIONS })).made).toBeNull();
+    const r = importLinkedInExport(
+      "Basic_LinkedInDataExport_12-02-2026.zip",
+      zip({ "Connections.csv": CONNECTIONS.replace(/^Bo,.*\n/m, "") }, "2026-12-02T14:00:00"),
+      null,
+    );
+    expect(r).toEqual({ connections: 1, updates: 0 });
+    // The morning's export, renamed and downloaded again the next day: the browser's date says 12-03.
+    const morning = zip({ "Connections.csv": CONNECTIONS }, "2026-12-02T09:00:00");
+    const renamed = importLinkedInExport("connections.zip", morning, Date.parse("2026-12-03T18:00:00Z"));
+    expect(renamed).toEqual({ connections: null, updates: 0, keptNewer: true });
+    // The same zip under a name dated 12-03: the zip's own time wins over the name.
+    expect(importLinkedInExport("Basic_LinkedInDataExport_12-03-2026.zip", morning, null).connections).toBeNull();
+    expect(names()).toEqual(["Ana Diaz"]);
+    expect(appDb.query("SELECT exported_on, network_at FROM referral_imports WHERE file = 'Basic_LinkedInDataExport_12-03-2026.zip'").get()).toEqual({
+      exported_on: "2026-12-02",
+      network_at: null,
+    });
+    // An upload with no Connections.csv says so, without the flag.
+    expect(importLinkedInExport("Basic_LinkedInDataExport_12-03-2026.zip", zip({ "messages.csv": MESSAGES }), null)).toEqual({ connections: null, updates: 0 });
+  });
+
+  it("orders a same-day export against a snapshot known only by its day by when that snapshot was read", () => {
+    // Read before times were kept: the network of 12-05, read at 14:00 that day (20:00 UTC, America/Chicago).
+    appDb.run(
+      "INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections, network_at, at) VALUES ('export', 'old.zip', 'old', '2026-12-05', 0, '2026-12-05', '2026-12-05 20:00:00')",
+    );
+    appDb.run("DELETE FROM referral_connections");
+    // Made that morning, before the snapshot was read: it may be older, so the network stays.
+    expect(importLinkedInExport("Basic_LinkedInDataExport_12-05-2026.zip", zip({ "Connections.csv": CONNECTIONS }, "2026-12-05T09:00:00"), null)).toEqual({
+      connections: null,
+      updates: 0,
+      keptNewer: true,
+    });
+    expect(referralStore(appDb).connections()).toEqual([]);
+    // Made after the snapshot was read: surely newer.
+    expect(
+      importLinkedInExport("Basic_LinkedInDataExport_12-05-2026 (1).zip", zip({ "Connections.csv": CONNECTIONS }, "2026-12-05T16:00:00"), null).connections,
+    ).toBe(2);
+  });
+
   it("moves contacts on from what the export shows: invites, accepts, the owner's messages and their replies", () => {
     const ex = readExport("export.zip", zip({ "Connections.csv": CONNECTIONS, "Invitations.csv": INVITATIONS, "messages.csv": MESSAGES }));
     const bumps = exportBumps(ex, [

@@ -246,19 +246,33 @@ export function changeContact(id: number, b: Record<string, unknown>): string | 
   return "unknown change";
 }
 
-// The day an export was made: LinkedIn names the zip after it (…_10-24-2026.zip); else the file's own date.
-export function exportedOn(name: string, modified: number | null): string {
+// The day an export was made: the zip's own time for its Connections.csv when it keeps one (it wins over a
+// name dated otherwise); else LinkedIn's name for the zip (…_10-24-2026.zip); else the file's own date.
+export function exportedOn(name: string, modified: number | null, made: string | null = null): string {
+  if (made) return made.slice(0, 10);
   const m = /(\d{1,2})-(\d{1,2})-(\d{4})/.exec(name);
   if (m) return `${m[3]}-${(m[1] ?? "").padStart(2, "0")}-${(m[2] ?? "").padStart(2, "0")}`;
   return modified && Number.isFinite(modified) ? dayIn(timeZone(), new Date(modified)) : today();
 }
 
-// When an export was made, as finely as is known: its day, and the time the zip itself keeps for its
-// Connections.csv when that is the same day. The browser's file time is not used: downloading an old
-// archive again gives it a new one. Sorts as text: a day alone comes before its times.
+// When an export was made, as finely as is known: the time the zip keeps for its Connections.csv, else its
+// day alone. The browser's file time never orders two exports: downloading an old archive again, or
+// renaming it, gives it a new one. Sorts as text: a day alone comes before its times.
 export function exportedAt(name: string, modified: number | null, made: string | null): string {
-  const day = exportedOn(name, modified);
-  return made?.slice(0, 10) === day ? made : day;
+  return made ?? exportedOn(name, modified);
+}
+
+// Whether the stored network comes from an export newer than one made at `at`. A stored network known only
+// by its day (read before times were kept, or from a bare CSV) and an export with a time that same day are
+// ordered by when that network was read: an export made after that is surely newer, one made before may not be.
+function newerNetworkThan(at: string): boolean {
+  const last = store.lastConnectionsExport();
+  if (!last) return false;
+  if (last.network_at.length === 10 && at.length > 10 && at.startsWith(last.network_at)) {
+    const read = utc(last.at).toLocaleString("sv-SE", { timeZone: timeZone(), hour12: false }).replace(" ", "T");
+    return at <= read;
+  }
+  return last.network_at > at;
 }
 
 // Reads an export the owner uploaded: the network it lists replaces the last one, unless a newer export's
@@ -266,11 +280,11 @@ export function exportedAt(name: string, modified: number | null, made: string |
 // moving on move on (forward only).
 export function importLinkedInExport(name: string, bytes: Uint8Array, modified: number | null): ReferralImportResult {
   const ex = readExport(name, bytes);
-  const day = exportedOn(name, modified);
+  const day = exportedOn(name, modified, ex.made);
   const at = exportedAt(name, modified, ex.made);
   const result = store.atomically(() => {
-    const newer = store.lastConnectionsExport();
-    const connections = ex.connections && !(newer && newer > at) ? store.replaceConnections(ex.connections) : null;
+    const keptNewer = !!ex.connections && newerNetworkThan(at);
+    const connections = ex.connections && !keptNewer ? store.replaceConnections(ex.connections) : null;
     let updates = 0;
     for (const b of exportBumps(ex, store.contacts())) if (store.bump(b.contactId, b.stage, b.day, b.withNote)) updates++;
     store.recordImport({
@@ -282,7 +296,7 @@ export function importLinkedInExport(name: string, bytes: Uint8Array, modified: 
       updates,
       network_at: connections === null ? null : at,
     });
-    return { connections, updates };
+    return { connections, updates, ...(keptNewer ? { keptNewer: true as const } : {}) };
   });
   logEvent(
     "user",

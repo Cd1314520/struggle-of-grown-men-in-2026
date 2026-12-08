@@ -307,9 +307,13 @@ export function referralStore(db: Database) {
 
     lastExport: () =>
       db.query<ImportRecord, []>("SELECT * FROM referral_imports WHERE kind = 'export' ORDER BY exported_on DESC, id DESC LIMIT 1").get() ?? null,
-    // When the newest export whose network replaced the stored one was made (network_at).
+    // The newest export whose network replaced the stored one: when it was made (network_at) and read (at).
     lastConnectionsExport: () =>
-      db.query<{ at: string | null }, []>("SELECT max(network_at) AS at FROM referral_imports WHERE kind = 'export'").get()?.at ?? null,
+      db
+        .query<{ network_at: string; at: string }, []>(
+          "SELECT network_at, at FROM referral_imports WHERE kind = 'export' AND network_at IS NOT NULL ORDER BY network_at DESC, id DESC LIMIT 1",
+        )
+        .get() ?? null,
     imported: (fingerprint: string) =>
       !!db.query<{ id: number }, [string]>("SELECT id FROM referral_imports WHERE kind = 'internscouter' AND fingerprint = ?").get(fingerprint),
     recordImport(r: Omit<ImportRecord, "id" | "at" | "network_at"> & { network_at?: string | null }) {
