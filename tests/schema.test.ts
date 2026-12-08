@@ -146,6 +146,8 @@ describe("schema migrations", () => {
       "encrypt passwords",
       "outreach person ids",
       "password reset email",
+      "outreach stale marks",
+      "referral network time",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
@@ -388,6 +390,42 @@ describe("schema migrations", () => {
       db.run("DELETE FROM outreach_people WHERE id = 7");
       expect(add("kim@example.com")).toBe(8);
       expect(() => add("sam@example.com")).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe("outreach stale marks (version 20)", () => {
+    it("drops what the kv table kept for a deleted person whose id a new draft took before version 18", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 17));
+      // Person 5 was refused and deleted; a draft written afterwards took id 5. Person 4 was refused and is still the same draft.
+      db.run(`
+        INSERT INTO outreach_leads (id, kind, company, company_key, source_url, posted_at, score) VALUES (7, 'seed', 'Acme', 'acme', 'https://news.example/acme', '2026-11-17T00:00:00Z', 80);
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on, updated_at) VALUES (4, 7, 'Sam Lee', 'sam@example.com', 'public', 'high', 'Hi', '2026-11-18', '2026-11-18 10:00:00');
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, body, drafted_on, updated_at) VALUES (5, 7, 'Kim Park', 'kim@example.com', 'public', 'high', 'Hi', '2026-11-18', '2026-11-18 19:00:00');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.4', '2026-11-18T12:00:00Z');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.5', '2026-11-18T18:00:00Z');
+        INSERT INTO kv (key, value) VALUES ('outreach.unsure.5', '{"person":5,"lead":7,"to":"old@example.com","at":"2026-11-18T18:00:00Z"}');
+        INSERT INTO kv (key, value) VALUES ('outreach.sent.5', '{"threadId":"t","messageId":"m"}');
+        INSERT INTO kv (key, value) VALUES ('outreach.bounced.9', '2026-11-18T18:00:00Z');
+      `);
+      migrate(db);
+      expect(db.query("SELECT key FROM kv WHERE key GLOB 'outreach.*' ORDER BY key").all()).toEqual([{ key: "outreach.refused.4" }]);
+    });
+  });
+
+  describe("referral network time (version 21)", () => {
+    it("keeps the day of each earlier export whose network replaced the stored one", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 20));
+      db.run(`
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'a.zip', 'a', '2026-10-01', 3);
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'b.zip', 'b', '2026-10-05', 0);
+      `);
+      migrate(db);
+      expect(db.query("SELECT file, network_at FROM referral_imports ORDER BY id").all()).toEqual([
+        { file: "a.zip", network_at: "2026-10-01" },
+        { file: "b.zip", network_at: null },
+      ]);
     });
   });
 

@@ -179,6 +179,64 @@ describe("outreach auto-send", () => {
     expect(nextToSend(s, NOW, d)?.person.id).toBe(next.id);
   });
 
+  it("counts a refused draft the owner then sent by hand today against the day's places", () => {
+    config.outreach = { ...config.outreach, perDay: 1 };
+    const s = store();
+    const [top, next] = [seed(s), seed(s)];
+    const { d } = deps(s, ok);
+    d.refused.add(top.id);
+    expect(changePerson(top.id, { stage: "sent" }, s, NOW, unsureSends(s.db, "first"))).toBeNull();
+    expect(d.refused.has(top.id)).toBe(true);
+    expect(nextToSend(s, NOW, d)).toBeNull();
+    expect(next.stage).toBe("drafted");
+  });
+
+  it("keeps an email Gmail took as sent when saving it fails, and records it on a later call", async () => {
+    const s = store();
+    const [person, other] = [seed(s), seed(s)];
+    const { d, calls } = deps(s, ok);
+    let failing = true;
+    const broken = {
+      ...s,
+      setStage: (...a: Parameters<typeof s.setStage>) => {
+        if (failing) throw new Error("database is locked");
+        return s.setStage(...a);
+      },
+    };
+    expect(await sendNext(broken, NOW, d)).toContain("could not record");
+    expect(calls.length).toBe(1);
+    expect(d.refused.has(person.id)).toBe(false);
+    // The send gap still counts from this email, and nothing else goes out meanwhile.
+    expect(soonAfter(NOW)(d.claims.last())).toBe(true);
+    expect(await sendNext(broken, new Date(NOW.getTime() + 60_000), d)).toContain("trying again later");
+    expect(calls.length).toBe(1);
+    failing = false;
+    expect(await sendNext(s, new Date(NOW.getTime() + 120_000), d)).toContain("recorded");
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(d.sent.get(person.id)?.threadId).toBe("t1");
+    expect(calls.map(c => c.to)).toEqual([person.email]);
+    expect(s.person(other.id)?.stage).toBe("drafted");
+  });
+
+  it("keeps when Gmail took an email, not when it was claimed", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d } = deps(s, async m => {
+      await Bun.sleep(50);
+      return ok(m);
+    });
+    await sendNext(s, NOW, d);
+    expect(Date.parse(d.sent.get(person.id)?.at ?? "") - NOW.getTime()).toBeGreaterThanOrEqual(40);
+  });
+
+  it("keeps when the owner sent an email by hand", () => {
+    const s = store();
+    const person = seed(s);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(person.id, { stage: "sent" }, s, NOW, unsure)).toBeNull();
+    expect(unsure.sentByHand(person.id)).toBe(NOW.toISOString());
+  });
+
   it("does not wait the send gap after a send Gmail refused", async () => {
     const s = store();
     const [bad, good] = [seed(s), seed(s)];
@@ -306,7 +364,9 @@ describe("outreach auto-send", () => {
     expect(calls).toEqual([]);
     expect(claimed(s)).toEqual([]);
     expect(s.person(person.id)?.stage).toBe("sent");
-    expect(after.sent.get(person.id)).toEqual({ threadId: `thread-${handed.delivery ?? ""}`, messageId: "" });
+    // Kept with a time: the claim's, when the Sent folder does not tell when Gmail took it.
+    expect(after.sent.get(person.id)).toMatchObject({ threadId: `thread-${handed.delivery ?? ""}`, messageId: "" });
+    expect(soonAfter(NOW)(after.sent.get(person.id)?.at)).toBe(true);
     // The next call goes on with the other draft.
     await sendNext(s, at(1), after);
     expect(calls.map(m => m.to)).toEqual([other.email]);

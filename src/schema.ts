@@ -697,6 +697,56 @@ function outreachPersonIds(db: Database) {
   if (top > 0) db.query("INSERT INTO sqlite_sequence (name, seq) VALUES ('outreach_people', ?)").run(top);
 }
 
+// Version 18 kept the ids rows already had, so a draft written before it may hold the id of a deleted
+// person, and with it what the kv table kept for that person. Such a mark is dropped: one naming no person;
+// an unsure send whose claim names another lead or address; a send record or bounce on a draft, since the
+// app moves whoever it sent to on from drafted; and a refusal of a draft written, or last changed, after it
+// (unless an unsure send that names this very draft stands behind it).
+function outreachStaleMarks(db: Database) {
+  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string; changed: string }, [number]>(
+    "SELECT lead_id, email, stage, drafted_on, strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) AS changed FROM outreach_people WHERE id = ?",
+  );
+  const marks = db.query<{ key: string; value: string }, []>("SELECT key, value FROM kv WHERE key GLOB 'outreach.*'").all();
+  const claimFor = (value: string | undefined): { lead?: unknown; to?: unknown } | null => {
+    try {
+      return value === undefined ? null : (JSON.parse(value) as { lead?: unknown; to?: unknown } | null);
+    } catch {
+      return null;
+    }
+  };
+  const values = new Map(marks.map(m => [m.key, m.value]));
+  const stale: string[] = [];
+  for (const { key, value } of marks) {
+    const m = /^outreach\.(sent|refused|unsure|bounced)\.(\d+)$/.exec(key);
+    if (!m) continue;
+    const id = Number(m[2]);
+    const p = person.get(id);
+    const unsure = claimFor(values.get(`outreach.unsure.${id}`));
+    const unsureIsTheirs = !!p && !!unsure && unsure.lead === p.lead_id && unsure.to === p.email;
+    if (!p) stale.push(key);
+    else if (m[1] === "unsure") {
+      if (!unsureIsTheirs) stale.push(key);
+    } else if (m[1] === "sent" || m[1] === "bounced") {
+      if (p.stage === "drafted") stale.push(key);
+    } else if (p.stage === "drafted" && !unsureIsTheirs) {
+      const at = Date.parse(value);
+      if (Number.isFinite(at) && (p.drafted_on > value.slice(0, 10) || Date.parse(p.changed) > at)) stale.push(key);
+    }
+  }
+  const drop = db.query("DELETE FROM kv WHERE key = ?");
+  for (const key of stale) drop.run(key);
+}
+
+// When each LinkedIn export whose network replaced the stored one was made, finer than its day, so an
+// older export read afterwards, the same day or after an empty one, never brings the old network back.
+// Earlier imports kept only the day, and only a network that was not empty counted.
+function referralNetworkTime(db: Database) {
+  runEach(db, [
+    "ALTER TABLE referral_imports ADD COLUMN network_at TEXT",
+    "UPDATE referral_imports SET network_at = exported_on WHERE kind = 'export' AND connections > 0",
+  ]);
+}
+
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
 // The research accounts database (RESEARCH_ACCOUNTS_MIGRATIONS below) has the same table.
 const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
@@ -793,6 +843,8 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 17, name: "encrypt passwords", up: encryptStoredPasswords },
   { version: 18, name: "outreach person ids", up: outreachPersonIds },
   { version: 19, name: "password reset email", up: addResetEmail },
+  { version: 20, name: "outreach stale marks", up: outreachStaleMarks },
+  { version: 21, name: "referral network time", up: referralNetworkTime },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these

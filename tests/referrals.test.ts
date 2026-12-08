@@ -478,6 +478,25 @@ describe("the LinkedIn export", () => {
     expect(referralStore(appDb).lastExport()?.exported_on).toBe("2026-11-20");
   });
 
+  it("keeps an empty network from a newer export, and orders two exports of one day by their time", () => {
+    const empty = zip({ "Connections.csv": CONNECTIONS.replace(/^(Ana|Bo),.*\n/gm, "") });
+    expect(importLinkedInExport("Basic_LinkedInDataExport_11-20-2026.zip", empty, null).connections).toBe(0);
+    expect(importLinkedInExport("Basic_LinkedInDataExport_10-24-2026.zip", zip({ "Connections.csv": CONNECTIONS }), null).connections).toBeNull();
+    expect(referralStore(appDb).connections()).toEqual([]);
+    // Two exports made on 11-25, the later one read first; the times are the files' own, in Chicago.
+    const later = Date.parse("2026-11-25T20:00:00Z"),
+      earlier = Date.parse("2026-11-25T15:00:00Z");
+    expect(
+      importLinkedInExport("Basic_LinkedInDataExport_11-25-2026.zip", zip({ "Connections.csv": CONNECTIONS.replace(/^Bo,.*\n/m, "") }), later).connections,
+    ).toBe(1);
+    expect(importLinkedInExport("Basic_LinkedInDataExport_11-25-2026 (1).zip", zip({ "Connections.csv": CONNECTIONS }), earlier).connections).toBeNull();
+    expect(
+      referralStore(appDb)
+        .connections()
+        .map(c => c.name),
+    ).toEqual(["Ana Diaz"]);
+  });
+
   it("moves contacts on from what the export shows: invites, accepts, the owner's messages and their replies", () => {
     const ex = readExport("export.zip", zip({ "Connections.csv": CONNECTIONS, "Invitations.csv": INVITATIONS, "messages.csv": MESSAGES }));
     const bumps = exportBumps(ex, [
