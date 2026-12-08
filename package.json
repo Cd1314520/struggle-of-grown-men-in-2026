@@ -12,7 +12,7 @@
     "reassess-backlog": "bun scripts/reassess-backlog.ts",
     "watch-known-boards": "bun scripts/watch-known-boards.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p ui",
-    "lint": "eslint .",
+    "lint": "eslint --cache --cache-strategy content .",
     "test": "bun test --timeout 60000",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
