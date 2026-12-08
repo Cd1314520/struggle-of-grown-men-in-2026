@@ -40,6 +40,7 @@ import {
 } from "./fill-state";
 import { backedOff, backOff, clearBackoff, countOne, due, usedToday } from "./limits";
 import { briefInterviews } from "./interview-prep";
+import { fillQuestionnaires, pickIdleSlot, type SlotLender } from "./questionnaire";
 import { preferUsListings } from "./listings";
 import { locateEmployerPostings, locatePerDay } from "./locate";
 import { runWorker, stageOf, type RunWorker } from "./worker";
@@ -77,7 +78,7 @@ import { syncReferralMail } from "./outreach";
 import { syncOutreachMail } from "./outreach-leads-api";
 import { closeQuiet, outreachSettings, runFollowUps, runScout, shouldFollowUp, shouldScout } from "./outreach-scout";
 import { sendNext, settleClaims } from "./outreach-send";
-import { stepsNeedingBrief } from "./steps";
+import { questionnairesDue, stepsNeedingBrief } from "./steps";
 
 // The outside world a scheduler acts on. The defaults are the real agent runner and the real browsers.
 export interface SchedulerDeps {
@@ -359,6 +360,8 @@ export class Scheduler {
   private nextNewAt: number;
   // Activation is asynchronous; keep ownership even if the gate is resolved meanwhile.
   private readonly manualActivations = new Map<number, number>();
+  // Browsers lent to the questionnaire worker (src/questionnaire.ts): no fill starts on them meanwhile.
+  private readonly lent = new Set<number>();
   // The resume import under way, if any.
   private importRun: ImportRun | null = null;
   private tickTimer: Timer | null = null;
@@ -412,6 +415,26 @@ export class Scheduler {
   async track() {
     await this.exclusive("track", () => trackMailbox(this.run));
     await this.interviewPrep();
+    await this.questionnaires();
+  }
+
+  // Questionnaires borrow a browser no fill, manual session or other lender is using; fills skip it while lent.
+  questionnaires() {
+    if (backedOff() || !questionnairesDue(1).length) return Promise.resolve();
+    const lender: SlotLender = {
+      borrow: preferred => {
+        const leases = manualLeases();
+        const busy = this.filling.map((session, slot) => !!session || leases.has(slot) || this.manualActivations.has(slot) || this.lent.has(slot));
+        const slot = pickIdleSlot(busy, preferred);
+        if (slot !== null) this.lent.add(slot);
+        return slot;
+      },
+      giveBack: slot => {
+        this.lent.delete(slot);
+        this.pump();
+      },
+    };
+    return this.exclusive("questionnaire", () => fillQuestionnaires(this.rt, lender));
   }
 
   interviewPrep() {
@@ -489,7 +512,8 @@ export class Scheduler {
     const checkpoint = readCheckpoint(jobId);
     if (!job || !checkpoint?.tabId || checkpoint.slot >= this.filling.length) throw new Error("No usable saved browser; request application recovery instead");
     const { slot, tabId } = checkpoint;
-    if (this.filling[slot] || this.manualActivations.has(slot)) throw new Error("This browser is busy; wait for its current worker to stop");
+    if (this.filling[slot] || this.manualActivations.has(slot) || this.lent.has(slot))
+      throw new Error("This browser is busy; wait for its current worker to stop");
     for (const owner of this.busyOwners(manualLeases())) {
       if (owner === jobId) continue;
       const other = getJob(owner);
@@ -544,7 +568,13 @@ export class Scheduler {
     let queue: FillCandidate[] | undefined;
     let started: Set<string> | undefined;
     for (let slot = 0; slot < this.filling.length; slot++) {
-      if (this.filling[slot] || leases.has(slot) || this.manualActivations.has(slot) || Date.now() < Math.max(this.nextFillAt, this.restUntil[slot] ?? 0))
+      if (
+        this.filling[slot] ||
+        leases.has(slot) ||
+        this.manualActivations.has(slot) ||
+        this.lent.has(slot) ||
+        Date.now() < Math.max(this.nextFillAt, this.restUntil[slot] ?? 0)
+      )
         continue;
       const next = this.pickFill(slot, (queue ??= fillQueue()), leases, (started ??= employersWithOpenApplication()));
       if (next) this.startFill(slot, next);

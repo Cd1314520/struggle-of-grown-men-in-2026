@@ -23,7 +23,7 @@ export interface FillSession {
 }
 
 export type Browser = Pick<typeof chrome, "ensureChrome" | "pruneTabs" | "prepareJobBrowser" | "tabs" | "screenshot" | "activateApplicationTab"> &
-  Partial<Pick<typeof chrome, "showWindows" | "openTab" | "clearOriginSession" | "watchSubmitNetwork" | "closeApplicationTab">>;
+  Partial<Pick<typeof chrome, "showWindows" | "openTab" | "clearOriginSession" | "watchSubmitNetwork" | "closeApplicationTab" | "pageText">>;
 
 export interface FillRuntime {
   sessions: Map<number, FillSession>;

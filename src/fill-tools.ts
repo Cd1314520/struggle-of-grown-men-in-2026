@@ -2,7 +2,7 @@
 // nothing else: once that session no longer owns the application, every tool refuses.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { finishPasswordReset, newPassword, normalizeTenantDomain, resolveAccount, startPasswordReset } from "./accounts";
+import { accountTools } from "./account-tools";
 import { config, jobDir, sendsOwnLetter } from "./config";
 import { CAUSE_GUIDE, jobBlockers, recordBlocker, WORKER_CAUSES } from "./blockers";
 import { connectTab } from "./cdp-tab";
@@ -41,14 +41,6 @@ import {
 } from "./questions";
 import { to } from "./status";
 import { archiveMail, gmailTools, type ReadMail } from "./worker-tools";
-
-const tenantOf = (domain: string): string | { error: string } => {
-  try {
-    return normalizeTenantDomain(domain);
-  } catch (err) {
-    return { error: JSON.stringify({ error: "invalid_domain", message: errorMessage(err) }) };
-  }
-};
 
 const onLever = (url: string) => {
   try {
@@ -397,99 +389,26 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
       parameters: schema(navigationFields),
       handler: async args => (await checkpointFrom(rt, session, args), "Navigation checkpoint recorded; verify ATS persistence separately."),
     },
-    get_account: {
-      description:
-        "Get the existing login, or with register:true credentials to sign up with. Those become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. A resumed application must use the same account.",
-      parameters: schema(
-        {
-          domain: S.str("Site domain, e.g. acme.wd5.myworkdayjobs.com"),
-          register: { type: "boolean", description: "Set true only if the site explicitly confirmed no existing account and registration is required" },
-          password_min: S.int("With register: the shortest password the site's sign-up form accepts, when it states one"),
-          password_max: S.int("With register: the longest password the site's sign-up form accepts, when it states one"),
-        },
-        ["domain"],
-      ),
-      handler: async args => {
-        const domain = arg.str(args, "domain");
-        const tenant = tenantOf(domain);
-        if (typeof tenant !== "string") return tenant.error;
-        // Only the login of this application's own site, never another employer's: its posting, its tabs, its
-        // last checkpoint, or the tenant saved with it (a later page may drop SuccessFactors' company=).
+    ...accountTools({
+      jobId: job.id,
+      mailbox,
+      category: "fill",
+      // Its posting, its tabs, its last checkpoint, or the tenant saved with it (a later page may drop SuccessFactors' company=).
+      ownUrls: async () => {
         const tabs = await tabUrls();
         const { url: checkpointUrl, tenant: savedTenant } = session.checkpoint;
-        const own = [job.url, ...(checkpointUrl ? [checkpointUrl] : []), ...(savedTenant ? [savedTenant] : []), ...tabs];
-        if (!ownsFill(rt, session)) throw new Error("stale fill worker");
-        if (!own.some(url => tenantOf(url) === tenant))
-          return JSON.stringify({
-            error: "domain_mismatch",
-            message: `${tenant} is not the site of this application: give the domain of the page this application's tab is on.`,
-          });
-        const wantsRegister = args["register"] === true;
-        if (wantsRegister && (isVerification || isAmbiguous(job.id))) {
-          return JSON.stringify({
-            existing: false,
-            error: "registration_forbidden",
-            message: "Account registration is forbidden in verification mode or while submission status is ambiguous.",
-          });
-        }
-        const allowCreate = wantsRegister;
-        const min = arg.optInt(args, "password_min"),
-          max = arg.optInt(args, "password_max");
-        return resolveAccount(domain, mailbox, allowCreate, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
+        return [job.url, ...(checkpointUrl ? [checkpointUrl] : []), ...(savedTenant ? [savedTenant] : []), ...tabs];
       },
-    },
-    reset_password: {
-      description:
-        "Get a new password for this site's own password reset form, once its reset link or code has come by email. It is kept as a pending password; it becomes the login when you call password_reset_done with the candidate this returns.",
-      parameters: schema(
-        {
-          domain: S.str("Site domain, exactly as for get_account"),
-          password_min: S.int("The shortest password the reset form accepts, when it states one"),
-          password_max: S.int("The longest password the reset form accepts, when it states one"),
-        },
-        ["domain"],
-      ),
-      handler: args => {
-        const min = arg.optInt(args, "password_min"),
-          max = arg.optInt(args, "password_max");
-        const domain = tenantOf(arg.str(args, "domain"));
-        if (typeof domain !== "string") return domain.error;
-        const password = newPassword({ ...(min ? { min } : {}), ...(max ? { max } : {}) });
-        const candidate = startPasswordReset(domain, password, mailbox, db);
-        logEvent("auto", `Password reset started for ${domain}`, job.id, "fill");
-        return JSON.stringify({ email: mailbox, password, candidate, saved: false });
-      },
-    },
-    password_reset_done: {
-      description:
-        "Save the pending password (from reset_password, or from get_account register:true) as this site's login, once the site confirms it (the reset or the sign-up succeeded, or signing in with it works). Pass the candidate returned with that password: one handed out later in another round is refused. Do not call it when the reset or sign-up failed.",
-      parameters: schema({
-        domain: S.str("Site domain, exactly as given to reset_password or get_account"),
-        candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
-      }),
-      handler: args => {
-        const domain = tenantOf(arg.str(args, "domain"));
-        if (typeof domain !== "string") return domain.error;
-        let saved: string | null;
-        try {
-          saved = finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, db);
-        } catch (err) {
-          saved = JSON.stringify({ saved: false, error: "save_failed", message: errorMessage(err) });
-        }
-        if (!saved) return "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form.";
-        const result = JSON.parse(saved) as { saved?: unknown; error?: unknown };
-        if (result.saved !== true) {
-          logEvent("error", `Password reset not saved for ${domain}: ${saved}`, job.id, "fill");
-          // Another round's candidate, or one handed out for another mailbox: its own message says what to do,
-          // and retrying it cannot help.
-          if (result.error === "candidate_mismatch" || result.error === "email_mismatch") return saved;
-          // The site may already have the new password: it stays pending, so the save can be tried again.
-          return `ERROR: the new password was not saved: ${saved}. It is kept as pending: call password_reset_done again to retry.`;
-        }
-        logEvent("auto", `Password reset saved for ${domain}`, job.id, "fill");
-        return saved;
-      },
-    },
+      registerRefusal: () =>
+        isVerification || isAmbiguous(job.id)
+          ? JSON.stringify({
+              existing: false,
+              error: "registration_forbidden",
+              message: "Account registration is forbidden in verification mode or while submission status is ambiguous.",
+            })
+          : null,
+      isLive: () => ownsFill(rt, session),
+    }),
     ask_user: {
       description:
         "Consult profile first; then get an exact scoped answer, or record the question. Every unknown question on the page goes in one batch: `more: true` records it and returns, the last one without `more` durably parks on all of them and terminates this worker.",

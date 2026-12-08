@@ -12,7 +12,7 @@ export const PROMPTS = join(ROOT, "prompts");
 mkdirSync(join(DATA, "jobs"), { recursive: true });
 
 // The kinds of agent work, each run on the model `models.<stage>` names (null: omp's default).
-export const MODEL_STAGES = ["triage", "discover", "locate", "screen", "prep", "fill", "track", "recheck", "import", "interview"] as const;
+export const MODEL_STAGES = ["triage", "discover", "locate", "screen", "prep", "fill", "track", "recheck", "import", "interview", "questionnaire"] as const;
 export type ModelStage = (typeof MODEL_STAGES)[number];
 
 export interface Config {
@@ -26,9 +26,11 @@ export interface Config {
   // judges to fit `describe`. While holdBack is on their jobs are held instead of applied to.
   targets: { holdBack: boolean; describe?: string | null };
   // `fallback`: per stage, the models it moves to when its provider is out, replacing the global `fallback` (src/providers.ts).
-  models: Record<Exclude<ModelStage, "import" | "interview">, string | null> & {
+  models: Record<Exclude<ModelStage, "import" | "interview" | "questionnaire">, string | null> & {
     import?: string | null;
     interview?: string | null;
+    // Fills questionnaires employers send after an application; absent or null: the fill model.
+    questionnaire?: string | null;
     // Early outreach's scout and follow-ups; absent or null: the discover model (with discover's fallbacks).
     outreach?: string | null;
     fallback?: Partial<Record<ModelStage, string | string[]>>;
