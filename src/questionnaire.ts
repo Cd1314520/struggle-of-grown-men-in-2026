@@ -183,13 +183,15 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
     }),
     finish,
   };
-  const choice = choose("questionnaire", config.models.questionnaire ?? config.models.fill);
+  // Its own model when one is set, else the fill stage's chain (fill's model and fallbacks).
+  const stage = config.models.questionnaire ? "questionnaire" : "fill";
+  const choice = choose(stage);
   const onPlaywright = usesPlaywright(choice.model);
   let result: { status: string; error?: string };
   try {
     result = await rt.runWorker({
       name: "questionnaire",
-      stage: "questionnaire",
+      stage,
       builtins: onPlaywright ? ["read", "write"] : ["read", "write", "eval"],
       jobId: job.id,
       model: choice.model,
@@ -216,6 +218,11 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
       }),
       tools,
     }).done;
+  } catch (err) {
+    // The worker never started (its CLI missing, say): not the questionnaire's fault, so the try is given back.
+    if (unchanged()) refundFillTry(step.id);
+    logEvent("error", `Questionnaire waits: the worker could not start (${errorMessage(err)})`, job.id, "questionnaire");
+    return false;
   } finally {
     try {
       jobBrowser.close();

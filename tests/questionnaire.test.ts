@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { db } from ${src("db.ts")};
 import * as steps from ${src("steps.ts")};
 import { fillQuestionnaires } from ${src("questionnaire.ts")};
+import { config } from ${src("config.ts")};
 function job(id, status = "submitted") {
   db.query("INSERT INTO jobs (id, url, source, company, title, status, description, submitted_at) VALUES (?, ?, 'test', 'Acme', ?, ?, 'Build things.', '2026-10-01T00:00:00Z')").run(id, "https://acme.example/jobs/" + id, "Engineer " + id, status);
 }
@@ -330,6 +331,34 @@ describe("questionnaire worker", () => {
     });
     await fillQuestionnaires(rt, lender());
     assert.match(steps.getStep(id).done_note, /Confirmation on the page: "your responses were received"/);
+    `);
+  });
+
+  it("with no questionnaire model set, it runs on the fill stage's model", () => {
+    scenario(`
+    job(1);
+    step(1);
+    config.models.questionnaire = null;
+    config.models.fill = "claude-code/claude-sonnet-5-5";
+    const { rt, runs } = runtime(async tools => { await finish(tools, { outcome: "needs_you", note: "x" }); });
+    await fillQuestionnaires(rt, lender());
+    assert.equal(runs[0].model, "claude-code/claude-sonnet-5-5");
+    assert.equal(runs[0].stage, "fill");
+    `);
+  });
+
+  it("a worker that cannot start gives the try back and logs it on the job", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async () => {});
+    rt.runWorker = () => { throw new Error('Executable not found in $PATH: "omp"'); };
+    const l = lender(0);
+    await fillQuestionnaires(rt, l);
+    assert.equal(steps.getStep(id).fill_tries, 0);
+    assert.deepEqual(l.log.returned, [0]);
+    const row = db.query("SELECT message FROM events WHERE job_id = 1 AND worker = 'questionnaire' ORDER BY id DESC").get();
+    assert.match(row.message, /could not start.*omp/);
     `);
   });
 });
