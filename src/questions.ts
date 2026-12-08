@@ -835,28 +835,58 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
   // title also names (a title without the year names each year's), or another listing folded into this job.
   if (!recorded && sameRoleJobs({ ...job, title }).length)
     return `this application has no recorded requisition id and the company has more than one posting titled '${title}', so the evidence cannot show which posting it is about.`;
-  // Folded listings stop mattering when the evidence names the job's year, or names the requisition
-  // of the listing applied through.
-  const term = termOf(title);
-  if (!recorded && jobSources(job.id).length && !(term && term === termOf(job.title)) && !namesAppliedListing(job, reqId))
-    return `this application has no recorded requisition id and other listings of '${job.title}' were folded into it, so the evidence cannot show which posting it is about.`;
+  // With folded listings, evidence naming a requisition must name the one of the listing applied through;
+  // the year cannot stand in for that. Evidence naming none settles it only by the job's year, and only
+  // while no other employer form, which may be another requisition of the same role and year, was folded in.
+  const sources = jobSources(job.id);
+  if (!recorded && sources.length) {
+    const term = termOf(title);
+    const forms = [job, ...sources].filter(s => !AGGREGATORS.has(s.source)).length;
+    const settles = reqId ? namesAppliedListing(job, reqId) : !!term && term === termOf(job.title) && forms <= 1;
+    if (!settles)
+      return `this application has no recorded requisition id and other listings of '${job.title}' were folded into it, so the evidence cannot show which posting it is about.`;
+  }
   return null;
 }
 
-// Whether a listing's URL names this requisition id, as a whole part of it ("/jobs/100", "_R12345"),
-// with or without the id's letter prefix ("REQ-100").
+// Query parameters that carry a posting's id.
+const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
+// Whether an employer's listing URL names this requisition id: a whole path segment, or part of one after
+// an underscore ("/jobs/REQ-100", "/Hardware-Intern_R12345"), or an id parameter ("?gh_jid=100"). The last
+// segment and id parameters may also give it without its letter prefix ("/jobs/100" for "REQ-100"). Other
+// digits in the URL, such as a year in its path or a tracking number in its query, never count.
 function urlNamesRequisition(url: string, reqId: string) {
-  const compact = reqId.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!compact) return false;
-  const parts = url.toLowerCase().split(/[^a-z0-9]+/);
-  const number = /\d{3,}$/.exec(compact)?.[0];
-  return parts.includes(compact) || (number !== undefined && parts.includes(number));
+  const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const id = compact(reqId);
+  if (!id) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const segments = parsed.pathname
+    .split("/")
+    .filter(Boolean)
+    .map(s => {
+      try {
+        return decodeURIComponent(s);
+      } catch {
+        return s;
+      }
+    });
+  const pieces = segments.flatMap(s => [s, ...s.split("_")]).map(compact);
+  const exact = [...parsed.searchParams].filter(([name]) => ID_PARAMS.test(name)).map(([, value]) => compact(value));
+  const last = segments.at(-1);
+  const number = /^[a-z]+(\d{3,})$/.exec(id)?.[1];
+  const bare = [...exact, ...(last === undefined ? [] : [compact(last)])];
+  return pieces.includes(id) || exact.includes(id) || (number !== undefined && bare.includes(number));
 }
-// Whether the requisition id belongs to the listing this job is applied through: its own URL names it,
-// or that is an aggregator's link on to the employer's form and the only employer form folded in names it.
+// Whether the requisition id belongs to the listing this job is applied through: it is the employer's form
+// and its URL names it, or it is an aggregator's link on to the employer's form and the only employer form
+// folded in names it. An aggregator's own URL carries the aggregator's numbers, never the employer's id.
 function namesAppliedListing(job: Pick<Job, "id" | "url" | "source">, reqId: string) {
-  if (urlNamesRequisition(job.url, reqId)) return true;
-  if (!AGGREGATORS.has(job.source)) return false;
+  if (!AGGREGATORS.has(job.source)) return urlNamesRequisition(job.url, reqId);
   const forms = jobSources(job.id).filter(s => !AGGREGATORS.has(s.source));
   return forms.length === 1 && urlNamesRequisition(forms[0]?.url ?? "", reqId);
 }

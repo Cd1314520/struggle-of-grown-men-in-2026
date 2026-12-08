@@ -833,7 +833,9 @@ describe("a pending password is bound to the email it was handed out for", () =>
       });
 
       // A reset of a stored login is saved under that login's own email, so an old row without one still confirms.
-      store.query("INSERT INTO password_resets (domain, password, email) VALUES ('x.com', ?, NULL)").run(encryptPassword("Legacy-reset-aA1!"));
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, datetime('now', '+1 second'))")
+        .run(encryptPassword("Legacy-reset-aA1!"));
       expect(JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-reset-aA1!"), "other@example.com", store) ?? "null")).toEqual({
         saved: true,
         domain: "x.com",
@@ -870,6 +872,32 @@ describe("a pending password is bound to the email it was handed out for", () =>
         email: "b@example.com",
       });
       expect(login()?.password).not.toBe(before?.password);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Both times keep only the second: a row handed out in the same second as another address's login is not
+  // shown to be that login's own reset.
+  it("refuses a pending password kept without an email that was handed out in the same second as the tenant's login for another address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const login = () => store.query<{ email: string; password: string }, []>("SELECT email, password FROM accounts WHERE domain = 'x.com'").get();
+    try {
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Mailbox-a-pending-aA1!"));
+      store
+        .query("INSERT INTO accounts (domain, email, password, created_at) VALUES ('x.com', 'b@example.com', ?, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Mailbox-b-login-aA1!"));
+      const before = login();
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Mailbox-a-pending-aA1!"), "b@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(login()).toEqual(before);
     } finally {
       store.close();
       rmSync(dir, { recursive: true, force: true });

@@ -664,12 +664,71 @@ describe("durable questions", () => {
     parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
     authorizeSubmit(1);
     setStatus(1, "needs_manual");
-    const receipt = { messageId: "msg-1", requisitionId: "JR-4410", jobTitle: "Software Engineer Intern" };
+    const receipt = { messageId: "msg-1", requisitionId: "", jobTitle: "Software Engineer Intern" };
     assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /no recorded requisition id/);
     assert.throws(() => confirmSubmittedByMail(1, { ...receipt, jobTitle: "Software Engineer Intern - Summer 2028" }, "Acme receipt"), /another posting/);
+    // A requisition id the job's own link does not name is checked, whatever the year says.
+    assert.throws(
+      () => confirmSubmittedByMail(1, { ...receipt, requisitionId: "JR-4410", jobTitle: "Software Engineer Intern - Summer 2027" }, "Acme receipt"),
+      /no recorded requisition id/,
+    );
     assert.equal(getJob(1).status, "needs_manual");
     confirmSubmittedByMail(1, { ...receipt, jobTitle: "Software Engineer Intern - Summer 2027" }, "Acme receipt");
     assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
+  it("never settles an unclear submission of a folded job by the year when another same-year requisition of the role was folded into it", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    // Two employer requisitions of the same role and year, the second folded into the first.
+    job(1, "Acme, Inc.", "Software Engineer Intern Summer 2027");
+    db.run("UPDATE jobs SET url = 'https://boards.example/acme/jobs/100', source = 'greenhouse' WHERE id = 1");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/acme/jobs/200', 1, 'greenhouse', 'Austin, TX')");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    const title = "Software Engineer Intern - Summer 2027";
+    // The other requisition's receipt, with its own id.
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "REQ-200", jobTitle: title }, "Acme receipt"), /no recorded requisition id/);
+    // No id at all: the year cannot tell the two requisitions apart.
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "", jobTitle: title }, "Acme receipt"), /no recorded requisition id/);
+    assert.equal(getJob(1).status, "needs_manual");
+    confirmSubmittedByMail(1, { messageId: "msg-1", requisitionId: "REQ-100", jobTitle: title }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
+  it("never takes an aggregator's number or other digits in a link for the employer's requisition id", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    const ambiguous = id => { parkGate(id, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint); authorizeSubmit(id); setStatus(id, "needs_manual"); };
+    // Applied through an aggregator whose own posting number is 555; the one employer form folded in is 100.
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    db.run("UPDATE jobs SET url = 'https://www.linkedin.com/jobs/view/555', source = 'linkedin' WHERE id = 1");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/acme/jobs/100', 1, 'greenhouse', 'Austin, TX')");
+    ambiguous(1);
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "REQ-555", jobTitle: "Software Engineer Intern" }, "Acme receipt"), /no recorded requisition id/);
+    assert.equal(getJob(1).status, "needs_manual");
+
+    // An employer link with a year in its path and a tracking number in its query.
+    job(2, "Beta Corp", "Hardware Intern");
+    db.run("UPDATE jobs SET url = 'https://careers.beta.example/2027/jobs/4410?ref=8812', source = 'greenhouse' WHERE id = 2");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://www.linkedin.com/jobs/view/777', 2, 'linkedin', 'Austin, TX')");
+    ambiguous(2);
+    for (const requisitionId of ["REQ-8812", "REQ-2027", "R-777"])
+      assert.throws(() => confirmSubmittedByMail(2, { messageId: "msg-2", requisitionId, jobTitle: "Hardware Intern" }, "Beta receipt"), /no recorded requisition id/);
+    assert.equal(getJob(2).status, "needs_manual");
+    confirmSubmittedByMail(2, { messageId: "msg-3", requisitionId: "JR-4410", jobTitle: "Hardware Intern" }, "Beta receipt");
+    assert.equal(getJob(2).status, "submitted");
+
+    // An id named by an explicit id parameter counts.
+    job(3, "Gamma LLC", "Firmware Intern");
+    db.run("UPDATE jobs SET url = 'https://gamma.example/careers/apply?gh_jid=5150&ref=9', source = 'greenhouse' WHERE id = 3");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://www.linkedin.com/jobs/view/999', 3, 'linkedin', 'Austin, TX')");
+    ambiguous(3);
+    confirmSubmittedByMail(3, { messageId: "msg-4", requisitionId: "5150", jobTitle: "Firmware Intern" }, "Gamma receipt");
+    assert.equal(getJob(3).status, "submitted");
   `);
   });
 

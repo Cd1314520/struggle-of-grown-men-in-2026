@@ -200,12 +200,13 @@ const movedEmail = (pending: { email: string | null }, domain: string, mailbox: 
 // A pending password kept before rows recorded their email, unless it is a reset of the tenant's stored login
 // (handed out once that login existed, and saved under its own email): the address it was made with is
 // unknown, so it is never saved, whether or not the tenant has a login for some address now. Without the
-// login's creation time there is no telling, so it counts as unknown.
+// login's creation time there is no telling, so it counts as unknown. Both times keep only the second, so a
+// row handed out in the same second as the login may predate it and counts as unknown too.
 const unknownEmail = (pending: { email: string | null; started_at: string }, domain: string, store: Database) => {
   if (pending.email !== null) return false;
   if (!store.query("SELECT 1 FROM pragma_table_info('accounts') WHERE name = 'created_at'").get()) return true;
   const login = store.query<{ created_at: string }, [string]>("SELECT created_at FROM accounts WHERE domain = ?").get(domain);
-  return !login || pending.started_at < login.created_at;
+  return !login || pending.started_at <= login.created_at;
 };
 
 // Makes the pending password the site's login, when it is the candidate the caller's round was given;
