@@ -13,7 +13,8 @@ import { personKey, profileId, type Contact, type Stage } from "./referrals";
 
 // ---- zip: the central directory, stored and deflated entries. Enough for LinkedIn's exports.
 
-export function unzip(bytes: Uint8Array, want: (name: string) => boolean = () => true): Map<string, Uint8Array> {
+// With `times`, each entry read gets the time the zip keeps for it there (YYYY-MM-DDTHH:MM:SS, as written).
+export function unzip(bytes: Uint8Array, want: (name: string) => boolean = () => true, times?: Map<string, string>): Map<string, Uint8Array> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   // The end-of-central-directory record: the last PK\5\6 within the final 64 KiB.
   let end = -1;
@@ -30,6 +31,8 @@ export function unzip(bytes: Uint8Array, want: (name: string) => boolean = () =>
   for (let n = 0; n < count; n++) {
     if (view.getUint32(at, true) !== 0x02014b50) throw new Error("the zip's directory is damaged");
     const method = view.getUint16(at + 10, true);
+    const time = view.getUint16(at + 12, true),
+      date = view.getUint16(at + 14, true);
     const size = view.getUint32(at + 20, true);
     const nameLength = view.getUint16(at + 28, true),
       extraLength = view.getUint16(at + 30, true),
@@ -38,6 +41,8 @@ export function unzip(bytes: Uint8Array, want: (name: string) => boolean = () =>
     const name = utf8.decode(bytes.subarray(at + 46, at + 46 + nameLength));
     at += 46 + nameLength + extraLength + commentLength;
     if (name.endsWith("/") || !want(name)) continue;
+    const two = (n: number) => String(n).padStart(2, "0");
+    times?.set(name, `${1980 + (date >> 9)}-${two((date >> 5) & 15)}-${two(date & 31)}T${two(time >> 11)}:${two((time >> 5) & 63)}:${two((time & 31) * 2)}`);
     if (view.getUint32(local, true) !== 0x04034b50) throw new Error(`the zip entry ${name} is damaged`);
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + size);
@@ -142,6 +147,7 @@ export interface ExportMessage {
 }
 export interface LinkedInExport {
   connections: ExportConnection[] | null; // null: the upload had no Connections.csv
+  made: string | null; // when the zip says its Connections.csv was written; null for a bare CSV
   invitations: ExportInvitation[];
   messages: ExportMessage[];
 }
@@ -152,11 +158,16 @@ const TABLES = { connections: "connections.csv", invitations: "invitations.csv",
 export function readExport(name: string, bytes: Uint8Array): LinkedInExport {
   const texts: Partial<Record<keyof typeof TABLES, string>> = {};
   const utf8 = new TextDecoder();
+  let made: string | null = null;
   if (isZip(bytes)) {
-    const files = unzip(bytes, n => Object.values(TABLES).some(t => n.toLowerCase().endsWith(t)));
+    const times = new Map<string, string>();
+    const files = unzip(bytes, n => Object.values(TABLES).some(t => n.toLowerCase().endsWith(t)), times);
     for (const [file, data] of files)
       for (const [kind, suffix] of Object.entries(TABLES) as [keyof typeof TABLES, string][])
-        if (file.toLowerCase().endsWith(suffix) && !texts[kind]) texts[kind] = utf8.decode(data);
+        if (file.toLowerCase().endsWith(suffix) && !texts[kind]) {
+          texts[kind] = utf8.decode(data);
+          if (kind === "connections") made = times.get(file) ?? null;
+        }
   } else {
     const text = utf8.decode(bytes);
     // A CSV on its own is known by its columns, whatever it was renamed to.
@@ -176,6 +187,7 @@ export function readExport(name: string, bytes: Uint8Array): LinkedInExport {
       `${name} holds no Connections.csv, Invitations.csv or messages.csv: request the export with Connections (and Messages and Invitations to sync conversations)`,
     );
   return {
+    made,
     connections: texts.connections
       ? csvTable(texts.connections, "first name").map(r => ({
           name: `${r["first name"] ?? ""} ${r["last name"] ?? ""}`.trim(),

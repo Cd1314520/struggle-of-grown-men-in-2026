@@ -68,6 +68,14 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
       void refreshAll();
       return;
     }
+    // The app holds the email from its own sending while the owner sends it by hand; it refuses when it
+    // claimed the email since the check above.
+    try {
+      await api.changeOutreachPerson(p.id, { hold: true });
+    } catch {
+      void refreshAll();
+      return;
+    }
     await copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email");
   };
   return (

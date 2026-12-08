@@ -253,15 +253,12 @@ export function exportedOn(name: string, modified: number | null): string {
   return modified && Number.isFinite(modified) ? dayIn(timeZone(), new Date(modified)) : today();
 }
 
-// When an export was made, as finely as is known: its day, and the file's time of day (in the owner's time
-// zone) when the file was saved that same day. Sorts as text: a day alone comes before its times.
-export function exportedAt(name: string, modified: number | null): string {
+// When an export was made, as finely as is known: its day, and the time the zip itself keeps for its
+// Connections.csv when that is the same day. The browser's file time is not used: downloading an old
+// archive again gives it a new one. Sorts as text: a day alone comes before its times.
+export function exportedAt(name: string, modified: number | null, made: string | null): string {
   const day = exportedOn(name, modified);
-  if (!modified || !Number.isFinite(modified) || dayIn(timeZone(), new Date(modified)) !== day) return day;
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: timeZone(), hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(
-    new Date(modified),
-  );
-  return `${day}T${time}.${String(modified % 1000).padStart(3, "0")}`;
+  return made?.slice(0, 10) === day ? made : day;
 }
 
 // Reads an export the owner uploaded: the network it lists replaces the last one, unless a newer export's
@@ -270,7 +267,7 @@ export function exportedAt(name: string, modified: number | null): string {
 export function importLinkedInExport(name: string, bytes: Uint8Array, modified: number | null): ReferralImportResult {
   const ex = readExport(name, bytes);
   const day = exportedOn(name, modified);
-  const at = exportedAt(name, modified);
+  const at = exportedAt(name, modified, ex.made);
   const result = store.atomically(() => {
     const newer = store.lastConnectionsExport();
     const connections = ex.connections && !(newer && newer > at) ? store.replaceConnections(ex.connections) : null;

@@ -149,6 +149,7 @@ describe("schema migrations", () => {
       "stats indexes",
       "outreach stale marks",
       "referral network time",
+      "referral empty network time",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
@@ -412,6 +413,19 @@ describe("schema migrations", () => {
       migrate(db);
       expect(db.query("SELECT key FROM kv WHERE key GLOB 'outreach.*' ORDER BY key").all()).toEqual([{ key: "outreach.refused.4" }]);
     });
+
+    it("keeps the refusal of a draft the owner promoted after Gmail refused it", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 17));
+      // Gmail refused person 4 at 12:00; the owner promoted the same draft at 13:00, which changed updated_at.
+      db.run(`
+        INSERT INTO outreach_leads (id, kind, company, company_key, source_url, posted_at, score) VALUES (7, 'seed', 'Acme', 'acme', 'https://news.example/acme', '2026-11-17T00:00:00Z', 80);
+        INSERT INTO outreach_people (id, lead_id, name, email, email_source, email_confidence, promoted, body, drafted_on, updated_at) VALUES (4, 7, 'Sam Lee', 'sam@example.com', 'guess', 'low', 1, 'Hi', '2026-11-18', '2026-11-18 13:00:00');
+        INSERT INTO kv (key, value) VALUES ('outreach.refused.4', '2026-11-18T12:00:00Z');
+      `);
+      migrate(db);
+      expect(db.query("SELECT key FROM kv WHERE key GLOB 'outreach.*' ORDER BY key").all()).toEqual([{ key: "outreach.refused.4" }]);
+    });
   });
 
   describe("referral network time (version 22)", () => {
@@ -422,10 +436,28 @@ describe("schema migrations", () => {
         INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'a.zip', 'a', '2026-10-01', 3);
         INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'b.zip', 'b', '2026-10-05', 0);
       `);
-      migrate(db);
+      migrate(db, MIGRATIONS.slice(0, 22));
       expect(db.query("SELECT file, network_at FROM referral_imports ORDER BY id").all()).toEqual([
         { file: "a.zip", network_at: "2026-10-01" },
         { file: "b.zip", network_at: null },
+      ]);
+    });
+  });
+
+  describe("referral empty network time (version 23)", () => {
+    it("gives an earlier empty export a time too, so an older export read afterwards does not bring its network back", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 22));
+      db.run(`
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections, network_at) VALUES ('export', 'a.zip', 'a', '2026-10-01', 3, '2026-10-01');
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections) VALUES ('export', 'b.zip', 'b', '2026-10-05', 0);
+        INSERT INTO referral_imports (kind, file, fingerprint, exported_on, connections, at) VALUES ('export', 'c.zip', 'c', NULL, 0, '2026-10-07 12:00:00');
+      `);
+      migrate(db);
+      expect(db.query("SELECT file, network_at FROM referral_imports ORDER BY id").all()).toEqual([
+        { file: "a.zip", network_at: "2026-10-01" },
+        { file: "b.zip", network_at: "2026-10-05" },
+        { file: "c.zip", network_at: "2026-10-07" },
       ]);
     });
   });

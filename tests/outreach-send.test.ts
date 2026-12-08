@@ -191,6 +191,43 @@ describe("outreach auto-send", () => {
     expect(next.stage).toBe("drafted");
   });
 
+  it("holds a draft the owner copied to send by hand, so the app does not send it until the hold ends", async () => {
+    const s = store();
+    const [top, next] = [seed(s), seed(s)];
+    const { d, calls } = deps(s, ok);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(top.id, { hold: true }, s, NOW, unsure)).toBeNull();
+    // Even a send already chosen before the copy cannot take it: the claim checks the hold.
+    expect(
+      d.claims.take({ delivery: "x", person: top.id, lead: top.lead_id, to: top.email, subject: "s", at: NOW.toISOString(), run: "first", followUp: false }),
+    ).toBe(false);
+    expect(nextToSend(s, NOW, d)?.person.id).toBe(next.id);
+    await sendNext(s, NOW, d);
+    expect(calls.map(c => c.to)).toEqual([next.email]);
+    expect(s.person(top.id)?.stage).toBe("drafted");
+    // Once the hold ends without the owner marking it sent, the app may send it again.
+    expect(nextToSend(s, new Date(NOW.getTime() + 11 * 60_000), d)?.person.id).toBe(top.id);
+  });
+
+  it("does not hold a draft for copying while the app is sending it", () => {
+    const s = store();
+    const person = seed(s);
+    const { d } = deps(s, ok);
+    expect(
+      d.claims.take({
+        delivery: "y",
+        person: person.id,
+        lead: person.lead_id,
+        to: person.email,
+        subject: "s",
+        at: NOW.toISOString(),
+        run: "first",
+        followUp: false,
+      }),
+    ).toBe(true);
+    expect(changePerson(person.id, { hold: true }, s, NOW, unsureSends(s.db, "first"))).toContain("being sent");
+  });
+
   it("keeps an email Gmail took as sent when saving it fails, and records it on a later call", async () => {
     const s = store();
     const [person, other] = [seed(s), seed(s)];
@@ -216,6 +253,38 @@ describe("outreach auto-send", () => {
     expect(d.sent.get(person.id)?.threadId).toBe("t1");
     expect(calls.map(c => c.to)).toEqual([person.email]);
     expect(s.person(other.id)?.stage).toBe("drafted");
+  });
+
+  it("records an email Gmail took once the database can be written again, even when keeping its claim failed too", async () => {
+    const s = store();
+    const person = seed(s);
+    const base = deps(s, ok);
+    let failing = true;
+    const d: SendDeps = {
+      ...base.d,
+      claims: {
+        ...base.d.claims,
+        keep: (...a) => {
+          if (failing) throw new Error("database is locked");
+          base.d.claims.keep(...a);
+        },
+      },
+    };
+    const broken = {
+      ...s,
+      setStage: (...a: Parameters<typeof s.setStage>) => {
+        if (failing) throw new Error("database is locked");
+        return s.setStage(...a);
+      },
+    };
+    expect(await sendNext(broken, NOW, d)).toContain("could not record");
+    expect(await sendNext(broken, new Date(NOW.getTime() + 60_000), d)).toContain("trying again later");
+    failing = false;
+    expect(await sendNext(s, new Date(NOW.getTime() + 120_000), d)).toContain("recorded");
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(d.sent.get(person.id)?.threadId).toBe("t1");
+    expect(d.claims.open()).toEqual([]);
+    expect(base.calls.length).toBe(1);
   });
 
   it("keeps when Gmail took an email, not when it was claimed", async () => {

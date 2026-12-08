@@ -700,11 +700,12 @@ function outreachPersonIds(db: Database) {
 // Version 18 kept the ids rows already had, so a draft written before it may hold the id of a deleted
 // person, and with it what the kv table kept for that person. Such a mark is dropped: one naming no person;
 // an unsure send whose claim names another lead or address; a send record or bounce on a draft, since the
-// app moves whoever it sent to on from drafted; and a refusal of a draft written, or last changed, after it
-// (unless an unsure send that names this very draft stands behind it).
+// app moves whoever it sent to on from drafted; and a refusal of a draft written on a later day than it, or
+// one whose id an unsure send for another lead or address shows was handed on. A draft's last change is no
+// sign of a new person (promoting a refused draft changes it), so a refusal that may be the draft's own stays.
 function outreachStaleMarks(db: Database) {
-  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string; changed: string }, [number]>(
-    "SELECT lead_id, email, stage, drafted_on, strftime('%Y-%m-%dT%H:%M:%SZ', updated_at) AS changed FROM outreach_people WHERE id = ?",
+  const person = db.query<{ lead_id: number; email: string; stage: string; drafted_on: string }, [number]>(
+    "SELECT lead_id, email, stage, drafted_on FROM outreach_people WHERE id = ?",
   );
   const marks = db.query<{ key: string; value: string }, []>("SELECT key, value FROM kv WHERE key GLOB 'outreach.*'").all();
   const claimFor = (value: string | undefined): { lead?: unknown; to?: unknown } | null => {
@@ -729,8 +730,7 @@ function outreachStaleMarks(db: Database) {
     } else if (m[1] === "sent" || m[1] === "bounced") {
       if (p.stage === "drafted") stale.push(key);
     } else if (p.stage === "drafted" && !unsureIsTheirs) {
-      const at = Date.parse(value);
-      if (Number.isFinite(at) && (p.drafted_on > value.slice(0, 10) || Date.parse(p.changed) > at)) stale.push(key);
+      if (unsure || (Number.isFinite(Date.parse(value)) && p.drafted_on > value.slice(0, 10))) stale.push(key);
     }
   }
   const drop = db.query("DELETE FROM kv WHERE key = ?");
@@ -745,6 +745,14 @@ function referralNetworkTime(db: Database) {
     "ALTER TABLE referral_imports ADD COLUMN network_at TEXT",
     "UPDATE referral_imports SET network_at = exported_on WHERE kind = 'export' AND connections > 0",
   ]);
+}
+
+// Version 22 gave no time to an earlier export whose network was empty, so an older export read afterwards
+// could bring back the network it emptied: each such export gets its day (or, without one, the day it was
+// read). One that held no Connections.csv cannot be told apart and gets it too: it only keeps an older
+// network from coming back.
+function referralEmptyNetworkTime(db: Database) {
+  db.run("UPDATE referral_imports SET network_at = coalesce(exported_on, date(at)) WHERE kind = 'export' AND network_at IS NULL AND connections = 0");
 }
 
 // A password reset_password handed out, kept until password_reset_done makes it the login (accounts.ts).
@@ -857,6 +865,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 20, name: "stats indexes", up: statsIndexes },
   { version: 21, name: "outreach stale marks", up: outreachStaleMarks },
   { version: 22, name: "referral network time", up: referralNetworkTime },
+  { version: 23, name: "referral empty network time", up: referralEmptyNetworkTime },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these
