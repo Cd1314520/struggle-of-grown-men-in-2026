@@ -1,9 +1,16 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { decryptPassword, isEncrypted } from "../src/account-crypto";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
-import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, search } from "../src/gmail";
+import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, gmailStatus, search } from "../src/gmail";
+
+// A stored Gmail token as it reads once decrypted (tokens saved before encryption are plain).
+const token = (key: string) => {
+  const stored = kvGet(key);
+  return stored && isEncrypted(stored) ? decryptPassword(stored, key) : stored;
+};
 
 const initial = config.mailbox;
 afterEach(() => {
@@ -163,8 +170,10 @@ describe("reconnecting Gmail", () => {
     const tokens = google(() => Response.json({ emailAddress: "Owner@example.com" }));
     expect(await reconnect(state)).toBe("");
     expect(tokens).toEqual(["Bearer new-access"]);
-    expect(kvGet("gmail.refresh")).toBe("new-refresh");
-    expect((JSON.parse(kvGet("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+    expect(token("gmail.refresh")).toBe("new-refresh");
+    expect((JSON.parse(token("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+    expect(kvGet("gmail.refresh")).toStartWith("enc1:");
+    expect(kvGet("gmail.access")).toStartWith("enc1:");
     expect(kvGet("gmail.address")).toBe("Owner@example.com");
   });
 
@@ -195,7 +204,19 @@ describe("reconnecting Gmail", () => {
     expect(await reconnect(state)).toBe("");
     release();
     await reading;
-    expect((JSON.parse(kvGet("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+    expect((JSON.parse(token("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
     expect(tokens).toEqual(["Bearer new-access", "Bearer new-access"]);
+  });
+
+  // Tokens saved in the clear by an earlier version still work, and are encrypted in place once read.
+  it("encrypts plain tokens in place when they are read", async () => {
+    connected();
+    google(() => Response.json({ messages: [] }));
+    expect(gmailStatus()).toEqual({ connected: true, address: "owner@example.com" });
+    await search("from:someone");
+    expect(kvGet("gmail.refresh")).toStartWith("enc1:");
+    expect(kvGet("gmail.access")).toStartWith("enc1:");
+    expect(token("gmail.refresh")).toBe("old-refresh");
+    expect(token("gmail.access")).toBe(oldAccess);
   });
 });

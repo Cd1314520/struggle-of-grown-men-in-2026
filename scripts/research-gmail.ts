@@ -1,12 +1,16 @@
 // Read-only Gmail access for the RESEARCH mailbox (not the application mailbox): its own OAuth
 // token in data/research-gmail-token.json, the same Google OAuth client (profile/gmail-client.json),
-// scope gmail.readonly. Nothing here touches src/gmail.ts's token or the app database.
+// scope gmail.readonly. Nothing here touches src/gmail.ts's token or the app database. The refresh and access
+// tokens in the file are encrypted with the account password key (src/account-crypto.ts); a file saved in the
+// clear by an earlier version is encrypted in place when it is read.
 // The address comes from RESEARCH_ACCOUNT_EMAIL (set it where the MCP server is configured, or in the shell
 // that runs research-gmail-auth.ts); there is no default, so no real address lives in the repository.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { accountsKey, decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { bodyText, header } from "../src/gmail-message";
 import { DATA, PROFILE } from "../src/config";
+import { mayMakeKeyBeside } from "../src/schema";
 
 export function researchMailbox(): string {
   const address = process.env["RESEARCH_ACCOUNT_EMAIL"]?.trim();
@@ -37,10 +41,31 @@ function client() {
   const c = raw["installed"] ?? raw["web"] ?? (raw as unknown as Record<string, string>);
   return { id: c["client_id"] ?? "", secret: c["client_secret"] ?? "" };
 }
-const readToken = (): Token | null => (existsSync(TOKEN_FILE) ? (JSON.parse(readFileSync(TOKEN_FILE, "utf8")) as Token) : null);
+// A new key only while no database or token file beside this one holds a value saved with another (schema.ts).
+const tokenKey = () => accountsKey({ create: () => mayMakeKeyBeside(TOKEN_FILE) });
+function open(value: string) {
+  if (!isEncrypted(value)) return value;
+  try {
+    return decryptPassword(value, "the research Gmail token", tokenKey());
+  } catch (error) {
+    throw new Error(
+      `The research Gmail token cannot be read: ${error instanceof Error ? error.message : String(error)} Restore the key, or run \`bun scripts/research-gmail-auth.ts\` again to reconnect.`,
+      { cause: error },
+    );
+  }
+}
 const writeToken = (t: Token) => {
-  writeFileSync(TOKEN_FILE, JSON.stringify(t), { mode: 0o600 });
+  const key = tokenKey();
+  const sealed = { ...t, refresh: encryptPassword(t.refresh, key), ...(t.access ? { access: encryptPassword(t.access, key) } : {}) };
+  writeFileSync(TOKEN_FILE, JSON.stringify(sealed), { mode: 0o600 });
 };
+function readToken(): Token | null {
+  if (!existsSync(TOKEN_FILE)) return null;
+  const stored = JSON.parse(readFileSync(TOKEN_FILE, "utf8")) as Token;
+  const token = { ...stored, refresh: open(stored.refresh), ...(stored.access ? { access: open(stored.access) } : {}) };
+  if (!isEncrypted(stored.refresh) || (stored.access && !isEncrypted(stored.access))) writeToken(token);
+  return token;
+}
 
 async function tokenRequest(params: Record<string, string>) {
   const c = client();

@@ -213,7 +213,7 @@ function mail() {
   const client = existsSync(join(PROFILE, "gmail-client.json"));
   return step("gmail", [
     check("client", "OAuth client", client, client ? "profile/gmail-client.json" : "profile/gmail-client.json is missing"),
-    check("connected", "Connected", status.connected, status.connected ? status.address : "Not connected"),
+    check("connected", "Connected", status.connected, status.connected ? status.address : (status.reconnect ?? "Not connected")),
   ]);
 }
 

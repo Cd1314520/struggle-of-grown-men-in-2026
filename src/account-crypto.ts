@@ -106,7 +106,7 @@ export function accountsKey(options: { create?: boolean | (() => boolean) } = {}
     key = storeProtected(path, randomBytes(32));
   } else {
     throw new Error(
-      `The account password key is missing: ${path} does not exist and ${KEY_ENV} is not set, but the database already holds encrypted passwords. No new key is made, since it could not read them: restore secret-key.dpapi or set ${KEY_ENV} to the original key (docs/operations.md).`,
+      `The account password key is missing: ${path} does not exist and ${KEY_ENV} is not set, but the database already holds encrypted passwords or Gmail tokens. No new key is made, since it could not read them: restore secret-key.dpapi or set ${KEY_ENV} to the original key (docs/operations.md).`,
     );
   }
   cache.set(path, key);

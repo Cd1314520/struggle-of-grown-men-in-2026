@@ -26,7 +26,7 @@ export interface AppState {
   digest: DigestStatus;
   events: EventRow[];
   highlights: Highlight[];
-  gmail: { connected: boolean; address: string | null };
+  gmail: { connected: boolean; address: string | null; reconnect?: string };
   profileProblems: string[];
   running: { scan: boolean; track: boolean };
   lastScan: string | null;

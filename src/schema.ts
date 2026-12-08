@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, linkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
@@ -766,25 +766,33 @@ const PASSWORD_RESETS_TABLE = `CREATE TABLE IF NOT EXISTS password_resets (
 // A new key may be made only while no account database holds an encrypted value: one that does needs its own
 // key, and a key made in its place could not read those values and would end up replacing them. The job and
 // research databases share the key file, so the other one in the same folder counts too; one that cannot be
-// read counts as holding ciphertext. (A legacy data/accounts.key is moved into place, never replaced.)
+// read counts as holding ciphertext. Gmail's tokens are encrypted with the same key (gmail.ts in the job
+// database's kv table, scripts/research-gmail.ts in research-gmail-token.json beside the databases), so they
+// count as well. (A legacy data/accounts.key is moved into place, never replaced.)
 const ACCOUNT_DATABASES = ["app.db", "research-accounts.db"];
+const RESEARCH_GMAIL_TOKEN = "research-gmail-token.json";
 const CIPHERTEXT_QUERIES = {
   accounts: "SELECT 1 FROM accounts WHERE password LIKE ? LIMIT 1",
   password_resets: "SELECT 1 FROM password_resets WHERE password LIKE ? LIMIT 1",
+  kv: "SELECT 1 FROM kv WHERE key LIKE 'gmail.%' AND value LIKE ? LIMIT 1",
 } as const;
 const holdsCiphertext = (db: Database) =>
   db
-    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets')")
+    .query<{ name: keyof typeof CIPHERTEXT_QUERIES }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('accounts', 'password_resets', 'kv')",
+    )
     .all()
     .some(({ name }) => db.query(CIPHERTEXT_QUERIES[name]).get(`${ENCRYPTED_PREFIX}%`) !== null);
 
-function otherDatabaseWithCiphertext(store: Database): string | undefined {
-  if (!store.filename || store.filename === ":memory:") return undefined;
-  const own = resolve(store.filename);
-  for (const name of ACCOUNT_DATABASES) {
+function fileWithCiphertext(own: string): string | undefined {
+  for (const name of [...ACCOUNT_DATABASES, RESEARCH_GMAIL_TOKEN]) {
     const path = join(dirname(own), name);
     if (name === basename(own).toLowerCase() || !existsSync(path)) continue;
     try {
+      if (name === RESEARCH_GMAIL_TOKEN) {
+        if (readFileSync(path, "utf8").includes(`"${ENCRYPTED_PREFIX}`)) return path;
+        continue;
+      }
       const other = connectDatabase(path, "readonly");
       try {
         if (holdsCiphertext(other)) return path;
@@ -798,15 +806,21 @@ function otherDatabaseWithCiphertext(store: Database): string | undefined {
   return undefined;
 }
 
-// For accountsKey's `create`: false when this database holds ciphertext; throws when the other one does.
-export function mayMakeKey(store: Database): boolean {
-  if (holdsCiphertext(store)) return false;
-  const other = otherDatabaseWithCiphertext(store);
+// For accountsKey's `create` when the value goes to the file at `own` (scripts/research-gmail.ts): true, or
+// throws when a database or token file beside it holds ciphertext.
+export function mayMakeKeyBeside(own: string): boolean {
+  const other = fileWithCiphertext(resolve(own));
   if (other)
     throw new Error(
-      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
+      `The account password key is missing: ${secretKeyPath()} does not exist and AUTO_APPLY_SECRET_KEY is not set, but ${other} holds encrypted passwords or Gmail tokens (or could not be checked). No new key is made, since it could not read them: restore secret-key.dpapi or set AUTO_APPLY_SECRET_KEY to the original key (docs/operations.md).`,
     );
   return true;
+}
+
+// For accountsKey's `create`: false when this database holds ciphertext; throws when another one beside it does.
+export function mayMakeKey(store: Database): boolean {
+  if (holdsCiphertext(store)) return false;
+  return !store.filename || store.filename === ":memory:" || mayMakeKeyBeside(store.filename);
 }
 
 // Encrypts every login and pending reset password still stored in the clear (account-crypto.ts). Values

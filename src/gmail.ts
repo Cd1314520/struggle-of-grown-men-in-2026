@@ -1,12 +1,14 @@
 // Gmail access for the dedicated application mailbox (OAuth, gmail.modify scope).
 // Client credentials: profile/gmail-client.json (the "Desktop app" or "Web" OAuth client
-// JSON downloaded from Google Cloud). Tokens live in the local DB.
+// JSON downloaded from Google Cloud). Tokens live in the local DB, encrypted (see storeToken).
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { accountsKey, decryptPassword, encryptPassword, isEncrypted } from "./account-crypto";
 import { config, PROFILE, publicUrl } from "./config";
 import { db, kvDelete, kvGet, kvSet } from "./db";
 import { bodyText, header, type Part } from "./gmail-message";
+import { mayMakeKey } from "./schema";
 
 export { bodyText, header };
 
@@ -77,6 +79,22 @@ export function authUrl() {
   return `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`;
 }
 
+// The OAuth tokens are stored encrypted with the account password key (account-crypto.ts), which is made
+// only while nothing stored needs an older one (schema.ts mayMakeKey). A token an earlier version saved in
+// the clear still works and is encrypted in place when it is read. Errors name the kv key, never the token.
+type TokenKey = "gmail.refresh" | "gmail.access";
+const tokenKey = () => accountsKey({ create: () => mayMakeKey(db) });
+const storeToken = (name: TokenKey, value: string) => kvSet(name, encryptPassword(value, tokenKey()));
+function readToken(name: TokenKey): string | null {
+  const stored = kvGet(name);
+  if (stored === null) return null;
+  if (isEncrypted(stored)) return decryptPassword(stored, name, tokenKey());
+  db.transaction(() => {
+    if (kvGet(name) === stored) storeToken(name, stored);
+  })();
+  return stored;
+}
+
 async function tokenRequest(params: Record<string, string>) {
   const c = client();
   const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -96,29 +114,44 @@ export async function exchangeCode(code: string, state: string | null) {
   const profile = (await call("/profile", undefined, t.access_token)) as { emailAddress: string };
   if (config.mailbox && profile.emailAddress.toLowerCase() !== config.mailbox.toLowerCase())
     throw new Error(`Signed in as ${profile.emailAddress}, but the application mailbox is ${config.mailbox}. Sign in with that account.`);
+  // The tokens being replaced are dropped first: they never need the key again, so a lost key that only
+  // they needed may be made anew here (mayMakeKey).
   db.transaction(() => {
-    if (t.refresh_token) kvSet("gmail.refresh", t.refresh_token);
-    kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    kvDelete("gmail.access");
+    if (t.refresh_token) {
+      kvDelete("gmail.refresh");
+      storeToken("gmail.refresh", t.refresh_token);
+    }
+    storeToken("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
     kvSet("gmail.address", profile.emailAddress);
   })();
 }
 
-export const gmailStatus = () => ({ connected: !!kvGet("gmail.refresh"), address: kvGet("gmail.address") });
+// A stored token that cannot be read (its key is missing or another one) is not connected, and says so in
+// `reconnect` rather than looking like Gmail was never connected.
+export function gmailStatus(): { connected: boolean; address: string | null; reconnect?: string } {
+  const address = kvGet("gmail.address");
+  try {
+    return { connected: !!readToken("gmail.refresh"), address };
+  } catch (error) {
+    return { connected: false, address, reconnect: `Gmail needs reconnecting: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
 // The address application forms and portal accounts use: the connected Gmail, or before it is
 // connected the configured mailbox (codes sent there then wait for the candidate).
 export const applicationMailbox = () => gmailStatus().address ?? config.mailbox?.trim() ?? "";
 
 async function accessToken() {
-  const cached = JSON.parse(kvGet("gmail.access") ?? "null") as { token: string; exp: number } | null;
+  const cached = JSON.parse(readToken("gmail.access") ?? "null") as { token: string; exp: number } | null;
   if (cached && cached.exp > Date.now()) return cached.token;
-  const refresh = kvGet("gmail.refresh");
+  const refresh = readToken("gmail.refresh");
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
   // A reconnect may have stored another mailbox's tokens while this refresh was out: its answer belongs to
   // the old one, so it is neither stored nor used, and the token is read again.
   const current = db.transaction(() => {
-    if (kvGet("gmail.refresh") !== refresh) return false;
-    kvSet("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    if (readToken("gmail.refresh") !== refresh) return false;
+    storeToken("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
     return true;
   })();
   if (!current) return accessToken();

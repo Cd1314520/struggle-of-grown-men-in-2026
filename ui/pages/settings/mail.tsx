@@ -28,7 +28,7 @@ function Gmail({ s }: { s: Summary }) {
         description={
           s.gmail.connected
             ? "Applications create accounts and read emailed codes with it, and the digest goes out through it."
-            : `Applications that need an account or an emailed code stop and ask you until it's connected.${s.mailbox ? ` Sign in as ${s.mailbox}.` : ""}`
+            : `${s.gmail.reconnect ? `${s.gmail.reconnect} ` : ""}Applications that need an account or an emailed code stop and ask you until it's connected.${s.mailbox ? ` Sign in as ${s.mailbox}.` : ""}`
         }
       >
         {s.gmail.connected ? (
@@ -40,9 +40,9 @@ function Gmail({ s }: { s: Summary }) {
           </>
         ) : (
           <>
-            <StatusLabel tone="danger" label="Not connected" />
+            <StatusLabel tone="danger" label={s.gmail.reconnect ? "Needs reconnecting" : "Not connected"} />
             <Button asChild size="sm" variant="primary">
-              <a href="/oauth/start">Connect Gmail</a>
+              <a href="/oauth/start">{s.gmail.reconnect ? "Reconnect Gmail" : "Connect Gmail"}</a>
             </Button>
           </>
         )}
