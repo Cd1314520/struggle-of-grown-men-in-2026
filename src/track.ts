@@ -113,7 +113,7 @@ export async function trackMailbox(run: RunWorker) {
             kind: { type: "string", enum: [...STEP_KINDS] },
             title: S.str("Short name for it, e.g. 'HackerRank assessment, 90 min'"),
             due_at: S.str("Deadline: YYYY-MM-DD, or an ISO time with offset"),
-            link: S.str("The link the candidate needs (assessment, booking page); never opened by you"),
+            link: S.str("The link the candidate needs (assessment, booking page); you do not open it, the questionnaire worker does"),
             detail: S.str("Anything else the candidate needs: length, format, who they will meet"),
             message_id: S.str("Gmail message id it came from"),
           },

@@ -14,7 +14,7 @@
 
 - Work in a worktree: `git worktree add ../auto-apply-questionnaire -b questionnaire mine/main`, then `bun install` there (repo CLAUDE.md; `mine/main` is the base).
 - `bun run check` must pass; never `--no-verify`. The pre-commit hook takes about 14 minutes: a subagent implementer stages its task's files and reports; the controller commits one task at a time.
-- Only steps with `kind = 'questionnaire'` are ever filled. Skill tests are never answered.
+- Steps with `kind IN ('questionnaire', 'assessment')` are filled: questionnaires, and coding, math, logic and timed aptitude tests. Video tests and game-based tests are never done (outcome `skill_test`, step becomes an `assessment` with `fill_tries` at the max).
 - `PER_RUN = 2`, at most 3 tries per step (`MAX_TRIES = 3`), worker `maxTime: "20m"`, CAPTCHA at most 3 tries.
 - Any SSN field: stop with outcome `needs_you`. Never invent a fact.
 - Event category for everything this worker logs: `"questionnaire"`.
@@ -46,11 +46,11 @@
   - `export function bumpFillTries(id: number): void` — `fill_tries + 1`, `fill_at = now`.
   - `export function refundFillTry(id: number): void` — `fill_tries = max(0, fill_tries - 1)`.
   - `export type QuestionnaireOutcome = "done" | "skill_test" | "needs_you" | "closed";`
-  - `export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, note: string): Step` — `done`: state `done`, `done_at` now, `done_note = note`; `skill_test`: `kind = 'assessment'`, state stays `todo`, `detail = note`; `needs_you`: `detail = note`, `fill_tries = 3`; `closed`: state `expired`, `closed_at` now. Calls `notifyJobChange(job_id)`. Throws `"no such step"` when missing.
+  - `export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, note: string): Step` — `done`: state `done`, `done_at` now, `done_note = note`; `skill_test` (video or game test only): `kind = 'assessment'`, state stays `todo`, `detail = note`, `fill_tries = 3`; `needs_you`: `detail = note`, `fill_tries = 3`; `closed`: state `expired`, `closed_at` now. Calls `notifyJobChange(job_id)`. Throws `"no such step"` when missing.
 - `changeStep`: when `change.link` differs from the stored link, or `change.state === "todo"` and the stored state is not `todo`, also set `fill_tries = 0`. A `detail`-only change leaves it.
 
 - [ ] **Step 1: Write the failing tests** in `tests/questionnaire-steps.test.ts`:
-  - `"picks open questionnaire steps with a link on live applications, oldest first"`: jobs 1 (`submitted`), 2 (`interview`), 3 (`rejected_by_company`); steps: questionnaire todo with link on 1 and 2 (expect both, in id order), one on 3 (excluded), one without link (excluded), one `kind: "assessment"` (excluded), one `state: "done"` (excluded), one with `fill_tries: 3` (excluded), one with `due_at` yesterday as `YYYY-MM-DD` (excluded), one with `due_at` today as `YYYY-MM-DD` (included).
+  - `"picks open questionnaire steps with a link on live applications, oldest first"`: jobs 1 (`submitted`), 2 (`interview`), 3 (`rejected_by_company`); steps: questionnaire todo with link on 1 and 2 (expect both, in id order), one on 3 (excluded), one without link (excluded), one `kind: "assessment"` with `fill_tries: 0` (included) and one with `fill_tries: 3` (excluded), one `kind: "interview"` (excluded), one `state: "done"` (excluded), one with `fill_tries: 3` (excluded), one with `due_at` yesterday as `YYYY-MM-DD` (excluded), one with `due_at` today as `YYYY-MM-DD` (included).
   - `"bumpFillTries and refundFillTry move the count and never below zero"`.
   - `"finishQuestionnaire records each outcome"`: assert the four field sets listed above.
   - `"changing the link or reopening the step resets tries; a detail edit does not"`.
@@ -118,14 +118,14 @@ Behaviour per step from `questionnairesDue(PER_RUN)`:
    - parameters `outcome` (enum of `QuestionnaireOutcome`), `note` (string), `answers` (optional array of `{ question, answer }`).
    - ERROR if already finished this run, if the step is gone, if its `link` changed since the run started, or if `outcome = "done"` and `note` is empty.
    - `done` note stored as `note` plus `\n\n` plus one `Q: ... / A: ...` line per answer.
-   - Logs `"Questionnaire filled: <title>"`, `"Questionnaire is a skill test, left for you: <title>"`, `"Questionnaire needs you: <title> (<note>)"` or `"Questionnaire closed: <title>"`.
+   - Logs `"Questionnaire filled: <title>"`, `"Questionnaire is a video or game test, left for you: <title>"`, `"Questionnaire needs you: <title> (<note>)"` or `"Questionnaire closed: <title>"`.
 7. After the run: close the tab (`jobBrowser.close()`), `lender.giveBack(slot)` in `finally`. If `isCapacityError(result.error)`: `refundFillTry`, log, stop the loop. If no `finish` and tries reached 3: `changeStep(step.id, { detail: "The agent could not finish this questionnaire in 3 tries: <last error>" })` and log.
 
-`prompts/questionnaire.md` variables: `company`, `title`, `stepTitle`, `stepDetail`, `link`, `mailbox`, `personal` (`personal.yml`), `answers` (`answers.md`), `resumeNotes`, `resume` (frozen resume text), `humanizer` (`humanizerRules()`), `browser` (the guide), `captchaAttempts: 3`. Its rules are the spec's "The run" list verbatim in substance: answer only from materials; work-style/personality answered as the candidate; skill test → `finish skill_test` without answering; SSN → `needs_you`; missing required fact → `needs_you` naming it; CAPTCHA 3 tries → `needs_you`; account rules (check `get_account` first, register only when required, never a second account); full-page screenshot into the job folder before submit; then submit and call `finish`.
+`prompts/questionnaire.md` variables: `company`, `title`, `stepTitle`, `stepDetail`, `link`, `mailbox`, `personal` (`personal.yml`), `answers` (`answers.md`), `resumeNotes`, `resume` (frozen resume text), `humanizer` (`humanizerRules()`), `browser` (the guide), `captchaAttempts: 3`. Its rules are the spec's "The run" list verbatim in substance: questionnaire answers only from materials; work-style/personality answered as the candidate; coding, math, logic and timed aptitude tests solved and checked, with the time limit read before opening a timed test (does not fit → `needs_you`) and a page rule that forbids the agent → `needs_you`; video or game test → `finish skill_test` without answering; SSN → `needs_you`; missing required fact → `needs_you` naming it; CAPTCHA 3 tries → `needs_you`; account rules (check `get_account` first, register only when required, never a second account); full-page screenshot into the job folder before submit; then submit and call `finish`.
 
 - [ ] **Step 1: Write the failing tests** in `tests/questionnaire.test.ts`, with a fake `rt` whose `runWorker` calls the given tools and resolves `done`, and a fake `browser` whose `prepareJobBrowser` returns `{ port: 1, tabId: "t", reused: false, close() {} }`:
   - `"fills a due step and marks it done with the answers"`: worker calls `finish({ outcome: "done", note: "Submitted", answers: [{ question: "Start date?", answer: "May 2027" }] })` → step `done`, `done_note` contains `"Q: Start date?"`, `fill_tries` 1, lender got the slot back.
-  - `"a skill test becomes an assessment step and is not retried"`.
+  - `"a video or game test becomes an assessment step and is not retried"`, and `"a coding test is worked and finished done"`.
   - `"needs_you leaves the step todo with the note and stops retries"`.
   - `"no free slot spends no try"`: lender returns `null` → `fill_tries` 0, `runWorker` never called.
   - `"a capacity error refunds the try"`: result `{ status: "error", error: <a string isCapacityError accepts> }` → `fill_tries` 0.
@@ -142,7 +142,7 @@ Behaviour per step from `questionnairesDue(PER_RUN)`:
 
 **Files:**
 - Modify: `src/scheduler.ts` (`track()`, `pump()`, new `questionnaires()`), `src/questionnaire.ts` (add `pickIdleSlot`)
-- Modify: `docs/pipeline.md`, `docs/operations.md`, `README.md` (one short paragraph each: what the worker does, the skill-test rule, `models.questionnaire`)
+- Modify: `docs/pipeline.md`, `docs/operations.md`, `README.md` (one short paragraph each: what the worker does, the video/game rule, `models.questionnaire`)
 - Test: `tests/questionnaire.test.ts` (add cases)
 
 **Interfaces:**

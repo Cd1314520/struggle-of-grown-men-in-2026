@@ -1,7 +1,8 @@
 // Questionnaires: after an application is sent, an employer may email a questionnaire to fill in
-// (screening questions, availability, work-style). The track agent records it as a step with its link;
-// this worker opens the link in a borrowed fill browser, answers from the candidate's materials, submits
-// it and records the outcome on the step. Skill tests are never answered: they go back to the candidate.
+// (screening questions, availability, work-style) or a test (coding, math, logic, timed aptitude). The track
+// agent records it as a step with its link; this worker opens the link in a borrowed fill browser, does it,
+// submits it and records the outcome on the step. Video and game-based tests are never done: they go back
+// to the candidate.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { accountTools } from "./account-tools";
@@ -30,6 +31,8 @@ import { arg, S, schema, usesPlaywright, type HostTool } from "./worker";
 import { archiveMail, gmailTools, humanizerRules, render, type ReadMail } from "./worker-tools";
 
 export const PER_RUN = 2;
+// A run's time limit. The prompt tells the worker, so it does not open a timed test it cannot finish in it.
+const MAX_MINUTES = 20;
 const IN_PROCESS = ["submitted", "interview", "offer"];
 
 // Lends this worker a fill browser that no fill is using, and takes it back.
@@ -59,7 +62,7 @@ const resumeFor = (jobId: number, sha: string | null) => {
 };
 
 const stillDue = (step: Step | null) =>
-  !!step && step.kind === "questionnaire" && step.state === "todo" && !!step.link && step.fill_tries < QUESTIONNAIRE_MAX_TRIES;
+  !!step && (step.kind === "questionnaire" || step.kind === "assessment") && step.state === "todo" && !!step.link && step.fill_tries < QUESTIONNAIRE_MAX_TRIES;
 
 export async function fillQuestionnaires(rt: FillRuntime, lender: SlotLender): Promise<void> {
   for (const queued of questionnairesDue(PER_RUN)) {
@@ -83,7 +86,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
   // The step as this run took it: once the candidate changes its link, state or kind, nothing here writes to it.
   const unchanged = () => {
     const now = getStep(step.id);
-    return now?.link === step.link && now.state === "todo" && now.kind === "questionnaire" ? now : null;
+    return now?.link === step.link && now.state === "todo" && now.kind === step.kind ? now : null;
   };
   let jobBrowser: Awaited<ReturnType<FillRuntime["browser"]["prepareJobBrowser"]>>;
   try {
@@ -108,7 +111,11 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
     description: "Record how the questionnaire ended. Call it exactly once, as your last action.",
     parameters: schema(
       {
-        outcome: { type: "string", enum: [...QUESTIONNAIRE_OUTCOMES], description: "done, skill_test, needs_you or closed" },
+        outcome: {
+          type: "string",
+          enum: [...QUESTIONNAIRE_OUTCOMES],
+          description: "done, skill_test (a video or game test, left for the candidate), needs_you or closed",
+        },
         note: S.str("done: what the confirmation said. Otherwise: why, naming the question, test or page message"),
         answers: {
           type: "array",
@@ -161,7 +168,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
         outcome === "done"
           ? `Questionnaire filled: ${step.title}`
           : outcome === "skill_test"
-            ? `Questionnaire is a skill test, left for you: ${step.title}`
+            ? `Video or game test, left for you: ${step.title}`
             : outcome === "needs_you"
               ? `Questionnaire needs you: ${step.title} (${note})`
               : `Questionnaire closed: ${step.title}`,
@@ -198,7 +205,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
       cwd: jobDir(job.id),
       browser: true,
       cdpPort: jobBrowser.port,
-      maxTime: "20m",
+      maxTime: `${MAX_MINUTES}m`,
       env: { DISPLAY: browserSlot(slot).display, ...choice.env },
       prompt: render("questionnaire", {
         company: job.company,
@@ -215,6 +222,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
         resume: resumeFor(job.id, job.resume_sha),
         humanizer: humanizerRules(),
         captchaAttempts: 3,
+        minutes: MAX_MINUTES,
       }),
       tools,
     }).done;

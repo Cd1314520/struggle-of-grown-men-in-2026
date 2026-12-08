@@ -326,13 +326,13 @@ export function clearBrief(stepId: number) {
 
 export const QUESTIONNAIRE_MAX_TRIES = 3;
 
-/** Open questionnaire steps with a link on live applications, not past due and with tries left, oldest first. */
+/** Open questionnaire and assessment steps with a link on live applications, not past due and with tries left, oldest first. */
 export function questionnairesDue(limit: number, now = Date.now()): Step[] {
   return db
     .query<Step, [number, string]>(
       `
       SELECT s.* FROM application_steps s JOIN jobs j ON j.id = s.job_id
-      WHERE s.kind = 'questionnaire' AND s.state = 'todo' AND s.link IS NOT NULL AND s.fill_tries < ?
+      WHERE s.kind IN ('questionnaire', 'assessment') AND s.state = 'todo' AND s.link IS NOT NULL AND s.fill_tries < ?
         AND j.status IN (SELECT value FROM json_each(?))
       ORDER BY s.id`,
     )
@@ -358,7 +358,12 @@ export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, n
       id,
     );
   else if (outcome === "skill_test")
-    db.query("UPDATE application_steps SET kind = 'assessment', detail = ?, updated_at = datetime('now') WHERE id = ?").run(note, id);
+    // A video or game test: left for the candidate, and the tries are used up so the worker does not pick it up again.
+    db.query("UPDATE application_steps SET kind = 'assessment', detail = ?, fill_tries = ?, updated_at = datetime('now') WHERE id = ?").run(
+      note,
+      QUESTIONNAIRE_MAX_TRIES,
+      id,
+    );
   else if (outcome === "needs_you")
     db.query("UPDATE application_steps SET detail = ?, fill_tries = ?, updated_at = datetime('now') WHERE id = ?").run(note, QUESTIONNAIRE_MAX_TRIES, id);
   else db.query("UPDATE application_steps SET state = 'expired', closed_at = ?, detail = ?, updated_at = datetime('now') WHERE id = ?").run(now, note, id);

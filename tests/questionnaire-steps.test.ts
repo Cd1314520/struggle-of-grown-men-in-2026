@@ -44,12 +44,14 @@ describe("questionnaire steps", () => {
     const b = step(2);
     step(3);
     step(1, { link: null });
-    step(1, { kind: "assessment" });
+    const test = step(1, { kind: "assessment" });
+    step(1, { kind: "assessment", fill_tries: 3 });
+    step(1, { kind: "interview" });
     step(1, { state: "done" });
     step(1, { fill_tries: 3 });
     step(1, { due_at: day(Date.now() - DAY) });
     const today = step(1, { due_at: day(Date.now()) });
-    assert.deepEqual(ids(), [a, b, today]);
+    assert.deepEqual(ids(), [a, b, test, today]);
     assert.deepEqual(steps.questionnairesDue(1).map(s => s.id), [a]);
     `);
   });
@@ -73,8 +75,8 @@ describe("questionnaire steps", () => {
     const done = step(1), test = step(1), you = step(1), closed = step(1);
     let s = steps.finishQuestionnaire(done, "done", "Submitted");
     assert.equal(s.state, "done"); assert.ok(s.done_at); assert.equal(s.done_note, "Submitted");
-    s = steps.finishQuestionnaire(test, "skill_test", "Timed coding test");
-    assert.equal(s.kind, "assessment"); assert.equal(s.state, "todo"); assert.equal(s.detail, "Timed coding test");
+    s = steps.finishQuestionnaire(test, "skill_test", "Video interview");
+    assert.equal(s.kind, "assessment"); assert.equal(s.state, "todo"); assert.equal(s.detail, "Video interview"); assert.equal(s.fill_tries, steps.QUESTIONNAIRE_MAX_TRIES);
     s = steps.finishQuestionnaire(you, "needs_you", "Asks for GPA");
     assert.equal(s.state, "todo"); assert.equal(s.detail, "Asks for GPA"); assert.equal(s.fill_tries, steps.QUESTIONNAIRE_MAX_TRIES);
     s = steps.finishQuestionnaire(closed, "closed", "Link expired");

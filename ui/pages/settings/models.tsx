@@ -30,7 +30,7 @@ export const STAGES: readonly { stage: ModelStage; label: string; description: s
   {
     stage: "questionnaire",
     label: "Questionnaires",
-    description: "Fills and submits questionnaires employers send after an application. Defaults to the fill model.",
+    description: "Fills in and submits the questionnaires and tests employers send after an application. Defaults to the fill model.",
     core: false,
   },
 ];

@@ -96,20 +96,33 @@ describe("questionnaire worker", () => {
     assert.equal(runs[0].browser, true);
     assert.equal(runs[0].cdpPort, 9);
     assert.equal(runs[0].maxTime, "20m");
+    assert.match(runs[0].prompt, /time limit of 20 minutes/);
     assert.match(runs[0].prompt, /forms\\.example\\/q/);
     `);
   });
 
-  it("a skill test becomes an assessment step and is not retried", () => {
+  it("a video or game test becomes an assessment step and is not retried", () => {
     scenario(`
     job(1);
     const id = step(1);
-    const { rt } = runtime(async tools => { await finish(tools, { outcome: "skill_test", note: "HackerRank, 90 min" }); });
+    const { rt } = runtime(async tools => { await finish(tools, { outcome: "skill_test", note: "HireVue video, 20 min" }); });
     await fillQuestionnaires(rt, lender());
     const s = steps.getStep(id);
     assert.equal(s.kind, "assessment");
     assert.equal(s.state, "todo");
     assert.equal(steps.questionnairesDue(5).length, 0);
+    const row = db.query("SELECT message FROM events WHERE job_id = 1 AND worker = 'questionnaire' ORDER BY id DESC").get();
+    assert.match(row.message, /^Video or game test, left for you: Survey$/);
+    `);
+  });
+
+  it("a coding assessment step is worked and finished done", () => {
+    scenario(`
+    job(1);
+    const id = step(1, { kind: "assessment" });
+    const { rt } = runtime(async tools => { await finish(tools, { outcome: "done", note: "Submitted", answers: ANSWERS, confirmation: "Your responses were received" }); });
+    await fillQuestionnaires(rt, lender());
+    assert.equal(steps.getStep(id).state, "done");
     `);
   });
 

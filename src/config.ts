@@ -29,7 +29,7 @@ export interface Config {
   models: Record<Exclude<ModelStage, "import" | "interview" | "questionnaire">, string | null> & {
     import?: string | null;
     interview?: string | null;
-    // Fills questionnaires employers send after an application; absent or null: the fill model.
+    // Does the questionnaires and tests employers send after an application; absent or null: the fill model.
     questionnaire?: string | null;
     // Early outreach's scout and follow-ups; absent or null: the discover model (with discover's fallbacks).
     outreach?: string | null;
