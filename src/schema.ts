@@ -352,7 +352,7 @@ function answerBank(db: Database) {
 // companies and people the daily list suggested on which day, and each file read. Nothing here is ever
 // sent anywhere: the owner sends every message by hand.
 function referrals(db: Database) {
-  // Made already, under the fork's numbering (renumberForkReferrals).
+  // Made already, under the fork's numbering (see migrate).
   if (hasTable(db, "referral_contacts")) return;
   runEach(db, [
     `CREATE TABLE referral_contacts (
@@ -820,19 +820,18 @@ const hasTable = (db: Database, name: string) => db.query("SELECT 1 FROM sqlite_
 
 // Databases from an earlier fork ran "referrals" as migration 8, so its gate reasons, state
 // machines and interview briefs were 9 to 11. Here referrals is 12, after site blocks (11). A database at 8
-// to 11 that already has the referral tables is this numbering's version one lower, plus referrals: step it
-// back, so the migrations it lacks (site blocks) run, and referrals finds its tables in place. Below 12 a
-// database numbered here never has those tables, so nothing else is touched.
-function renumberForkReferrals(db: Database) {
-  const version = schemaVersion(db);
-  if (version >= 8 && version <= 11 && hasTable(db, "referral_contacts")) db.run(`PRAGMA user_version = ${version - 1}`);
-}
+// to 11 that already has the referral tables is this numbering's version one lower, plus referrals: it is
+// stepped back, so the migrations it lacks (site blocks) run, and referrals finds its tables in place. Below
+// 12 a database numbered here never has those tables, so nothing else is touched. The step back and every
+// migration up to referrals commit together: a version between 8 and 11 with the referral tables is then
+// always the fork's, and an upgrade that fails or stops leaves the fork's database as it was.
+const FORK_REFERRALS = MIGRATIONS.findIndex(m => m.up === referrals) + 1;
+const isForkReferrals = (db: Database, version: number) => version >= 8 && version <= 11 && hasTable(db, "referral_contacts");
 
 export function migrate(db: Database, migrations: readonly Migration[] = MIGRATIONS): Migration[] {
   migrations.forEach((migration, index) => {
     if (migration.version !== index + 1) throw new Error(`Migration "${migration.name}" must be version ${index + 1}, not ${migration.version}`);
   });
-  if (migrations === MIGRATIONS) renumberForkReferrals(db);
   const latest = migrations.length;
   const tooNew = (version: number) =>
     new Error(`Database schema is version ${version}, but this code only knows up to version ${latest}. Run the newer code, or restore a backup.`);
@@ -842,26 +841,31 @@ export function migrate(db: Database, migrations: readonly Migration[] = MIGRATI
     const current = schemaVersion(db);
     if (current > latest) throw tooNew(current);
     if (current === latest) return applied;
-    const step = db
+    const steps = db
       .transaction(() => {
         const version = schemaVersion(db);
         if (version > latest) throw tooNew(version);
-        const next = migrations[version];
-        if (!next) return null;
-        if (!backedUp) backUpBeforeUpgrade(db, version);
+        const fork = migrations === MIGRATIONS && isForkReferrals(db, version);
+        const from = fork ? version - 1 : version;
+        const steps = migrations.slice(from, fork ? FORK_REFERRALS : from + 1);
+        if (!steps.length) return [];
+        // A fork's copy is taken before the step back and named for the version it is stepped back to.
+        if (!backedUp) backUpBeforeUpgrade(db, from, version);
         backedUp = true;
-        try {
-          next.up(db);
-        } catch (error) {
-          throw new Error(`Migration ${next.version} (${next.name}) failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`, {
-            cause: error,
-          });
+        for (const next of steps) {
+          try {
+            next.up(db);
+          } catch (error) {
+            throw new Error(`Migration ${next.version} (${next.name}) failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`, {
+              cause: error,
+            });
+          }
+          db.run(`PRAGMA user_version = ${next.version}`);
         }
-        db.run(`PRAGMA user_version = ${next.version}`);
-        return next;
+        return steps;
       })
       .immediate();
-    if (step) applied.push(step);
+    applied.push(...steps);
   }
 }
 
@@ -869,12 +873,12 @@ export const backupPath = (path: string, version: number) => `${path}.v${version
 
 // The first backup of a version is kept. It is written under a name of its own and linked into place, so an
 // interrupted copy never sits under the backup's name; one an earlier version left half-written is replaced.
-function backUpBeforeUpgrade(db: Database, version: number) {
+function backUpBeforeUpgrade(db: Database, version: number, holds = version) {
   const path = db.filename;
   if (!path || path === ":memory:") return;
   if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get()) return;
   const target = backupPath(path, version);
-  if (existsSync(target) && !isWholeDatabase(target, version)) rmSync(target);
+  if (existsSync(target) && !isWholeDatabase(target, holds)) rmSync(target);
   const draft = `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     writeFileSync(draft, db.serialize(), { flag: "wx" });

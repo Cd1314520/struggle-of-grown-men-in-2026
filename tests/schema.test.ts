@@ -154,6 +154,28 @@ describe("schema migrations", () => {
     expect(fork.query("SELECT fingerprint FROM referral_imports").all()).toEqual([{ fingerprint: "kept" }]);
   });
 
+  it("leaves a fork's database as it was when its upgrade fails, and copies it before renumbering", () => {
+    // The fork's version 9: everything up to gate reasons (8 here), plus the referral tables.
+    const path = tempPath();
+    const fork = track(connectDatabase(path, "create"));
+    migrate(fork, MIGRATIONS.slice(0, 8));
+    MIGRATIONS[11]?.up(fork);
+    fork.run("PRAGMA user_version = 9");
+    const trigger = fork.query<{ sql: string }, []>("SELECT sql FROM sqlite_master WHERE name = 'jobs_fill_state_forgotten'").get()?.sql ?? "";
+    fork.run("DROP TRIGGER jobs_fill_state_forgotten");
+    expect(() => migrate(fork)).toThrow(/state machines/);
+    expect(schemaVersion(fork)).toBe(9);
+    fork.run(trigger);
+    migrate(fork);
+    expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
+    const fresh = memory();
+    migrate(fresh);
+    expect(shape(fork)).toEqual(shape(fresh));
+    const copy = track(connectDatabase(backupPath(path, 8), "readonly"));
+    expect(schemaVersion(copy)).toBe(9);
+    expect(tableNames(copy)).toContain("referral_contacts");
+  });
+
   it("does nothing the second time", () => {
     const db = memory();
     migrate(db);

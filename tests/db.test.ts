@@ -623,6 +623,17 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("leads with the US listing's place when it switches a job not yet assessed", () => {
+    scenario(`
+    const role = { source: "lever", company: "Acme", title: "Data Engineer" };
+    const id = store.insertJob({ ...role, url: "https://jobs.example/acme/london", location: "London, United Kingdom", description: null });
+    assert.equal(store.insertJob({ ...role, url: "https://jobs.example/acme/nyc", location: "New York, NY", description: "Build pipelines." }), null);
+    const row = store.getJob(id);
+    assert.deepEqual([row.url, row.location, row.description, row.status], ["https://jobs.example/acme/nyc", "New York, NY | London, United Kingdom", "Build pipelines.", "found"]);
+    assert.equal(store.appliedLocation(row), "New York, NY");
+  `);
+  });
+
   it("moves existing jobs off a listing abroad at start, except ones that cannot move", () => {
     scenario(`
     const { preferUsListings } = await import(${JSON.stringify(join(import.meta.dir, "../src/listings.ts"))});

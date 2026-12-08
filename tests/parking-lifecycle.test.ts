@@ -49,6 +49,7 @@ describe("durable parking lifecycle", () => {
   it("still parks on the queued questions at the last checkpoint when the page has just moved on", () => runScenarios(["batch-known-last-moved"]));
   it("skips after the approved click only for what the site demands then, and an hCaptcha only on Lever", () => runScenarios(["skip-after-submit"]));
   it("retries a site outage after a few hours", () => runScenarios(["retry-site-down"]));
+  it("retries a hand-off that a thousand older ones waiting on the user sort before", () => runScenarios(["retry-backlog"]));
   it("keeps a new application to a stopped blocker's employer waiting until that one is finished", () => runScenarios(["manual-same-employer"]));
   it("applies to the most recently opened posting first", () => runScenarios(["freshest-first"]));
   it("spreads new applications to older postings over the day, but not one opened today", () => runScenarios(["paced"]));

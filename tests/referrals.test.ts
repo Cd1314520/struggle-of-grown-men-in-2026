@@ -16,6 +16,8 @@ import {
   type ReferralProfile,
 } from "../src/referral-plan";
 import { referralStore, type Contact } from "../src/referrals";
+import { db as appDb } from "../src/db";
+import { importLinkedInExport } from "../src/outreach";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -462,6 +464,18 @@ describe("the LinkedIn export", () => {
     expect(ex.messages).toHaveLength(3);
     expect(readExport("Connections.csv", new TextEncoder().encode(CONNECTIONS)).connections).toHaveLength(2);
     expect(() => readExport("notes.txt", new TextEncoder().encode("hello"))).toThrow(/neither a LinkedIn export/);
+  });
+
+  it("keeps the network of a newer export when an older one is read afterwards", () => {
+    const older = zip({ "Connections.csv": CONNECTIONS.replace(/^Bo,.*\n/m, "") });
+    expect(importLinkedInExport("Basic_LinkedInDataExport_11-20-2026.zip", zip({ "Connections.csv": CONNECTIONS }), null).connections).toBe(2);
+    expect(importLinkedInExport("Basic_LinkedInDataExport_10-24-2026.zip", older, null).connections).toBeNull();
+    expect(
+      referralStore(appDb)
+        .connections()
+        .map(c => c.name),
+    ).toEqual(["Ana Diaz", "Bo Chen"]);
+    expect(referralStore(appDb).lastExport()?.exported_on).toBe("2026-11-20");
   });
 
   it("moves contacts on from what the export shows: invites, accepts, the owner's messages and their replies", () => {

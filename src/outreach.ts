@@ -253,19 +253,22 @@ export function exportedOn(name: string, modified: number | null): string {
   return modified && Number.isFinite(modified) ? dayIn(timeZone(), new Date(modified)) : today();
 }
 
-// Reads an export the owner uploaded: the network it lists replaces the last one, and the contacts it
-// shows moving on move on (forward only).
+// Reads an export the owner uploaded: the network it lists replaces the last one, unless a newer export's
+// network was read already (an older export is still read for its messages), and the contacts it shows
+// moving on move on (forward only).
 export function importLinkedInExport(name: string, bytes: Uint8Array, modified: number | null): ReferralImportResult {
   const ex = readExport(name, bytes);
+  const day = exportedOn(name, modified);
   const result = store.atomically(() => {
-    const connections = ex.connections ? store.replaceConnections(ex.connections) : null;
+    const newer = store.lastConnectionsExport();
+    const connections = ex.connections && !(newer && newer > day) ? store.replaceConnections(ex.connections) : null;
     let updates = 0;
     for (const b of exportBumps(ex, store.contacts())) if (store.bump(b.contactId, b.stage, b.day, b.withNote)) updates++;
     store.recordImport({
       kind: "export",
       file: name,
       fingerprint: createHash("sha256").update(bytes).digest("hex"),
-      exported_on: exportedOn(name, modified),
+      exported_on: day,
       connections: connections ?? 0,
       updates,
     });
@@ -273,7 +276,7 @@ export function importLinkedInExport(name: string, bytes: Uint8Array, modified: 
   });
   logEvent(
     "user",
-    `LinkedIn export ${name} read: ${result.connections === null ? "no connections file" : `${result.connections} connections`}, ${result.updates} contact update(s)`,
+    `LinkedIn export ${name} read: ${result.connections !== null ? `${result.connections} connections` : ex.connections ? "connections kept from a newer export" : "no connections file"}, ${result.updates} contact update(s)`,
   );
   return result;
 }

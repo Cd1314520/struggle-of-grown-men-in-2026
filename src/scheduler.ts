@@ -212,8 +212,9 @@ function verifyAmbiguous(job: Job, gate: Gate) {
   }
 }
 
+// Every hand-off, not the first thousand: older ones waiting on the user must not hide one that can be retried.
 export function retryPassingHandoffs() {
-  for (const job of jobsByStatus("needs_manual")) {
+  for (const job of jobsInStatuses(["needs_manual"])) {
     const gate = getOpenGate(job.id);
     if (!gate || manualLeaseGate(job.id) || !readCheckpoint(job.id)) continue;
     if (gate.kind === "submission_ambiguous") {

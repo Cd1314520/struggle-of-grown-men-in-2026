@@ -475,16 +475,18 @@ export function betterListing(job: Pick<Job, "source" | "location">, listing: { 
 
 function fold(into: Job, url: string, source: string, location: string | null, description: string | null) {
   // Only a job no application was ever started for changes where it applies here; see preferUsListings.
-  if (NOT_STARTED.includes(into.status) && !applicationStarted(into) && betterListing(into, { source, location })) {
+  const switched = NOT_STARTED.includes(into.status) && !applicationStarted(into) && betterListing(into, { source, location });
+  if (switched) {
     const cameHome = AGGREGATORS.has(into.source) === AGGREGATORS.has(source);
     applyThrough(into, url, source, location);
     // What was decided about the listing abroad says nothing about this one: assess the job again.
     if (cameHome && !UNASSESSED.includes(into.status)) moveJob(into.id, NOT_STARTED, { status: "found", note: null });
   } else addSource(into.id, url, source, location);
   // Until it has been assessed, let the extra listing widen the location and fill a missing description.
+  // A switch has already put the new listing's place first: `into.location` is the old one.
   if (UNASSESSED.includes(into.status))
-    db.query("UPDATE jobs SET location = ?, description = COALESCE(description, ?) WHERE id = ?").run(
-      mergeLocation(into.location, location),
+    db.query("UPDATE jobs SET location = COALESCE(?, location), description = COALESCE(description, ?) WHERE id = ?").run(
+      switched ? null : mergeLocation(into.location, location),
       description,
       into.id,
     );

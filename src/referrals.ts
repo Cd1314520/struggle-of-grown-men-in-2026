@@ -304,6 +304,9 @@ export function referralStore(db: Database) {
 
     lastExport: () =>
       db.query<ImportRecord, []>("SELECT * FROM referral_imports WHERE kind = 'export' ORDER BY exported_on DESC, id DESC LIMIT 1").get() ?? null,
+    // The day of the newest export whose network replaced the stored one.
+    lastConnectionsExport: () =>
+      db.query<{ day: string | null }, []>("SELECT max(exported_on) AS day FROM referral_imports WHERE kind = 'export' AND connections > 0").get()?.day ?? null,
     imported: (fingerprint: string) =>
       !!db.query<{ id: number }, [string]>("SELECT id FROM referral_imports WHERE kind = 'internscouter' AND fingerprint = ?").get(fingerprint),
     recordImport(r: Omit<ImportRecord, "id" | "at">) {
