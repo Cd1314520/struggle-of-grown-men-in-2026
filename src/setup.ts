@@ -79,10 +79,32 @@ const step = (id: SetupStepId, checks: SetupCheck[], required = true): SetupStep
   done: checks.every(c => c.ok || !c.required),
 });
 
+// Looking a program up on PATH is slow on Windows, so each answer is kept for a minute: refreshing the
+// page does not search PATH again, and a program installed since shows up within the minute. `forget`
+// drops every answer, for "Check again".
+export const PROGRAM_LOOKUP_MS = 60_000;
+export function programLookup(which: (name: string) => string | null = name => Bun.which(name), now: () => number = Date.now) {
+  const seen = new Map<string, { at: number; found: boolean }>();
+  const lookup = (p: { name: string; found?: () => boolean }) => {
+    const at = now();
+    const hit = seen.get(p.name);
+    if (hit && at - hit.at < PROGRAM_LOOKUP_MS) return hit.found;
+    const found = p.found ? p.found() : !!which(p.name);
+    seen.set(p.name, { at, found });
+    return found;
+  };
+  return Object.assign(lookup, {
+    forget: () => {
+      seen.clear();
+    },
+  });
+}
+const programFound = programLookup();
+
 function tools() {
   return step(
     "tools",
-    PROGRAMS.map(p => check(p.name, p.name, p.found ? p.found() : !!Bun.which(p.name), p.purpose, p.required())),
+    PROGRAMS.map(p => check(p.name, p.name, programFound(p), p.purpose, p.required())),
   );
 }
 
@@ -200,8 +222,10 @@ function scan() {
   return step("scan", [check("scan", "First scan", !!last, last ? `Last scan ${last}` : "Not run yet")], false);
 }
 
-// `catalog` null: the model list has not been read yet (the summary never waits for it).
-export function setupStatus(catalog: ModelCatalog | null): SetupResult {
+// `catalog` null: the model list has not been read yet (the summary never waits for it). `refresh`
+// looks every program up again instead of answering from the last minute's lookups.
+export function setupStatus(catalog: ModelCatalog | null, refresh = false): SetupResult {
+  if (refresh) programFound.forget();
   const steps = [tools(), models(catalog), machine(), resume(), profile(), mail(), scan()];
   return {
     steps,
