@@ -845,6 +845,37 @@ describe("a pending password is bound to the email it was handed out for", () =>
     }
   });
 
+  // The tenant got a login for another address after the old row was handed out: the row is not a reset of it.
+  it("refuses a pending password kept without an email that is older than the tenant's login for another address", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
+    const store = researchAccountStore(join(dir, "research-accounts.db"));
+    const login = () => store.query<{ email: string; password: string }, []>("SELECT email, password FROM accounts WHERE domain = 'x.com'").get();
+    try {
+      store
+        .query("INSERT INTO password_resets (domain, password, email, started_at) VALUES ('x.com', ?, NULL, '2026-01-01 00:00:00')")
+        .run(encryptPassword("Legacy-pending-aA1!"));
+      store.query("INSERT INTO accounts (domain, email, password) VALUES ('x.com', 'b@example.com', ?)").run(encryptPassword("Current-login-aA1!"));
+      const before = login();
+      const refused = JSON.parse(finishPasswordReset("x.com", candidateOf("x.com", "Legacy-pending-aA1!"), "b@example.com", store) ?? "null") as Record<
+        string,
+        unknown
+      >;
+      expect(refused).toMatchObject({ saved: false, error: "email_unknown" });
+      expect(login()).toEqual(before);
+      // A new round with the current mailbox confirms as usual.
+      const candidate = startPasswordReset("x.com", "New-login-pass-aA1!", "b@example.com", store);
+      expect(JSON.parse(finishPasswordReset("x.com", candidate, "b@example.com", store) ?? "null")).toEqual({
+        saved: true,
+        domain: "x.com",
+        email: "b@example.com",
+      });
+      expect(login()?.password).not.toBe(before?.password);
+    } finally {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("saves the confirmation when the mailbox is unchanged", () => {
     const dir = mkdtempSync(join(tmpdir(), "auto-apply-candidate-mail-"));
     const store = researchAccountStore(join(dir, "research-accounts.db"));

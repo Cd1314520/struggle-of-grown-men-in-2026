@@ -624,6 +624,55 @@ describe("durable questions", () => {
   `);
   });
 
+  it("settles an unclear submission of a folded job by a receipt naming the requisition of the listing it applies through", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    const ambiguous = id => { parkGate(id, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint); authorizeSubmit(id); setStatus(id, "needs_manual"); };
+    // The employer's own form, with the aggregator's link to it folded in; no requisition id recorded.
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    db.run("UPDATE jobs SET url = 'https://boards.example/acme/jobs/100', source = 'greenhouse' WHERE id = 1");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://www.linkedin.com/jobs/view/555', 1, 'linkedin', 'Austin, TX')");
+    ambiguous(1);
+    const receipt = { messageId: "msg-1", requisitionId: "REQ-100", jobTitle: "Software Engineer Intern" };
+    assert.throws(() => confirmSubmittedByMail(1, { ...receipt, requisitionId: "REQ-200" }, "Acme receipt"), /no recorded requisition id/);
+    confirmSubmittedByMail(1, receipt, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+
+    // Applied through the aggregator, which links on to the one employer form folded in.
+    job(2, "Beta Corp", "Hardware Intern");
+    db.run("UPDATE jobs SET url = 'https://www.linkedin.com/jobs/view/777', source = 'linkedin' WHERE id = 2");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://beta.wd5.myworkdayjobs.com/en-US/careers/job/Austin/Hardware-Intern_R12345', 2, 'workday', 'Austin, TX')");
+    ambiguous(2);
+    confirmSubmittedByMail(2, { messageId: "msg-2", requisitionId: "R12345", jobTitle: "Hardware Intern" }, "Beta receipt");
+    assert.equal(getJob(2).status, "submitted");
+
+    // Two employer forms folded into an aggregator's listing: either could be the one applied to.
+    job(3, "Gamma LLC", "Firmware Intern");
+    db.run("UPDATE jobs SET url = 'https://www.linkedin.com/jobs/view/888', source = 'linkedin' WHERE id = 3");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/gamma/jobs/300', 3, 'greenhouse', 'Austin, TX'), ('https://boards.example/gamma/jobs/301', 3, 'greenhouse', 'Denver, CO')");
+    ambiguous(3);
+    assert.throws(() => confirmSubmittedByMail(3, { messageId: "msg-3", requisitionId: "300", jobTitle: "Firmware Intern" }, "Gamma receipt"), /no recorded requisition id/);
+    assert.equal(getJob(3).status, "needs_manual");
+  `);
+  });
+
+  it("settles an unclear submission of a folded job by a receipt naming the job's year, never by one without it", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    job(1, "Acme, Inc.", "Software Engineer Intern Summer 2027");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://www.linkedin.com/jobs/view/555', 1, 'linkedin', 'Austin, TX')");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    const receipt = { messageId: "msg-1", requisitionId: "JR-4410", jobTitle: "Software Engineer Intern" };
+    assert.throws(() => confirmSubmittedByMail(1, receipt, "Acme receipt"), /no recorded requisition id/);
+    assert.throws(() => confirmSubmittedByMail(1, { ...receipt, jobTitle: "Software Engineer Intern - Summer 2028" }, "Acme receipt"), /another posting/);
+    assert.equal(getJob(1).status, "needs_manual");
+    confirmSubmittedByMail(1, { ...receipt, jobTitle: "Software Engineer Intern - Summer 2027" }, "Acme receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
   it("never requeues or settles an unclear submission on evidence matched by title alone when the company has a same-titled posting", () => {
     scenario(`
     job(1, "Acme, Inc.", "Software Engineer Intern");

@@ -450,7 +450,7 @@ const mergeLocation = (existing: string | null, extra: string | null) => {
 };
 
 // Aggregator listings only link on to the employer's form; a company board is the form itself.
-const AGGREGATORS = new Set(["remotive", "jobicy", "remoteok", "linkedin", "indeed"]);
+export const AGGREGATORS = new Set(["remotive", "jobicy", "remoteok", "linkedin", "indeed"]);
 
 // Where the listing a job is applied through is. `location` leads with it; the places of the other
 // listings folded into the job follow, each after " | ".

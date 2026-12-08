@@ -1,5 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
-import { db, getJob, getJobCheckpoint, jobSources, moveJob, notifyJobChange, openedAt, sameRole, sameRoleJobs, writeJob, type Job } from "./db";
+import {
+  AGGREGATORS,
+  db,
+  getJob,
+  getJobCheckpoint,
+  jobSources,
+  moveJob,
+  notifyJobChange,
+  openedAt,
+  sameRole,
+  sameRoleJobs,
+  termOf,
+  writeJob,
+  type Job,
+} from "./db";
 import { urlTenant } from "./accounts";
 import {
   clearManualLease,
@@ -821,9 +835,30 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
   // title also names (a title without the year names each year's), or another listing folded into this job.
   if (!recorded && sameRoleJobs({ ...job, title }).length)
     return `this application has no recorded requisition id and the company has more than one posting titled '${title}', so the evidence cannot show which posting it is about.`;
-  if (!recorded && jobSources(job.id).length)
+  // Folded listings stop mattering when the evidence names the job's year, or names the requisition
+  // of the listing applied through.
+  const term = termOf(title);
+  if (!recorded && jobSources(job.id).length && !(term && term === termOf(job.title)) && !namesAppliedListing(job, reqId))
     return `this application has no recorded requisition id and other listings of '${job.title}' were folded into it, so the evidence cannot show which posting it is about.`;
   return null;
+}
+
+// Whether a listing's URL names this requisition id, as a whole part of it ("/jobs/100", "_R12345"),
+// with or without the id's letter prefix ("REQ-100").
+function urlNamesRequisition(url: string, reqId: string) {
+  const compact = reqId.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!compact) return false;
+  const parts = url.toLowerCase().split(/[^a-z0-9]+/);
+  const number = /\d{3,}$/.exec(compact)?.[0];
+  return parts.includes(compact) || (number !== undefined && parts.includes(number));
+}
+// Whether the requisition id belongs to the listing this job is applied through: its own URL names it,
+// or that is an aggregator's link on to the employer's form and the only employer form folded in names it.
+function namesAppliedListing(job: Pick<Job, "id" | "url" | "source">, reqId: string) {
+  if (urlNamesRequisition(job.url, reqId)) return true;
+  if (!AGGREGATORS.has(job.source)) return false;
+  const forms = jobSources(job.id).filter(s => !AGGREGATORS.has(s.source));
+  return forms.length === 1 && urlNamesRequisition(forms[0]?.url ?? "", reqId);
 }
 
 export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted" | "not_submitted" | "closed", evidence: AmbiguityEvidence): void {
