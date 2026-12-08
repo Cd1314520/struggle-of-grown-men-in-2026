@@ -149,6 +149,7 @@ describe("schema migrations", () => {
       "stats indexes",
       "outreach stale marks",
       "referral network time",
+      "questionnaire tries",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();

@@ -522,6 +522,10 @@ function interviewBriefs(db: Database) {
   ]);
 }
 
+function questionnaireTries(db: Database) {
+  runEach(db, ["ALTER TABLE application_steps ADD COLUMN fill_tries INTEGER NOT NULL DEFAULT 0", "ALTER TABLE application_steps ADD COLUMN fill_at TEXT"]);
+}
+
 function siteBlocks(db: Database) {
   runEach(db, [
     `CREATE TABLE blockers_new (
@@ -857,6 +861,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 20, name: "stats indexes", up: statsIndexes },
   { version: 21, name: "outreach stale marks", up: outreachStaleMarks },
   { version: 22, name: "referral network time", up: referralNetworkTime },
+  { version: 23, name: "questionnaire tries", up: questionnaireTries },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these

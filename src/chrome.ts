@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { browserSlot, config } from "./config";
 import { logEvent } from "./db";
 import { startCdpProxy, type CdpProxy } from "./cdp-proxy";
+import { connectTab } from "./cdp-tab";
 
 // The /json/list fields read here.
 interface CdpTab {
@@ -486,4 +487,15 @@ export async function screenshot(slot = 0, tabId?: string): Promise<Uint8Array |
       resolve(null);
     };
   });
+}
+
+// The visible text of one tab, read through the job's CDP proxy (`port`): what the page says, for checking a worker's claim.
+export async function pageText(port: number, tabId: string): Promise<string> {
+  const tab = await connectTab(port, tabId);
+  try {
+    const text = await tab.evaluate("document.body ? document.body.innerText : ''");
+    return typeof text === "string" ? text : "";
+  } finally {
+    tab.close();
+  }
 }

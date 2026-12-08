@@ -30,6 +30,8 @@ export interface Step {
   brief: string | null;
   brief_at: string | null;
   brief_tries: number;
+  fill_tries: number;
+  fill_at: string | null;
 }
 
 export const stepMs = (s: string) => (s.length === 10 ? Date.parse(`${s}T23:59:59Z`) : Date.parse(s.includes("T") ? s : `${s.replace(" ", "T")}Z`));
@@ -128,13 +130,28 @@ export function changeStep(id: number, change: StepChange): Step {
     else next.closed_at = now;
   }
   if (change.state === "done" && change.note !== undefined) next.done_note = change.note?.trim() || null;
+  // A new link, or a step reopened, gives the questionnaire worker its tries back; a note alone does not.
+  if (next.link !== step.link || (change.state === "todo" && step.state !== "todo")) next.fill_tries = 0;
   if (next.state === "scheduled" && !next.scheduled_at) throw new Error("a booked step needs its time");
   db.query(
     `
     UPDATE application_steps SET kind = ?, title = ?, state = ?, due_at = ?, scheduled_at = ?, link = ?, detail = ?,
-      done_at = ?, done_note = ?, closed_at = ?, updated_at = datetime('now')
+      done_at = ?, done_note = ?, closed_at = ?, fill_tries = ?, updated_at = datetime('now')
     WHERE id = ?`,
-  ).run(next.kind, next.title, next.state, next.due_at, next.scheduled_at, next.link, next.detail, next.done_at, next.done_note, next.closed_at, id);
+  ).run(
+    next.kind,
+    next.title,
+    next.state,
+    next.due_at,
+    next.scheduled_at,
+    next.link,
+    next.detail,
+    next.done_at,
+    next.done_note,
+    next.closed_at,
+    next.fill_tries,
+    id,
+  );
   notifyJobChange(step.job_id);
   return getStep(id) ?? next;
 }
@@ -305,4 +322,46 @@ export function clearBrief(stepId: number) {
   if (!step) return;
   db.query("UPDATE application_steps SET brief = NULL, brief_at = NULL, brief_tries = 0, updated_at = ? WHERE id = ?").run(new Date().toISOString(), stepId);
   notifyJobChange(step.job_id);
+}
+
+export const QUESTIONNAIRE_MAX_TRIES = 3;
+
+/** Open questionnaire steps with a link on live applications, not past due and with tries left, oldest first. */
+export function questionnairesDue(limit: number, now = Date.now()): Step[] {
+  return db
+    .query<Step, [number, string]>(
+      `
+      SELECT s.* FROM application_steps s JOIN jobs j ON j.id = s.job_id
+      WHERE s.kind = 'questionnaire' AND s.state = 'todo' AND s.link IS NOT NULL AND s.fill_tries < ?
+        AND j.status IN (SELECT value FROM json_each(?))
+      ORDER BY s.id`,
+    )
+    .all(QUESTIONNAIRE_MAX_TRIES, JSON.stringify(IN_PROCESS))
+    .filter(s => !s.due_at || stepMs(s.due_at) >= now)
+    .slice(0, limit);
+}
+
+export const bumpFillTries = (stepId: number) =>
+  void db.query("UPDATE application_steps SET fill_tries = fill_tries + 1, fill_at = ? WHERE id = ?").run(new Date().toISOString(), stepId);
+export const refundFillTry = (stepId: number) => void db.query("UPDATE application_steps SET fill_tries = max(0, fill_tries - 1) WHERE id = ?").run(stepId);
+
+export type QuestionnaireOutcome = "done" | "skill_test" | "needs_you" | "closed";
+export const QUESTIONNAIRE_OUTCOMES: readonly QuestionnaireOutcome[] = ["done", "skill_test", "needs_you", "closed"];
+export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, note: string): Step {
+  const step = getStep(id);
+  if (!step) throw new Error("no such step");
+  const now = new Date().toISOString();
+  if (outcome === "done")
+    db.query("UPDATE application_steps SET state = 'done', done_at = ?, done_note = ?, closed_at = NULL, updated_at = datetime('now') WHERE id = ?").run(
+      now,
+      note,
+      id,
+    );
+  else if (outcome === "skill_test")
+    db.query("UPDATE application_steps SET kind = 'assessment', detail = ?, updated_at = datetime('now') WHERE id = ?").run(note, id);
+  else if (outcome === "needs_you")
+    db.query("UPDATE application_steps SET detail = ?, fill_tries = ?, updated_at = datetime('now') WHERE id = ?").run(note, QUESTIONNAIRE_MAX_TRIES, id);
+  else db.query("UPDATE application_steps SET state = 'expired', closed_at = ?, detail = ?, updated_at = datetime('now') WHERE id = ?").run(now, note, id);
+  notifyJobChange(step.job_id);
+  return getStep(id) ?? step;
 }

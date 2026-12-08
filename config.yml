@@ -69,6 +69,7 @@ models:
   recheck: claude-code/opus # adds kept answers to answers.md, and answers parked questions the profile now settles
   import: claude-code/opus # turns uploaded resume files into the Typst resume (Resume page)
   interview: claude-code/sonnet # writes what to brush up on for a booked or requested interview (shown on the step)
+  # questionnaire: claude-code/sonnet # fills questionnaires employers send after an application (default: the fill model)
   # A stage's own fallbacks (one model or a list), which replace the global `fallback` below for that
   # stage. Set in config.local.yml, for example:
   #   fallback:

@@ -27,6 +27,12 @@ export const STAGES: readonly { stage: ModelStage; label: string; description: s
     description: "Writes the brief for an interview step.",
     core: false,
   },
+  {
+    stage: "questionnaire",
+    label: "Questionnaires",
+    description: "Fills and submits questionnaires employers send after an application. Defaults to the fill model.",
+    core: false,
+  },
 ];
 
 const DEFAULT = "__default__";

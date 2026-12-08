@@ -21,7 +21,9 @@ It is a fork of [auto-apply](https://github.com/TheRatLord/auto-apply) by Doomy.
 5. **Fills in the application.** An agent fills the form in Chrome, answers the standard questions from
    your profile, and uploads your resume. CAPTCHAs, logins and anything it is unsure of are left for you.
 6. **Keeps track afterwards.** With Gmail connected (read only), it notices confirmations, rejections,
-   assessments and interview invitations, and prepares interview notes.
+   assessments and interview invitations, and prepares interview notes. Questionnaires an employer sends
+   afterwards are filled in and submitted for you; skill tests (coding, aptitude, games, video) are left
+   for you to take.
 7. **Helps you reach people.** The Referrals page tracks who you ask for referrals. The Early outreach
    page lists small hardware startups that YC shows as hiring, HN's hiring posts, fresh "we're
    hiring" posts and startups that just raised money, and drafts short emails to the founders for you
