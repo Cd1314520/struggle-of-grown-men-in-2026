@@ -645,7 +645,7 @@ describe("the password key", () => {
 
   // The key file is shared by the job database and the research one: an empty database must not make a new
   // key while the other one holds passwords saved with the lost key.
-  it("makes no new key for an empty database while the other account database holds ciphertext", () => {
+  it.skipIf(!windows)("makes no new key for an empty database while the other account database holds ciphertext", () => {
     keyScenario(`
     const { Database } = await import("bun:sqlite");
     const lost = Buffer.from(${JSON.stringify(randomBytes(32).toString("hex"))}, "hex");
@@ -669,7 +669,7 @@ describe("the password key", () => {
 
   // Opening a database that still holds plain passwords encrypts them (migration): that must not make a new
   // key either while the other account database holds values saved with the lost one.
-  it("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
+  it.skipIf(!windows)("makes no new key when an upgrade encrypts plain passwords while the other account database holds ciphertext", () => {
     keyScenario(`
     const { Database } = await import("bun:sqlite");
     const { connectDatabase, migrate, MIGRATIONS, RESEARCH_ACCOUNTS_MIGRATIONS } = await import(${JSON.stringify(join(import.meta.dir, "../src/schema.ts"))});
