@@ -146,6 +146,7 @@ describe("schema migrations", () => {
       "encrypt passwords",
       "outreach person ids",
       "password reset email",
+      "stats indexes",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();
@@ -366,6 +367,39 @@ describe("schema migrations", () => {
       db.run("DELETE FROM outreach_people WHERE id = 7");
       expect(add("kim@example.com")).toBe(8);
       expect(() => add("sam@example.com")).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe("stats indexes (version 20)", () => {
+    const STATS_INDEXES = [
+      { name: "jobs_found_stats", sql: "CREATE INDEX jobs_found_stats ON jobs(found_at, submitted_at, status, score, approved_by)" },
+      { name: "jobs_submitted", sql: "CREATE INDEX jobs_submitted ON jobs(submitted_at) WHERE submitted_at IS NOT NULL" },
+      { name: "status_changes_to", sql: "CREATE INDEX status_changes_to ON status_changes(to_status, at)" },
+    ];
+    const statsIndexes = (db: Database) =>
+      db
+        .query<{ name: string; sql: string }, []>(
+          "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name IN ('jobs_found_stats', 'jobs_submitted', 'status_changes_to') ORDER BY name",
+        )
+        .all();
+
+    it("are on a new database", () => {
+      const db = memory();
+      migrate(db);
+      expect(statsIndexes(db)).toEqual(STATS_INDEXES);
+    });
+
+    it("are added to a version 19 database, which keeps its rows", () => {
+      const db = memory();
+      migrate(db, MIGRATIONS.slice(0, 19));
+      db.run("INSERT INTO jobs (id, url, source, company, title, status) VALUES (1, 'https://a.example/1', 'test', 'Acme', 'Engineer', 'found')");
+      db.run("UPDATE jobs SET status = 'skipped' WHERE id = 1");
+      expect(statsIndexes(db)).toEqual([]);
+      expect(migrate(db).map(m => m.name)).toEqual(["stats indexes"]);
+      expect(schemaVersion(db)).toBe(20);
+      expect(statsIndexes(db)).toEqual(STATS_INDEXES);
+      expect(db.query("SELECT job_id, to_status FROM status_changes").all()).toEqual([{ job_id: 1, to_status: "skipped" }]);
+      expect(shape(db)).toEqual(freshShape());
     });
   });
 

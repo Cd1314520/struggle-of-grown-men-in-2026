@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`schema migrations produces exactly the recorded schema 1`] = `
-"version 19
+"version 20
 
 CREATE TRIGGER jobs_blockers_forgotten AFTER DELETE ON jobs
 BEGIN
@@ -345,7 +345,11 @@ CREATE INDEX jobs_company ON jobs(company_key);
 
 CREATE INDEX jobs_dedupe ON jobs(dedupe_key);
 
+CREATE INDEX jobs_found_stats ON jobs(found_at, submitted_at, status, score, approved_by);
+
 CREATE INDEX jobs_status ON jobs(status);
+
+CREATE INDEX jobs_submitted ON jobs(submitted_at) WHERE submitted_at IS NOT NULL;
 
 CREATE INDEX outreach_leads_company ON outreach_leads(company_key);
 
@@ -366,5 +370,7 @@ CREATE INDEX referral_contacts_company ON referral_contacts(company_key);
 CREATE UNIQUE INDEX referral_imports_once ON referral_imports(fingerprint) WHERE kind = 'internscouter';
 
 CREATE INDEX status_changes_job ON status_changes(job_id, id);
+
+CREATE INDEX status_changes_to ON status_changes(to_status, at);
 "
 `;
