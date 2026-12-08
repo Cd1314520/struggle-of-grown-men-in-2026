@@ -54,6 +54,7 @@ describe("durable parking lifecycle", () => {
   it("applies to the most recently opened posting first", () => runScenarios(["freshest-first"]));
   it("spreads new applications to older postings over the day, but not one opened today", () => runScenarios(["paced"]));
   it("resumes the same draft after a capacity refusal, once the back-off ends", () => runScenarios(["capacity"]));
+  it("resumes a capacity hand-off at start that a thousand older ones waiting on the user sort before", () => runScenarios(["capacity-backlog"]));
   it("resumes a draft stopped by a usage limit on the fallback model at once, and waits when that runs out too", () => runScenarios(["usage-limit"]));
   it("logs a worker that ends without reporting as an unknown blocker, and requires a cause for a failure", () => runScenarios(["crash"]));
   it("rejects missing-tab inspection without leasing the slot and allows recovery", () => runScenarios(["manual-lost-tab"]));

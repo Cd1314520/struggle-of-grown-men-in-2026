@@ -2,11 +2,12 @@
 // new request from an employer becomes a step (steps.ts), and later mail moves those steps on.
 import { config } from "./config";
 import { applicationsAwaitingOutcome, kvGet, kvSet, logEvent, type Job } from "./db";
+import { takeMail } from "./fill-state";
 import * as gmail from "./gmail";
 import { confirmSubmittedByMail, readCheckpoint, unconfirmedSubmissions } from "./questions";
 import { arg, S, schema, type RunWorker } from "./worker";
 import { addStep, changeStep, getStep, openSteps, recordOutcome, STEP_KINDS, stepMs, type Step } from "./steps";
-import { gmailTools, render, workDir } from "./worker-tools";
+import { archiveMail, gmailTools, render, workDir } from "./worker-tools";
 
 const MAIL_STEP_STATES = ["done", "scheduled", "closed", "expired", "cancelled"] as const;
 const ENDINGS = ["offer", "rejected_by_company"] as const;
@@ -100,6 +101,7 @@ export async function trackMailbox(run: RunWorker) {
               requisitionId: arg.optStr(args, "requisition_id") ?? "",
             };
             confirmSubmittedByMail(id, receipt, note);
+            void archiveMail(takeMail(id), id, "track");
             unconfirmedIds.delete(id);
             logEvent("mail", `Receipt arrived: ${note}`, id, "track");
             return "Recorded as submitted.";
