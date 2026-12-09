@@ -107,13 +107,14 @@ function readTokenFile(): { token: Token; text: string } | null {
     }
   return { token, text };
 }
-const readToken = () => readTokenFile()?.token ?? null;
 
+// After 30 seconds without an answer from Google the request fails as any refresh that failed, and nothing is saved.
 async function tokenRequest(params: Record<string, string>) {
   const c = client();
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, ...params }),
+    signal: AbortSignal.timeout(30_000),
   });
   const body = (await res.json()) as Tokens;
   if (!res.ok) throw new Error(`Google token error: ${body.error_description ?? body.error}`);
@@ -143,29 +144,39 @@ export async function storeCode(code: string) {
   if (profile.emailAddress?.toLowerCase() !== mailbox.toLowerCase())
     throw new Error(`Signed in as ${profile.emailAddress ?? "?"}, not ${mailbox}. Nothing was stored.`);
   writeToken({ refresh: t.refresh_token, access: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000, address: profile.emailAddress });
+  unsaved = null;
   return profile.emailAddress;
 }
 
 // The token must belong to the mailbox RESEARCH_ACCOUNT_EMAIL names now: after the address changes, the old
 // token would read the old mailbox while the account tools use the new address.
+// A new access token the key cannot save just now is kept in this process's memory only, so a lasting key failure
+// does not refresh for every message read. It serves only the token file text it came from (a reconnect or a
+// removed file ends it), and only until a minute before it expires.
+let unsaved: { text: string; token: string; exp: number } | null = null;
 async function accessToken() {
   const mailbox = researchMailbox();
-  const t = readToken();
-  if (!t) throw new Error("The research mailbox is not connected: Chris must run `bun scripts/research-gmail-auth.ts` once.");
+  const file = readTokenFile();
+  if (!file) throw new Error("The research mailbox is not connected: Chris must run `bun scripts/research-gmail-auth.ts` once.");
+  const t = file.token;
   if (t.address?.toLowerCase() !== mailbox.toLowerCase())
     throw new Error(
       `The saved research Gmail token belongs to ${t.address ?? "an unknown address"}, not ${mailbox} (RESEARCH_ACCOUNT_EMAIL). Run \`bun scripts/research-gmail-auth.ts\` again to connect ${mailbox}.`,
     );
   if (t.access && t.exp && t.exp > Date.now()) return t.access;
+  if (unsaved?.text === file.text && unsaved.exp > Date.now()) return unsaved.token;
+  unsaved = null;
   const n = await tokenRequest({ refresh_token: t.refresh, grant_type: "refresh_token" });
   // Another process may have reconnected while the refresh was out: its token stays, and is read again.
-  // When the key cannot be read just now, the new access token is used without being saved.
+  // When the key cannot be read just now, the new access token is used without being saved, and kept in memory.
   const now = readTokenFile();
   if (now?.token.refresh !== t.refresh) return accessToken();
+  const exp = Date.now() + (n.expires_in - 60) * 1000;
   let saved: string | null;
   try {
-    saved = writeToken({ ...now.token, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 }, now.text);
+    saved = writeToken({ ...now.token, access: n.access_token, exp }, now.text);
   } catch {
+    unsaved = { text: now.text, token: n.access_token, exp };
     return n.access_token;
   }
   if (saved === null) return accessToken();

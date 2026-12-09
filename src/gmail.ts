@@ -101,11 +101,14 @@ function readToken(name: TokenKey): string | null {
   return stored;
 }
 
+// Google not answering must not hold the caller (an outreach send's claim) forever: after 30 seconds, like the
+// sends, the request fails as any refresh that failed, and nothing is stored.
 async function tokenRequest(params: Record<string, string>) {
   const c = client();
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, ...params }),
+    signal: AbortSignal.timeout(30_000),
   });
   const body = (await res.json()) as TokenResponse;
   if (!res.ok) throw new Error(`Google token error: ${body.error_description ?? body.error}`);
@@ -131,6 +134,7 @@ export async function exchangeCode(code: string, state: string | null) {
     storeToken("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
     kvSet("gmail.address", profile.emailAddress);
   })();
+  unsealed = null;
 }
 
 // A stored token that cannot be read (its key is missing or another one) is not connected, and says so in
@@ -161,22 +165,31 @@ function cachedAccess() {
   }
 }
 
+// A new access token the key cannot seal just now is kept in this process's memory only (never stored in the
+// clear), so a lasting key failure does not send every call back to Google. It serves only the refresh token it
+// came from, beside the stored access value it could not replace, and only until a minute before it expires.
+let unsealed: { refresh: string; stored: string | null; token: string; exp: number } | null = null;
+
 async function accessToken() {
   const cached = cachedAccess();
   if (cached && cached.exp > Date.now()) return cached.token;
   const refresh = readToken("gmail.refresh");
+  if (unsealed?.refresh === refresh && unsealed.stored === kvGet("gmail.access") && unsealed.exp > Date.now()) return unsealed.token;
+  unsealed = null;
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
   // A reconnect may have stored another mailbox's tokens while this refresh was out: its answer belongs to
   // the old one, so it is neither stored nor used, and the token is read again. When the key cannot be read just
-  // now, the new token is used without being cached.
+  // now, the new token is used without being stored, and kept in memory (unsealed).
   const current = db.transaction(() => {
     if (readToken("gmail.refresh") !== refresh) return false;
-    const access = JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 });
+    const exp = Date.now() + (t.expires_in - 60) * 1000;
+    const access = JSON.stringify({ token: t.access_token, exp });
     let sealed;
     try {
       sealed = encryptPassword(access, tokenKey());
     } catch {
+      unsealed = { refresh, stored: kvGet("gmail.access"), token: t.access_token, exp };
       return true;
     }
     kvSet("gmail.access", sealed);
