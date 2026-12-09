@@ -95,13 +95,13 @@ describe("questionnaire worker", () => {
     assert.equal(runs[0].name, "questionnaire");
     assert.equal(runs[0].browser, true);
     assert.equal(runs[0].cdpPort, 9);
-    assert.equal(runs[0].maxTime, "20m");
-    assert.match(runs[0].prompt, /time limit of 20 minutes/);
+    assert.equal(runs[0].maxTime, "40m");
+    assert.match(runs[0].prompt, /time limit of 40 minutes/);
     assert.match(runs[0].prompt, /forms\\.example\\/q/);
     `);
   });
 
-  it("a video or game test becomes an assessment step and is not retried", () => {
+  it("a video test becomes an assessment step and is not retried", () => {
     scenario(`
     job(1);
     const id = step(1);
@@ -112,7 +112,7 @@ describe("questionnaire worker", () => {
     assert.equal(s.state, "todo");
     assert.equal(steps.questionnairesDue(5).length, 0);
     const row = db.query("SELECT message FROM events WHERE job_id = 1 AND worker = 'questionnaire' ORDER BY id DESC").get();
-    assert.match(row.message, /^Video or game test, left for you: Survey$/);
+    assert.match(row.message, /^Video test, left for you: Survey$/);
     `);
   });
 

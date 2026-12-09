@@ -358,7 +358,7 @@ export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, n
       id,
     );
   else if (outcome === "skill_test")
-    // A video or game test: left for the candidate, and the tries are used up so the worker does not pick it up again.
+    // A video test: left for the candidate, and the tries are used up so the worker does not pick it up again.
     db.query("UPDATE application_steps SET kind = 'assessment', detail = ?, fill_tries = ?, updated_at = datetime('now') WHERE id = ?").run(
       note,
       QUESTIONNAIRE_MAX_TRIES,

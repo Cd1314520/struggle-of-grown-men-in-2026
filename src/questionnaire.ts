@@ -1,7 +1,7 @@
 // Questionnaires: after an application is sent, an employer may email a questionnaire to fill in
 // (screening questions, availability, work-style) or a test (coding, math, logic, timed aptitude). The track
 // agent records it as a step with its link; this worker opens the link in a borrowed fill browser, does it,
-// submits it and records the outcome on the step. Video and game-based tests are never done: they go back
+// submits it and records the outcome on the step. Video tests are never done: they go back
 // to the candidate.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +32,7 @@ import { archiveMail, gmailTools, humanizerRules, render, type ReadMail } from "
 
 export const PER_RUN = 2;
 // A run's time limit. The prompt tells the worker, so it does not open a timed test it cannot finish in it.
-const MAX_MINUTES = 20;
+const MAX_MINUTES = 40;
 const IN_PROCESS = ["submitted", "interview", "offer"];
 
 // Lends this worker a fill browser that no fill is using, and takes it back.
@@ -114,7 +114,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
         outcome: {
           type: "string",
           enum: [...QUESTIONNAIRE_OUTCOMES],
-          description: "done, skill_test (a video or game test, left for the candidate), needs_you or closed",
+          description: "done, skill_test (a video test, left for the candidate), needs_you or closed",
         },
         note: S.str("done: what the confirmation said. Otherwise: why, naming the question, test or page message"),
         answers: {
@@ -168,7 +168,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
         outcome === "done"
           ? `Questionnaire filled: ${step.title}`
           : outcome === "skill_test"
-            ? `Video or game test, left for you: ${step.title}`
+            ? `Video test, left for you: ${step.title}`
             : outcome === "needs_you"
               ? `Questionnaire needs you: ${step.title} (${note})`
               : `Questionnaire closed: ${step.title}`,

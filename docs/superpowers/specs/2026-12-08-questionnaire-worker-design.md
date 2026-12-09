@@ -22,16 +22,16 @@ that it is done. No review and no confirmation from him.
 | Coding tests (HackerRank, CodeSignal and similar) | Agent |
 | Math, logic and reasoning tests | Agent |
 | Timed aptitude or cognitive tests (the clock is part of the test) | Agent |
+| Game-based reasoning tests (Aon gridChallenge style) | Agent (since 2026-12-09, Chris's call; the agent can score poorly on real-time games) |
 | Video tests (recorded answers, HireVue style) | Chris |
-| Game-based tests (Pymetrics style) | Chris |
 
 Earlier the same day the scope was "questionnaire only"; every kind of skill test stayed with Chris.
-That is replaced by the table above. Video and game tests stay with Chris because they need his
-face, voice or real-time play.
+That is replaced by the table above. Video tests stay with Chris because they need his
+face and voice.
 
 ## Goals
 
-- Every open `questionnaire` or `assessment` step with a link that is not a video or game test gets
+- Every open `questionnaire` or `assessment` step with a link that is not a video test gets
   done and submitted by an agent, without Chris.
 - The step ends `done` with a note of what was answered (for a test: what was submitted and the
   result shown, if the site shows one), so the track agent then treats it as waiting on the employer
@@ -40,7 +40,7 @@ face, voice or real-time play.
 
 ## Non-goals
 
-- Video tests and game-based tests: the worker never does these (see Scope).
+- Video tests: the worker never does these (see Scope).
 - No UI for reviewing answers before submit (Chris: no review).
 - No change to the fill worker (`src/fill.ts`) or the application pipeline.
 
@@ -50,7 +50,7 @@ face, voice or real-time play.
   covers questionnaires. Right answers to test problems are worked out, not taken from the profile.)
 - Starting a timed test and abandoning it: the clock runs from the moment the test opens, so the
   worker only opens a timed test when it can finish it inside its own `maxTime`.
-- Doing a video or game test because it arrived under the word "questionnaire" or "assessment".
+- Doing a video test because it arrived under the word "questionnaire" or "assessment".
 - Breaking a rule the test page states for itself (for example "no outside tools", "no AI"): stop and
   finish `needs_you` quoting the rule. (Added by Claude; Chris can strike it.)
 - Using another employer's account, or registering a second account on a site that has one.
@@ -86,13 +86,13 @@ process (`submitted`, `interview`, `offer`), `due_at` not passed, and fewer than
 counted in a new column (schema migration adds `fill_tries INTEGER NOT NULL DEFAULT 0` and `fill_at
 TEXT` to `application_steps`), bumped before each run like `bumpBriefTries`.
 
-An `assessment` step that the worker handed back to Chris (video or game test, see `skill_test`
+An `assessment` step that the worker handed back to Chris (video test, see `skill_test`
 below) has `fill_tries` set to the maximum, so it is not picked up again.
 
 ### The run
 
 `run({ name: "questionnaire", browser: true, model: config.models.questionnaire ?? config.models.fill,
-maxTime: "20m", jobId, ... })` with a new prompt `prompts/questionnaire.md`. A step whose page is a
+maxTime: "40m", jobId, ... })` with a new prompt `prompts/questionnaire.md`. A step whose page is a
 timed test that cannot finish in `maxTime` is not started: `needs_you` with the time limit. The worker
 gets a browser the same way fill does (`browserSlot` / `rt.browser.prepareJobBrowser`), so it never
 drives a tab a fill worker is using.
@@ -109,7 +109,7 @@ bank (`answers.md`), the job's frozen resume, the humanizer rules (`humanizerRul
 - Coding, math, logic and aptitude tests: solve them. Work each problem out, check it (run the code
   in the test's own editor against its sample cases) and submit. The materials are not needed for
   the answers; use them only for fields about the candidate (name, email, school).
-- If the page is a video test (recorded answers) or a game-based test, or any part of it is one,
+- If the page is a video test (recorded answers), or any part of it is one,
   answer nothing and finish with outcome `skill_test`.
 - A rule on the page that forbids the way the agent works: stop, outcome `needs_you`.
 - Any SSN field: stop, outcome `needs_you`.
@@ -130,7 +130,7 @@ bank (`answers.md`), the job's frozen resume, the humanizer rules (`humanizerRul
 - `finish(outcome, note, answers?)`, called once:
   - `done`: step state `done`, `done_note` = note plus a compact list of question and answer
     pairs. Log event "Questionnaire filled: <title>".
-  - `skill_test`: now means only a video or game test left for Chris. Step `kind` changed to
+  - `skill_test`: now means only a video test left for Chris. Step `kind` changed to
     `assessment`, stays `todo`, `detail` gets the note, `fill_tries` set to the max. Log event. The
     worker does not retry it.
   - `needs_you`: step stays `todo`, `detail` gets the note (what is missing). Log event so Chris
