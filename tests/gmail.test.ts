@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { rejects } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -273,6 +274,101 @@ describe("reconnecting Gmail", () => {
       expect(kvGet("gmail.access")).toBe(expired);
     } finally {
       process.env["AUTO_APPLY_SECRET_KEY"] = key;
+    }
+  });
+
+  // While the key stays unreadable, the new access token is kept in memory only, so each call does not refresh
+  // again; it lasts until a minute before it expires, and gives way when the refresh token changes or goes.
+  it("keeps a new access token it cannot store in memory until it expires, and only for its refresh token", async () => {
+    connected();
+    kvSet("gmail.refresh", "memory-refresh");
+    const stale = JSON.stringify({ token: "stale-access", exp: Date.now() - 1000 });
+    kvSet("gmail.access", stale);
+    let refreshes = 0;
+    const bearers: (string | null)[] = [];
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token"))
+          return Promise.resolve(Response.json({ access_token: `access-${++refreshes}`, expires_in: 3600 }));
+        bearers.push(new Headers(init?.headers).get("authorization"));
+        return Promise.resolve(Response.json({ messages: [] }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    const now = Date.now;
+    let clock = now();
+    Date.now = () => clock;
+    process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+    try {
+      await search("from:someone");
+      await search("from:someone");
+      expect(bearers).toEqual(["Bearer access-1", "Bearer access-1"]);
+      expect(kvGet("gmail.access")).toBe(stale);
+      // A minute before it expires, it is fetched again.
+      clock += 3_540_000;
+      await search("from:someone");
+      expect(bearers.at(-1)).toBe("Bearer access-2");
+      // Another refresh token (a reconnect) does not use the one kept for the old token.
+      kvSet("gmail.refresh", "memory-refresh-2");
+      await search("from:someone");
+      expect(bearers.at(-1)).toBe("Bearer access-3");
+      // With the refresh token gone, Gmail is not connected, whatever is kept in memory.
+      kvDelete("gmail.refresh");
+      await rejects(search("from:someone"), /not connected/);
+      expect(refreshes).toBe(3);
+      expect(kvGet("gmail.access")).toBe(stale);
+    } finally {
+      Date.now = now;
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+    }
+  });
+
+  // Google not answering a refresh must not hold the caller (an outreach send's claim) forever: the request
+  // gives up after 30 seconds like a failed refresh, and nothing stored changes.
+  it("gives up on a token refresh Google never answers after 30 seconds, leaving the stored tokens as they were", async () => {
+    connected();
+    const stale = JSON.stringify({ token: "stale-access", exp: Date.now() - 1000 });
+    kvSet("gmail.access", stale);
+    const timers: { ms: number; fire: () => void }[] = [];
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      const c = new AbortController();
+      timers.push({
+        ms,
+        fire: () => {
+          c.abort(new DOMException("The operation timed out.", "TimeoutError"));
+        },
+      });
+      return c.signal;
+    });
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (!url.startsWith("https://oauth2.googleapis.com/token")) return Promise.resolve(Response.json({ messages: [] }));
+        const signal = init?.signal;
+        if (!signal) return Promise.reject(new Error("token request without a timeout"));
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(signal.reason as Error);
+          });
+        });
+      },
+      { preconnect: real.preconnect },
+    );
+    try {
+      const outcome = search("from:someone").then(
+        () => "answered",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+      for (let i = 0; i < 100 && !timers.length; i++) await Bun.sleep(1);
+      expect(timers.map(t => t.ms)).toEqual([30_000]);
+      timers[0]?.fire();
+      expect(await outcome).toMatch(/timed out/);
+      expect(token("gmail.refresh")).toBe("old-refresh");
+      expect(token("gmail.access")).toBe(stale);
+    } finally {
+      timeout.mockRestore();
     }
   });
 

@@ -732,6 +732,28 @@ describe("durable questions", () => {
   `);
   });
 
+  it("never takes an aggregator's number for the employer's requisition id when the link was added by hand", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    const ambiguous = id => { parkGate(id, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint); authorizeSubmit(id); setStatus(id, "needs_manual"); };
+    // A LinkedIn link added by hand: its source is not an aggregator's, but its numbers are still LinkedIn's.
+    job(1, "Acme, Inc.", "Software Engineer Intern");
+    db.run("UPDATE jobs SET url = 'https://www.linkedin.com/jobs/view/555', source = 'manual' WHERE id = 1");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/acme/jobs/100', 1, 'greenhouse', 'Austin, TX')");
+    ambiguous(1);
+    assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId: "REQ-555", jobTitle: "Software Engineer Intern" }, "Acme receipt"), /no recorded requisition id/);
+    assert.equal(getJob(1).status, "needs_manual");
+
+    // An aggregator's listing with a hand-added Indeed link folded in as its only other form.
+    job(2, "Beta Corp", "Hardware Intern");
+    db.run("UPDATE jobs SET url = 'https://remotive.com/remote-jobs/software-dev/hardware-intern-777', source = 'remotive' WHERE id = 2");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://uk.indeed.com/jobs/viewjob/4410', 2, 'manual', 'Austin, TX')");
+    ambiguous(2);
+    assert.throws(() => confirmSubmittedByMail(2, { messageId: "msg-2", requisitionId: "JR-4410", jobTitle: "Hardware Intern" }, "Beta receipt"), /no recorded requisition id/);
+    assert.equal(getJob(2).status, "needs_manual");
+  `);
+  });
+
   it("never takes a bare number earlier in a link's path, such as a year or a company number, for the employer's requisition id", () => {
     scenario(`
     const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});

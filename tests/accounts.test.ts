@@ -1,4 +1,4 @@
-import { describe, expect, it, setDefaultTimeout } from "bun:test";
+import { describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { rejects } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -1196,6 +1196,117 @@ describe("research mailbox token", () => {
     } finally {
       globalThis.fetch = real;
       process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
+      rmSync(clientFile, { force: true });
+    }
+  });
+
+  // While the key stays unreadable, the new access token is kept in memory only, so reading mail message by
+  // message does not refresh each time; it lasts until a minute before it expires, and gives way to a reconnect.
+  it("keeps a new research access token it cannot save in memory until it expires, and only for the file it came from", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const clientFile = join(process.env["AUTO_APPLY_PROFILE"] ?? "", "gmail-client.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    const real = globalThis.fetch;
+    const now = Date.now;
+    let clock = now();
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "research@example.com";
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    let refreshes = 0;
+    const bearers: (string | null)[] = [];
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token"))
+          return Promise.resolve(Response.json({ access_token: `memory-${++refreshes}`, expires_in: 3600 }));
+        bearers.push(new Headers(init?.headers).get("authorization"));
+        return Promise.resolve(Response.json({ messages: [] }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const refreshOnly = JSON.stringify({ refresh: "memory-refresh-1", address: "research@example.com" });
+    try {
+      writeFileSync(tokenFile, refreshOnly);
+      process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+      Date.now = () => clock;
+      await research.searchPage("from:x");
+      await research.searchPage("from:x");
+      expect(bearers).toEqual(["Bearer memory-1", "Bearer memory-1"]);
+      expect(readFileSync(tokenFile, "utf8")).toBe(refreshOnly);
+      // A minute before it expires, it is fetched again.
+      clock += 3_540_000;
+      await research.searchPage("from:x");
+      expect(bearers.at(-1)).toBe("Bearer memory-2");
+      // A reconnect wrote another token: the one kept for the old file is not used.
+      writeFileSync(tokenFile, JSON.stringify({ refresh: "memory-refresh-2", address: "research@example.com" }));
+      await research.searchPage("from:x");
+      expect(bearers.at(-1)).toBe("Bearer memory-3");
+      // With the token file gone, the mailbox is not connected, whatever is kept in memory.
+      rmSync(tokenFile, { force: true });
+      await rejects(research.searchPage("from:x"), /not connected/);
+      expect(refreshes).toBe(3);
+    } finally {
+      Date.now = now;
+      globalThis.fetch = real;
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
+      else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
+      rmSync(tokenFile, { force: true });
+      rmSync(clientFile, { force: true });
+    }
+  });
+
+  // Google not answering a refresh gives up after 30 seconds like a failed refresh, and the file stays as it was.
+  it("gives up on a research token refresh Google never answers after 30 seconds, leaving the token file as it was", async () => {
+    const tokenFile = join(process.env["AUTO_APPLY_DATA"] ?? "", "research-gmail-token.json");
+    const clientFile = join(process.env["AUTO_APPLY_PROFILE"] ?? "", "gmail-client.json");
+    const saved = process.env["RESEARCH_ACCOUNT_EMAIL"];
+    const real = globalThis.fetch;
+    process.env["RESEARCH_ACCOUNT_EMAIL"] = "research@example.com";
+    writeFileSync(clientFile, JSON.stringify({ installed: { client_id: "c", client_secret: "s" } }));
+    const timers: { ms: number; fire: () => void }[] = [];
+    const timeout = spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
+      const c = new AbortController();
+      timers.push({
+        ms,
+        fire: () => {
+          c.abort(new DOMException("The operation timed out.", "TimeoutError"));
+        },
+      });
+      return c.signal;
+    });
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (!url.startsWith("https://oauth2.googleapis.com/token")) return Promise.resolve(Response.json({ messages: [] }));
+        const signal = init?.signal;
+        if (!signal) return Promise.reject(new Error("token request without a timeout"));
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            reject(signal.reason as Error);
+          });
+        });
+      },
+      { preconnect: real.preconnect },
+    );
+    try {
+      writeFileSync(tokenFile, JSON.stringify({ refresh: encryptPassword("timeout-refresh"), address: "research@example.com" }));
+      const before = readFileSync(tokenFile, "utf8");
+      const outcome = research.searchPage("from:x").then(
+        () => "answered",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+      for (let i = 0; i < 100 && !timers.length; i++) await Bun.sleep(1);
+      expect(timers.map(t => t.ms)).toEqual([30_000]);
+      timers[0]?.fire();
+      expect(await outcome).toMatch(/timed out/);
+      expect(readFileSync(tokenFile, "utf8")).toBe(before);
+    } finally {
+      timeout.mockRestore();
+      globalThis.fetch = real;
       if (saved === undefined) delete process.env["RESEARCH_ACCOUNT_EMAIL"];
       else process.env["RESEARCH_ACCOUNT_EMAIL"] = saved;
       rmSync(tokenFile, { force: true });
