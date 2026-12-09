@@ -74,6 +74,8 @@ export function changePerson(
     if (b["unsure"] === "sent") {
       store.setStage(id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(claim.at)));
       if (!claim.followUp) unsure.markSentByHand(id, claim.at);
+      // Still a guess on its day if it was one when claimed, though the address was checked since.
+      if (claim.guess) unsure.countGuess(id, dayIn(outreachTimeZone(), new Date(claim.at)));
     }
   }
   // The owner is copying the email to send it by hand: the app keeps off it for a while.

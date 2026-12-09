@@ -882,6 +882,20 @@ describe("outreach auto-send: unsure first emails", () => {
     expect(s.person(next.id)?.stage).toBe("sent");
   });
 
+  it("keeps a guessed first email's guess for the day after the owner checks its address and then confirms it was sent", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 1 };
+    const s = store();
+    const [first, next] = [seed(s, "guess"), seed(s, "guess")];
+    const { d, calls } = deps(s, timeout);
+    await sendNext(s, NOW, d);
+    s.promote(first.id);
+    expect(changePerson(first.id, { unsure: "sent" }, s, at(1), unsureSends(s.db, "first"))).toBeNull();
+    d.send = ok;
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(next.id)?.stage).toBe("drafted");
+    expect(calls.length).toBe(1);
+  });
+
   // A timed-out send whose unsure and refused marks were written, and whose claim could not be closed.
   function stuck(s: ReturnType<typeof store>) {
     const base = deps(s, timeout);
@@ -948,6 +962,37 @@ describe("outreach auto-send: unsure first emails", () => {
     expect(calls.length).toBe(1);
   });
 
+  it("records a found unsure email all at once, so a failed clear holds its follow-up until it is redone", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d, calls, state } = stuck(s);
+    await sendNext(s, NOW, d).catch(() => null);
+    state.failing = false;
+    state.found = { threadId: "t9", messageId: "<found@mail.gmail.com>" };
+    const real = d.unsure;
+    d.unsure = {
+      ...d.unsure,
+      drop: () => {
+        throw new Error("database is locked");
+      },
+    };
+    await sendNext(s, at(1), d);
+    // Refused was cleared before the unsure mark failed: both stand again, and nothing was recorded.
+    expect(d.claims.open().length).toBe(1);
+    expect(d.refused.has(person.id)).toBe(true);
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    expect(d.sent.get(person.id)).toBeNull();
+    // The next search times out: the claim only closes, and it still waits for the owner.
+    d.unsure = real;
+    state.found = null;
+    await sendNext(s, at(2), d);
+    expect(d.claims.open()).toEqual([]);
+    expect(d.unsure.get(person.id)).not.toBeNull();
+    s.setFollowUp(person.id, "Hi Sam,\nfollowing up.\nChris");
+    await sendNext(s, new Date("2026-11-25T18:00:00Z"), d);
+    expect(calls.length).toBe(1);
+  });
+
   it("only closes the claim of an unsure email not found in Sent, keeping it unsure", async () => {
     const s = store();
     const person = seed(s);
@@ -1002,6 +1047,37 @@ describe("outreach auto-send: no access token", () => {
     await sendNext(s, at(1), d);
     expect(s.person(person.id)?.stage).toBe("sent");
     expect(calls.length).toBe(2);
+  });
+
+  it("tries an email again when closing its claim failed after no access token could be had", async () => {
+    const s = store();
+    const person = seed(s);
+    let send: SendDeps["send"] = () => Promise.reject(new GmailSendError("Google token error: timed out", false, true));
+    const base = deps(s, m => send(m));
+    let failing = true;
+    const d: SendDeps = {
+      ...base.d,
+      claims: {
+        ...base.d.claims,
+        drop: (...a) => {
+          if (failing) throw new Error("database is locked");
+          base.d.claims.drop(...a);
+        },
+      },
+    };
+    await sendNext(s, NOW, d).catch(() => null);
+    expect(d.claims.open().length).toBe(1);
+    failing = false;
+    send = ok;
+    // Closed as a send that never went out: not refused, not unsure, and tried again SEND_GAP_MS on.
+    expect(await sendNext(s, new Date(NOW.getTime() + 5 * 60_000), d)).toBeNull();
+    expect(d.claims.open()).toEqual([]);
+    expect(d.refused.has(person.id)).toBe(false);
+    expect(d.unsure.get(person.id)).toBeNull();
+    expect(base.calls.length).toBe(1);
+    await sendNext(s, at(1), d);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(base.calls.length).toBe(2);
   });
 
   it("still never tries again an email Gmail refused after the request went out", async () => {
