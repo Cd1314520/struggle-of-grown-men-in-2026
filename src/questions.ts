@@ -853,8 +853,9 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
 const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
 // Whether an employer's listing URL names this requisition id: a whole path segment, or part of one after
 // an underscore ("/jobs/REQ-100", "/Hardware-Intern_R12345"), or an id parameter ("?gh_jid=100"). The last
-// segment and id parameters may also give it without its letter prefix ("/jobs/100" for "REQ-100"). Other
-// digits in the URL, such as a year in its path or a tracking number in its query, never count.
+// segment and id parameters may also give it without its letter prefix ("/jobs/100" for "REQ-100"). An id
+// of digits alone counts only there too. Other digits in the URL, such as a year or a company number earlier
+// in its path or a tracking number in its query, never count.
 function urlNamesRequisition(url: string, reqId: string) {
   const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   const id = compact(reqId);
@@ -875,9 +876,9 @@ function urlNamesRequisition(url: string, reqId: string) {
         return s;
       }
     });
-  const pieces = segments.flatMap(s => [s, ...s.split("_")]).map(compact);
-  const exact = [...parsed.searchParams].filter(([name]) => ID_PARAMS.test(name)).map(([, value]) => compact(value));
   const last = segments.at(-1);
+  const pieces = (/[a-z]/.test(id) ? segments : segments.slice(-1)).flatMap(s => [s, ...s.split("_")]).map(compact);
+  const exact = [...parsed.searchParams].filter(([name]) => ID_PARAMS.test(name)).map(([, value]) => compact(value));
   const number = /^[a-z]+(\d{3,})$/.exec(id)?.[1];
   const bare = [...exact, ...(last === undefined ? [] : [compact(last)])];
   return pieces.includes(id) || exact.includes(id) || (number !== undefined && bare.includes(number));

@@ -732,6 +732,23 @@ describe("durable questions", () => {
   `);
   });
 
+  it("never takes a bare number earlier in a link's path, such as a year or a company number, for the employer's requisition id", () => {
+    scenario(`
+    const { confirmSubmittedByMail } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
+    job(1, "Beta Corp", "Hardware Intern");
+    db.run("UPDATE jobs SET url = 'https://careers.beta.example/2027/org/31/jobs/Hardware-Intern_4410', source = 'greenhouse' WHERE id = 1");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://www.linkedin.com/jobs/view/777', 1, 'linkedin', 'Austin, TX')");
+    parkGate(1, { kind: "submission_ambiguous", text: "No confirmation shown" }, checkpoint);
+    authorizeSubmit(1);
+    setStatus(1, "needs_manual");
+    for (const requisitionId of ["2027", "31"])
+      assert.throws(() => confirmSubmittedByMail(1, { messageId: "msg-2", requisitionId, jobTitle: "Hardware Intern" }, "Beta receipt"), /no recorded requisition id/);
+    assert.equal(getJob(1).status, "needs_manual");
+    confirmSubmittedByMail(1, { messageId: "msg-3", requisitionId: "4410", jobTitle: "Hardware Intern" }, "Beta receipt");
+    assert.equal(getJob(1).status, "submitted");
+  `);
+  });
+
   it("never requeues or settles an unclear submission on evidence matched by title alone when the company has a same-titled posting", () => {
     scenario(`
     job(1, "Acme, Inc.", "Software Engineer Intern");
