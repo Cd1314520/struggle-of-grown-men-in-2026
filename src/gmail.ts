@@ -168,10 +168,18 @@ async function accessToken() {
   if (!refresh) throw new Error("Gmail is not connected; connect it in the app's Settings tab");
   const t = await tokenRequest({ refresh_token: refresh, grant_type: "refresh_token" });
   // A reconnect may have stored another mailbox's tokens while this refresh was out: its answer belongs to
-  // the old one, so it is neither stored nor used, and the token is read again.
+  // the old one, so it is neither stored nor used, and the token is read again. When the key cannot be read just
+  // now, the new token is used without being cached.
   const current = db.transaction(() => {
     if (readToken("gmail.refresh") !== refresh) return false;
-    storeToken("gmail.access", JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 }));
+    const access = JSON.stringify({ token: t.access_token, exp: Date.now() + (t.expires_in - 60) * 1000 });
+    let sealed;
+    try {
+      sealed = encryptPassword(access, tokenKey());
+    } catch {
+      return true;
+    }
+    kvSet("gmail.access", sealed);
     return true;
   })();
   if (!current) return accessToken();

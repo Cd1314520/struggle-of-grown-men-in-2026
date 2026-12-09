@@ -56,43 +56,58 @@ function open(value: string) {
   }
 }
 // Written to a file of its own beside the old one, then renamed over it: a write that stops halfway (a full
-// disk, the process ending) leaves the old file whole. `write` is replaceable for the tests.
+// disk, the process ending) leaves the old file whole. With `expected` (the file's text, or null for no file),
+// the draft replaces the file only while it still holds that text, so a token another process saved meanwhile
+// (a reconnect) stays; the answer says whether it was replaced. `write` is replaceable for the tests.
 export function replaceFile(
   path: string,
   text: string,
   write = (draft: string, body: string) => {
     writeFileSync(draft, body, { mode: 0o600, flag: "wx" });
   },
+  expected?: string | null,
 ) {
   const draft = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     write(draft, text);
+    if (expected !== undefined && (existsSync(path) ? readFileSync(path, "utf8") : null) !== expected) return false;
     renameSync(draft, path);
+    return true;
   } finally {
     rmSync(draft, { force: true });
   }
 }
-const writeToken = (t: Token) => {
+const writeToken = (t: Token, expected?: string | null) => {
   const key = tokenKey();
   const sealed = { ...t, refresh: encryptPassword(t.refresh, key), ...(t.access ? { access: encryptPassword(t.access, key) } : {}) };
-  replaceFile(TOKEN_FILE, JSON.stringify(sealed));
+  const text = JSON.stringify(sealed);
+  return replaceFile(TOKEN_FILE, text, undefined, expected) ? text : null;
 };
 const fileText = () => (existsSync(TOKEN_FILE) ? readFileSync(TOKEN_FILE, "utf8") : null);
 // A plain file from an earlier version is encrypted in place, unless another process changed it since it was
 // read (a reconnect) or the key cannot be read just now: the plain token is used, and encrypted on a later read.
-function readToken(): Token | null {
+// An access token the key cannot open is only a cache: it is dropped, and the refresh token gets a new one.
+function readTokenFile(): { token: Token; text: string } | null {
   const text = fileText();
   if (text === null) return null;
   const stored = JSON.parse(text) as Token;
-  const token = { ...stored, refresh: open(stored.refresh), ...(stored.access ? { access: open(stored.access) } : {}) };
+  let access: string | undefined;
+  try {
+    access = stored.access ? open(stored.access) : undefined;
+  } catch {
+    // fetched again with the refresh token
+  }
+  const { access: _sealed, ...rest } = stored;
+  const token: Token = { ...rest, refresh: open(stored.refresh), ...(access === undefined ? {} : { access }) };
   if (!isEncrypted(stored.refresh) || (stored.access && !isEncrypted(stored.access)))
     try {
-      if (fileText() === text) writeToken(token);
+      return { token, text: writeToken(token, text) ?? text };
     } catch {
       // left in the clear for now
     }
-  return token;
+  return { token, text };
 }
+const readToken = () => readTokenFile()?.token ?? null;
 
 async function tokenRequest(params: Record<string, string>) {
   const c = client();
@@ -144,9 +159,16 @@ async function accessToken() {
   if (t.access && t.exp && t.exp > Date.now()) return t.access;
   const n = await tokenRequest({ refresh_token: t.refresh, grant_type: "refresh_token" });
   // Another process may have reconnected while the refresh was out: its token stays, and is read again.
-  const now = readToken();
-  if (now?.refresh !== t.refresh) return accessToken();
-  writeToken({ ...now, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 });
+  // When the key cannot be read just now, the new access token is used without being saved.
+  const now = readTokenFile();
+  if (now?.token.refresh !== t.refresh) return accessToken();
+  let saved: string | null;
+  try {
+    saved = writeToken({ ...now.token, access: n.access_token, exp: Date.now() + (n.expires_in - 60) * 1000 }, now.text);
+  } catch {
+    return n.access_token;
+  }
+  if (saved === null) return accessToken();
   return n.access_token;
 }
 
