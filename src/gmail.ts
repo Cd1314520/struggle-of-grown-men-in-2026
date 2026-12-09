@@ -261,14 +261,19 @@ export async function archive(id: string) {
 }
 
 // Digest-only sending: recipient is resolved from the OAuth identity, never from worker input.
+// `retry`: the email was never handed to Gmail, because no access token could be had (Google's token
+// endpoint failed or timed out), so it may be tried again later.
 export class GmailSendError extends Error {
   constructor(
     message: string,
     readonly ambiguous: boolean,
+    readonly retry = false,
   ) {
     super(message);
   }
 }
+// Getting an access token failed: thrown before any request that uses it.
+class AccessTokenError extends Error {}
 
 const mailboxAddress = (value: string) => {
   const address = value.trim().toLowerCase();
@@ -284,7 +289,9 @@ async function verifiedSelfIdentity(): Promise<{ recipient: string; token: strin
   if (connected !== expected) throw new Error("Connected Gmail identity does not match the configured mailbox");
   // Keep this credential snapshot through all subsequent requests. OAuth callbacks can replace
   // the cache while profile verification is pending; rereading it would authorize another mailbox.
-  const token = await accessToken();
+  const token = await accessToken().catch((error: unknown) => {
+    throw new AccessTokenError(error instanceof Error ? error.message : String(error));
+  });
   const profile = (await call("/profile", { signal: AbortSignal.timeout(30_000) }, token)) as { emailAddress?: unknown };
   if (typeof profile.emailAddress !== "string" || mailboxAddress(profile.emailAddress) !== expected)
     throw new Error("Authenticated Gmail identity does not match the digest mailbox");
@@ -391,7 +398,7 @@ export async function sendOutreach(m: {
       "utf8",
     ).toString("base64url");
   } catch (error) {
-    throw new GmailSendError(error instanceof Error ? error.message : "Gmail send preflight failed", false);
+    throw new GmailSendError(error instanceof Error ? error.message : "Gmail send preflight failed", false, error instanceof AccessTokenError);
   }
   let sent: { id: string; threadId: string };
   try {

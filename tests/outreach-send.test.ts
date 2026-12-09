@@ -866,6 +866,22 @@ describe("outreach auto-send: unsure first emails", () => {
     expect(s.person(next.id)?.stage).toBe("sent");
   });
 
+  it("counts an unsure first email to a guessed address as a guess even after the owner checks the address", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 1 };
+    const s = store();
+    const [first, next] = [seed(s, "guess"), seed(s, "guess")];
+    const { d } = deps(s, timeout);
+    await sendNext(s, NOW, d);
+    // Checked while it waits for the owner: it was still a guess when it was claimed.
+    s.promote(first.id);
+    d.send = ok;
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(next.id)?.stage).toBe("drafted");
+    expect(changePerson(first.id, { unsure: "not_sent" }, s, at(1), unsureSends(s.db, "first"))).toBeNull();
+    await sendNext(s, at(3), d);
+    expect(s.person(next.id)?.stage).toBe("sent");
+  });
+
   // A timed-out send whose unsure and refused marks were written, and whose claim could not be closed.
   function stuck(s: ReturnType<typeof store>) {
     const base = deps(s, timeout);
@@ -903,6 +919,35 @@ describe("outreach auto-send: unsure first emails", () => {
     expect(calls.length).toBe(1);
   });
 
+  it("clears an unsure email's marks on a later call when clearing them failed partway", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d, calls, state } = stuck(s);
+    await sendNext(s, NOW, d).catch(() => null);
+    state.failing = false;
+    state.found = { threadId: "t9", messageId: "<found@mail.gmail.com>" };
+    const real = d.refused;
+    let failing = true;
+    d.refused = {
+      ...d.refused,
+      drop: id => {
+        if (failing) {
+          failing = false;
+          throw new Error("database is locked");
+        }
+        real.drop(id);
+      },
+    };
+    await sendNext(s, at(1), d);
+    expect(d.claims.open().length).toBe(1);
+    await sendNext(s, at(2), d);
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(d.unsure.get(person.id)).toBeNull();
+    expect(d.refused.has(person.id)).toBe(false);
+    expect(calls.length).toBe(1);
+  });
+
   it("only closes the claim of an unsure email not found in Sent, keeping it unsure", async () => {
     const s = store();
     const person = seed(s);
@@ -936,5 +981,34 @@ describe("outreach auto-send: unsure first emails", () => {
       await sendNext(s, at(4), d);
       expect(calls.length).toBe(1);
     }
+  });
+});
+
+describe("outreach auto-send: no access token", () => {
+  it("tries an email again later when no access token could be had, still SEND_GAP_MS apart", async () => {
+    const s = store();
+    const person = seed(s);
+    let send: SendDeps["send"] = () => Promise.reject(new GmailSendError("Google token error: timed out", false, true));
+    const { d, calls, refused } = deps(s, m => send(m));
+    expect(await sendNext(s, NOW, d)).toContain("trying again later");
+    expect(refused.has(person.id)).toBe(false);
+    expect(d.unsure.get(person.id)).toBeNull();
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    // Google still failing does not send the loop round faster than one try every SEND_GAP_MS.
+    expect(await sendNext(s, new Date(NOW.getTime() + 5 * 60_000), d)).toBeNull();
+    expect(calls.length).toBe(1);
+    send = ok;
+    await sendNext(s, at(1), d);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(calls.length).toBe(2);
+  });
+
+  it("still never tries again an email Gmail refused after the request went out", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d } = deps(s, () => Promise.reject(new GmailSendError("Gmail send rejected (400)", false)));
+    expect(await sendNext(s, NOW, d)).toContain("left for you on the page");
+    expect(d.refused.has(person.id)).toBe(true);
   });
 });

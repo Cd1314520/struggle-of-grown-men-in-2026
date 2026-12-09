@@ -39,6 +39,9 @@ export interface SendClaim {
   subject: string;
   followUp: boolean;
   delivery: string; // in the email's headers, so the Sent folder can be searched for this very email
+  // A first email to a guessed address the owner had not checked when it was claimed: an unsure one holds
+  // one of the day's guesses even if the address is checked meanwhile. Claims from before this have none.
+  guess?: boolean;
   // Set when Gmail took the email but the database could not record it: the claim stays open until it is.
   sent?: SentRecord;
 }
@@ -301,7 +304,7 @@ export function nextToSend(
     const u = !p.sent_on && deps.unsure.get(p.id);
     return !!u && !u.followUp && dayIn(tz, new Date(u.at)) === today;
   });
-  const maybeGuesses = maybe.filter(p => p.email_source === "guess" && p.promoted !== 1).length;
+  const maybeGuesses = maybe.filter(p => deps.unsure.get(p.id)?.guess ?? (p.email_source === "guess" && p.promoted !== 1)).length;
   const guesses = guessing ? Math.max(0, guessesLeft(people, now, deps) - maybeGuesses) : 0;
   // Drafts it may not send are left out before the day's places are counted out, so they hold none; an
   // email that did go out today, by hand or not, still takes its place.
@@ -353,10 +356,11 @@ async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): 
       try {
         if (!claim.followUp) deps.sent.set(person.id, { ...sent, at });
         store.setStage(person.id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(at)));
-        // Found, so no longer unsure, and the follow-up may go out.
+        // Found, so no longer unsure, and the follow-up may go out. Refused is cleared first: while the
+        // unsure mark stands, a later call still knows this claim as marked and clears what is left.
         if (marked) {
-          deps.unsure.drop(person.id);
           deps.refused.drop(person.id);
+          deps.unsure.drop(person.id);
         }
       } catch (error) {
         // Left open, to record on a later call.
@@ -415,6 +419,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
     subject,
     followUp,
     delivery: `outreach-${crypto.randomUUID()}`,
+    ...(followUp ? {} : { guess: person.email_source === "guess" && person.promoted !== 1 }),
   };
   inFlight.add(claim.delivery);
   if (!deps.claims.take(claim)) {
@@ -466,6 +471,15 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       deps.unsure.add(person.id, claim);
       recorded = true;
       const what = `Outreach: the ${followUp ? "follow-up" : "first email"} to ${who} may not have gone out (${error.message}); it is not sent again: check Gmail's Sent folder and confirm on the page`;
+      logEvent("error", what);
+      return what;
+    }
+    if (error instanceof gmail.GmailSendError && error.retry) {
+      // No access token, so the email was never handed to Gmail: not refused, and tried again on a later
+      // call. The claim closes as a send that ended now, so a Google that keeps failing is tried no more
+      // often than one email every SEND_GAP_MS, and nothing went out to count against the day's places.
+      recorded = true;
+      const what = `Outreach: could not send to ${who} (${error.message}); nothing went out, trying again later`;
       logEvent("error", what);
       return what;
     }

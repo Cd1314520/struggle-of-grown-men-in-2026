@@ -751,6 +751,14 @@ describe("durable questions", () => {
     ambiguous(2);
     assert.throws(() => confirmSubmittedByMail(2, { messageId: "msg-2", requisitionId: "JR-4410", jobTitle: "Hardware Intern" }, "Beta receipt"), /no recorded requisition id/);
     assert.equal(getJob(2).status, "needs_manual");
+
+    // A LinkedIn link whose host ends in a dot, or is in capitals, is still LinkedIn's.
+    job(3, "Gamma LLC", "Firmware Intern");
+    db.run("UPDATE jobs SET url = 'https://www.LinkedIn.com./jobs/view/123456', source = 'manual' WHERE id = 3");
+    db.run("INSERT INTO job_sources (url, job_id, source, location) VALUES ('https://boards.example/gamma/jobs/100', 3, 'greenhouse', 'Austin, TX')");
+    ambiguous(3);
+    assert.throws(() => confirmSubmittedByMail(3, { messageId: "msg-3", requisitionId: "R123456", jobTitle: "Firmware Intern" }, "Gamma receipt"), /no recorded requisition id/);
+    assert.equal(getJob(3).status, "needs_manual");
   `);
   });
 

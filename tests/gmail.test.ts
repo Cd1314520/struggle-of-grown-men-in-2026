@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
-import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, gmailStatus, search } from "../src/gmail";
+import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, GmailSendError, gmailStatus, search, sendOutreach } from "../src/gmail";
 
 // A stored Gmail token as it reads once decrypted (tokens saved before encryption are plain).
 const token = (key: string) => {
@@ -370,6 +370,41 @@ describe("reconnecting Gmail", () => {
     } finally {
       timeout.mockRestore();
     }
+  });
+
+  // An outreach email that never got an access token was never handed to Gmail: it says it may be tried
+  // again, unlike a send whose request went out.
+  it("marks an outreach send that failed on its access token as not sent and safe to try again", async () => {
+    connected();
+    kvSet("gmail.access", JSON.stringify({ token: "stale-access", exp: Date.now() - 1000 }));
+    const posted: string[] = [];
+    let tokenFails = true;
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.startsWith("https://oauth2.googleapis.com/token"))
+          return tokenFails
+            ? Promise.resolve(Response.json({ error: "temporarily_unavailable" }, { status: 503 }))
+            : Promise.resolve(Response.json({ access_token: "new-access", expires_in: 3600 }));
+        if (url.endsWith("/profile")) return Promise.resolve(Response.json({ emailAddress: "owner@example.com" }));
+        posted.push(url);
+        return Promise.resolve(Response.json({ error: { message: "bad request" } }, { status: 400 }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const outcome = async () => {
+      try {
+        await sendOutreach({ to: "sam@example.com", subject: "Hi", text: "Hello" });
+        return null;
+      } catch (error) {
+        return error instanceof GmailSendError ? { ambiguous: error.ambiguous, retry: error.retry } : String(error);
+      }
+    };
+    expect(await outcome()).toEqual({ ambiguous: false, retry: true });
+    expect(posted).toEqual([]);
+    tokenFails = false;
+    expect(await outcome()).toEqual({ ambiguous: false, retry: false });
+    expect(posted.length).toBe(1);
   });
 
   // A cached access token the key cannot open, beside a plain refresh token: Gmail shows connected, and the

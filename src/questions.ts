@@ -868,7 +868,8 @@ function urlNamesRequisition(url: string, reqId: string) {
   } catch {
     return false;
   }
-  const host = parsed.hostname.toLowerCase();
+  // A host may end in a dot ("www.linkedin.com.") and still be the same one.
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   if (AGGREGATOR_HOSTS.some(d => host === d || host.endsWith(`.${d}`))) return false;
   const segments = parsed.pathname
     .split("/")
