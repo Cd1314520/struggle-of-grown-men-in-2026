@@ -817,3 +817,124 @@ describe("outreach auto-send", () => {
     expect(s.person(guess.id)?.stage).toBe("sent");
   });
 });
+
+describe("outreach auto-send: unsure first emails", () => {
+  const timeout: SendDeps["send"] = () => Promise.reject(new GmailSendError("timeout", true));
+
+  it("counts an unsure first email against the day's places until the owner says it was not sent", async () => {
+    config.outreach = { ...config.outreach, perDay: 1 };
+    const s = store();
+    const [first, next] = [seed(s), seed(s)];
+    const { d, calls } = deps(s, timeout);
+    expect(await sendNext(s, NOW, d)).toContain("may not have gone out");
+    d.send = ok;
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(next.id)?.stage).toBe("drafted");
+    // Not sent: its place is free again, and it is still never sent again on its own.
+    expect(changePerson(first.id, { unsure: "not_sent" }, s, at(1), unsureSends(s.db, "first"))).toBeNull();
+    await sendNext(s, at(3), d);
+    expect(s.person(next.id)?.stage).toBe("sent");
+    expect(s.person(first.id)?.stage).toBe("drafted");
+    expect(calls.map(c => c.to)).toEqual([first.email]);
+  });
+
+  it("counts an unsure first email once after the owner confirms it was sent", async () => {
+    config.outreach = { ...config.outreach, perDay: 2 };
+    const s = store();
+    const [first, second, third] = [seed(s), seed(s), seed(s)];
+    const { d } = deps(s, timeout);
+    await sendNext(s, NOW, d);
+    expect(changePerson(first.id, { unsure: "sent" }, s, NOW, unsureSends(s.db, "first"))).toBeNull();
+    d.send = ok;
+    await sendNext(s, at(1), d);
+    expect(s.person(second.id)?.stage).toBe("sent");
+    expect(await sendNext(s, at(2), d)).toBeNull();
+    expect(s.person(third.id)?.stage).toBe("drafted");
+  });
+
+  it("counts an unsure first email to a guessed address against the day's guesses", async () => {
+    config.outreach = { ...config.outreach, guessedPerDay: 1 };
+    const s = store();
+    const [first, next] = [seed(s, "guess"), seed(s, "guess")];
+    const { d } = deps(s, timeout);
+    await sendNext(s, NOW, d);
+    d.send = ok;
+    expect(await sendNext(s, at(1), d)).toBeNull();
+    expect(s.person(next.id)?.stage).toBe("drafted");
+    expect(changePerson(first.id, { unsure: "not_sent" }, s, at(1), unsureSends(s.db, "first"))).toBeNull();
+    await sendNext(s, at(3), d);
+    expect(s.person(next.id)?.stage).toBe("sent");
+  });
+
+  // A timed-out send whose unsure and refused marks were written, and whose claim could not be closed.
+  function stuck(s: ReturnType<typeof store>) {
+    const base = deps(s, timeout);
+    const state = { failing: true, found: null as { threadId: string; messageId: string } | null };
+    const d: SendDeps = {
+      ...base.d,
+      claims: {
+        ...base.d.claims,
+        drop: (...a) => {
+          if (state.failing) throw new Error("database is locked");
+          base.d.claims.drop(...a);
+        },
+      },
+      findSent: () => Promise.resolve(state.found),
+    };
+    return { d, calls: base.calls, state };
+  }
+
+  it("records an unsure email found in Sent after its claim could not be closed, and clears its marks", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d, calls, state } = stuck(s);
+    await sendNext(s, NOW, d).catch(() => null);
+    expect(d.unsure.get(person.id)).not.toBeNull();
+    expect(d.claims.open().length).toBe(1);
+    state.failing = false;
+    state.found = { threadId: "t9", messageId: "<found@mail.gmail.com>" };
+    await sendNext(s, at(1), d);
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(d.sent.get(person.id)?.threadId).toBe("t9");
+    expect(d.unsure.get(person.id)).toBeNull();
+    expect(d.refused.has(person.id)).toBe(false);
+    await sendNext(s, at(3), d);
+    expect(calls.length).toBe(1);
+  });
+
+  it("only closes the claim of an unsure email not found in Sent, keeping it unsure", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d, calls, state } = stuck(s);
+    await sendNext(s, NOW, d).catch(() => null);
+    const marked = d.unsure.get(person.id);
+    state.failing = false;
+    await sendNext(s, at(1), d);
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    expect(d.unsure.get(person.id)).toEqual(marked);
+    expect(d.refused.has(person.id)).toBe(true);
+    await sendNext(s, at(3), d);
+    expect(calls.length).toBe(1);
+  });
+
+  it("never marks an email unsure again, or records it, after the owner answered for it while its claim was open", async () => {
+    for (const answer of ["sent", "not_sent"] as const) {
+      const s = store();
+      const person = seed(s);
+      const { d, calls, state } = stuck(s);
+      await sendNext(s, NOW, d).catch(() => null);
+      expect(changePerson(person.id, { unsure: answer }, s, at(1), unsureSends(s.db, "first"))).toBeNull();
+      expect(d.claims.open()).toEqual([]);
+      state.failing = false;
+      state.found = answer === "sent" ? { threadId: "t9", messageId: "<found@mail.gmail.com>" } : null;
+      await sendNext(s, at(2), d);
+      expect(d.unsure.get(person.id)).toBeNull();
+      expect(s.person(person.id)?.stage).toBe(answer === "sent" ? "sent" : "drafted");
+      expect(d.refused.has(person.id)).toBe(true);
+      await sendNext(s, at(4), d);
+      expect(calls.length).toBe(1);
+    }
+  });
+});
