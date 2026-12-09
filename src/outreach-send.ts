@@ -3,7 +3,7 @@
 // A first email goes to an address that was found (a public page or Hunter.io) or that the owner marked
 // checked on the page, and to at most outreach.guessedPerDay guessed ones a day. A follow-up goes only to
 // someone whose first email the app sent itself, as a reply in that thread. A send whose outcome is unknown
-// counts as sent, so nobody gets the same email twice; a refused one is not tried again. Before each send the
+// is marked unsure for the owner to confirm and never sent again; a refused one is not tried again. Before each send the
 // mailbox is searched for bounces of the last week's emails: a bounced address is closed, and after
 // GUESS_BOUNCE_LIMIT guessed addresses bounce within 30 days no more guesses go out, since bounces are what
 // get a sender's mail marked as spam; while that search fails, no guess goes out either. Each send is first claimed in the database, with a delivery token
@@ -84,6 +84,9 @@ const RUN = crypto.randomUUID();
 // What Gmail took for a claim of this process whose `keep` could not be written either, by delivery token:
 // settleClaims records it from here once the database can be written again.
 const unkept = new Map<string, SentRecord>();
+// The delivery tokens of this process's sends still waiting on Gmail. A claim of this run that is not one of
+// them was left open because the database could not close it, and settleClaims settles it like a leftover.
+const inFlight = new Set<string>();
 
 const kvOf = (database: Database) => {
   const kv = kvOn(database);
@@ -303,9 +306,10 @@ export function settleClaims(store: OutreachStore = leadsStore, deps: SendDeps =
 async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): Promise<string[]> {
   const done: string[] = [];
   for (const claim of deps.claims.open()) {
-    // This run's claims are its sends in flight, unless Gmail took one the database could not record.
+    // This run's sends still waiting on Gmail are left alone.
+    if (claim.run === deps.run && inFlight.has(claim.delivery)) continue;
+    // Gmail took it but the database could not record it.
     const took = claim.sent ?? (claim.run === deps.run ? unkept.get(claim.delivery) : undefined);
-    if (claim.run === deps.run && !took) continue;
     const found = store.person(claim.person);
     const person = found && claimOf(claim, found) ? found : null;
     const what = claim.followUp ? "follow-up" : "first email";
@@ -384,11 +388,19 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
     followUp,
     delivery: `outreach-${crypto.randomUUID()}`,
   };
-  if (!deps.claims.take(claim)) return null;
+  inFlight.add(claim.delivery);
+  if (!deps.claims.take(claim)) {
+    inFlight.delete(claim.delivery);
+    return null;
+  }
   // Set when Gmail refused the email: nothing went out, so the next send need not wait for this one.
   let unsent = false;
   // Set when Gmail took the email and the database could not record it: the claim stays open.
   let kept = false;
+  // Set once the outcome is in the database; until then the claim stays open, for settleClaims to settle.
+  let recorded = false;
+  // What Gmail took, when it did.
+  let record: SentRecord | undefined;
   try {
     const sent = await deps.send({
       to: person.email,
@@ -397,10 +409,11 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       ...(thread ? { thread } : {}),
       delivery: claim.delivery,
     });
-    const record: SentRecord = { threadId: sent.threadId, messageId: sent.messageId, at: clock().toISOString() };
+    record = { threadId: sent.threadId, messageId: sent.messageId, at: clock().toISOString() };
     try {
       if (!followUp) deps.sent.set(person.id, record);
       store.setStage(person.id, followUp ? "followed_up" : "sent", day);
+      recorded = true;
     } catch (error) {
       // It went out: the send gap still counts from it, and a later call records it (settleClaims).
       kept = true;
@@ -419,20 +432,34 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
     return what;
   } catch (error) {
     if (error instanceof gmail.GmailSendError && error.ambiguous) {
-      store.setStage(person.id, followUp ? "followed_up" : "sent", day);
-      const what = `Outreach: the ${followUp ? "follow-up" : "first email"} to ${who} may not have gone out (${error.message}); counted as sent so it is not sent twice`;
+      // Gmail may or may not have taken it: not counted as sent, never sent again, and left for the owner to
+      // check in the Sent folder. Should these writes fail, the claim stays open and settleClaims does it.
+      deps.refused.add(person.id);
+      deps.unsure.add(person.id, claim);
+      recorded = true;
+      const what = `Outreach: the ${followUp ? "follow-up" : "first email"} to ${who} may not have gone out (${error.message}); it is not sent again: check Gmail's Sent folder and confirm on the page`;
       logEvent("error", what);
       return what;
     }
     deps.refused.add(person.id);
     unsent = true;
+    recorded = true;
     const what = `Outreach: could not send to ${who} (${error instanceof Error ? error.message : String(error)}); left for you on the page`;
     logEvent("error", what);
     return what;
   } finally {
-    if (kept) {
-      // Open until recorded.
-    } else if (unsent) deps.claims.drop(claim, undefined, last);
-    else deps.claims.drop(claim, clock());
+    inFlight.delete(claim.delivery);
+    if (kept || !recorded) {
+      // Open until recorded (settleClaims).
+    } else
+      try {
+        if (unsent) deps.claims.drop(claim, undefined, last);
+        else deps.claims.drop(claim, clock());
+      } catch (error) {
+        // Left open and settled by a later call; what Gmail took is recorded from memory, not searched for.
+        if (record) unkept.set(claim.delivery, record);
+        // eslint-disable-next-line no-unsafe-finally
+        throw error;
+      }
   }
 }

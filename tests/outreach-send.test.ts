@@ -155,12 +155,23 @@ describe("outreach auto-send", () => {
     expect(await sendNext(s, at(1), d)).toBeNull();
   });
 
-  it("counts an unknown outcome as sent, and does not retry a refused address", async () => {
+  it("leaves an unknown outcome for the owner to confirm, never sends it again, and does not retry a refused address", async () => {
     const s = store();
     const unsure = seed(s);
-    const { d } = deps(s, () => Promise.reject(new GmailSendError("timeout", true)));
+    const other = seed(s);
+    const { d, calls } = deps(s, () => Promise.reject(new GmailSendError("timeout", true)));
     expect(await sendNext(s, NOW, d)).toContain("may not have gone out");
-    expect(s.person(unsure.id)?.stage).toBe("sent");
+    // Not counted as sent: no sent stage or record, so neither the day's count nor follow-ups take it as sent.
+    expect(s.person(unsure.id)?.stage).toBe("drafted");
+    expect(d.sent.get(unsure.id)).toBeNull();
+    expect(d.unsure.get(unsure.id)?.to).toBe(unsure.email);
+    expect(d.refused.has(unsure.id)).toBe(true);
+    expect(d.claims.open()).toEqual([]);
+    // Gmail may have taken it: the next send still waits the gap, and this one is never sent again.
+    expect(soonAfter(NOW)(d.claims.last())).toBe(true);
+    expect(await sendNext(s, new Date(NOW.getTime() + 60_000), d)).toBeNull();
+    await sendNext(s, at(1), d);
+    expect(calls.map(c => c.to)).toEqual([unsure.email, other.email]);
 
     const s2 = store();
     const bad = seed(s2);
@@ -318,6 +329,79 @@ describe("outreach auto-send", () => {
     expect(d.sent.get(person.id)?.threadId).toBe("t1");
     expect(d.claims.open()).toEqual([]);
     expect(base.calls.length).toBe(1);
+  });
+
+  it("goes on once the database can be written again after it could not close a finished send's claim", async () => {
+    const s = store();
+    const [person, other] = [seed(s), seed(s)];
+    const base = deps(s, ok);
+    let failing = true;
+    const d: SendDeps = {
+      ...base.d,
+      claims: {
+        ...base.d.claims,
+        drop: (...a) => {
+          if (failing) throw new Error("database is locked");
+          base.d.claims.drop(...a);
+        },
+      },
+    };
+    await sendNext(s, NOW, d).catch(() => null);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    // While the claim cannot be closed nothing else goes out.
+    await sendNext(s, at(1), d).catch(() => null);
+    expect(base.calls.length).toBe(1);
+    failing = false;
+    await sendNext(s, at(2), d);
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("sent");
+    expect(d.unsure.get(person.id)).toBeNull();
+    await sendNext(s, at(4), d);
+    expect(base.calls.map(c => c.to)).toEqual([person.email, other.email]);
+  });
+
+  it("leaves an unknown outcome for the owner once the database can be written again, and never sends it twice", async () => {
+    const s = store();
+    const [person, other] = [seed(s), seed(s)];
+    const base = deps(s, () => Promise.reject(new GmailSendError("timeout", true)));
+    let failing = true;
+    const writes =
+      <A extends unknown[]>(f: (...a: A) => void) =>
+      (...a: A) => {
+        if (failing) throw new Error("database is locked");
+        f(...a);
+      };
+    const d: SendDeps = {
+      ...base.d,
+      claims: {
+        ...base.d.claims,
+        drop: writes((...a: Parameters<SendDeps["claims"]["drop"]>) => {
+          base.d.claims.drop(...a);
+        }),
+      },
+      refused: {
+        ...base.d.refused,
+        add: writes((id: number) => {
+          base.d.refused.add(id);
+        }),
+      },
+      unsure: {
+        ...base.d.unsure,
+        add: writes((id: number, c: SendClaim) => {
+          base.d.unsure.add(id, c);
+        }),
+      },
+    };
+    await sendNext(s, NOW, d).catch(() => null);
+    await sendNext(s, at(1), d).catch(() => null);
+    expect(base.calls.length).toBe(1);
+    failing = false;
+    expect(await sendNext(s, at(2), d)).toContain("confirm on the page");
+    expect(d.claims.open()).toEqual([]);
+    expect(s.person(person.id)?.stage).toBe("drafted");
+    expect(d.unsure.get(person.id)?.to).toBe(person.email);
+    await sendNext(s, at(4), d);
+    expect(base.calls.map(c => c.to)).toEqual([person.email, other.email]);
   });
 
   it("keeps when Gmail took an email, not when it was claimed", async () => {
