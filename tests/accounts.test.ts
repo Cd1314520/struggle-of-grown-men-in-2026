@@ -1093,6 +1093,21 @@ describe("research mailbox token", () => {
       expect(readdirSync(data).filter(name => name.startsWith("research-gmail-token.json."))).toEqual([]);
       research.replaceFile(tokenFile, "{}");
       expect(readFileSync(tokenFile, "utf8")).toBe("{}");
+
+      // Another process replaces the file while this one writes its draft: the draft is not renamed over it.
+      const newer = JSON.stringify({ refresh: encryptPassword("refresh-3") });
+      const replaced = research.replaceFile(
+        tokenFile,
+        JSON.stringify({ refresh: encryptPassword("refresh-old") }),
+        (path, text) => {
+          writeFileSync(path, text);
+          writeFileSync(tokenFile, newer);
+        },
+        "{}",
+      );
+      expect(replaced).toBe(false);
+      expect(readFileSync(tokenFile, "utf8")).toBe(newer);
+      expect(readdirSync(data).filter(name => name.startsWith("research-gmail-token.json."))).toEqual([]);
     } finally {
       rmSync(tokenFile, { force: true });
     }
@@ -1151,6 +1166,33 @@ describe("research mailbox token", () => {
       await research.searchPage("from:x");
       expect([decryptPassword(stored().refresh, "r"), decryptPassword(stored().access, "a")]).toEqual(["refresh-2", "access-2"]);
       expect(bearers).toEqual(["Bearer access-2"]);
+      reconnectDuringRefresh = false;
+
+      // A plain refresh token with no access token while the key cannot be read: the new access token is used
+      // without being saved, and the file stays as it was.
+      bearers.length = 0;
+      const refreshOnly = JSON.stringify({ refresh: "refresh-1", address: "research@example.com" });
+      writeFileSync(tokenFile, refreshOnly);
+      process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+      await research.searchPage("from:x");
+      expect(readFileSync(tokenFile, "utf8")).toBe(refreshOnly);
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+      expect(bearers).toEqual(["Bearer access-old"]);
+
+      // An access token the key cannot open, beside a plain refresh token: it is dropped and a new one fetched.
+      bearers.length = 0;
+      writeFileSync(
+        tokenFile,
+        JSON.stringify({
+          refresh: "refresh-1",
+          access: encryptPassword("access-1", randomBytes(32)),
+          exp: Date.now() + 3_600_000,
+          address: "research@example.com",
+        }),
+      );
+      await research.searchPage("from:x");
+      expect(bearers).toEqual(["Bearer access-old"]);
+      expect([decryptPassword(stored().refresh, "r"), decryptPassword(stored().access, "a")]).toEqual(["refresh-1", "access-old"]);
     } finally {
       globalThis.fetch = real;
       process.env["AUTO_APPLY_SECRET_KEY"] = key;

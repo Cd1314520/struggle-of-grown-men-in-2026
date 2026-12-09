@@ -256,4 +256,36 @@ describe("reconnecting Gmail", () => {
     expect(tokens).toEqual(["Bearer new-access", "Bearer new-access", "Bearer new-access"]);
     expect(token("gmail.refresh")).toBe("old-refresh");
   });
+
+  // A new access token that cannot be stored encrypted just now is used without being cached: the plain refresh
+  // token keeps working, and nothing new is written in the clear.
+  it("uses a new access token without caching it while the key cannot be read", async () => {
+    connected();
+    const expired = JSON.stringify({ token: "old-access", exp: Date.now() - 1000 });
+    kvSet("gmail.access", expired);
+    const tokens = google(() => Response.json({ messages: [] }));
+    const key = process.env["AUTO_APPLY_SECRET_KEY"];
+    process.env["AUTO_APPLY_SECRET_KEY"] = "not-a-key";
+    try {
+      await search("from:someone");
+      expect(tokens).toEqual(["Bearer new-access"]);
+      expect(kvGet("gmail.refresh")).toBe("old-refresh");
+      expect(kvGet("gmail.access")).toBe(expired);
+    } finally {
+      process.env["AUTO_APPLY_SECRET_KEY"] = key;
+    }
+  });
+
+  // A cached access token the key cannot open, beside a plain refresh token: Gmail shows connected, and the
+  // request gets a new access token instead of failing on the old one.
+  it("recovers with a plain refresh token when the cached access token needs another key", async () => {
+    connected();
+    kvSet("gmail.access", encryptPassword(oldAccess, randomBytes(32)));
+    const tokens = google(() => Response.json({ messages: [] }));
+    expect(gmailStatus()).toEqual({ connected: true, address: "owner@example.com" });
+    await search("from:someone");
+    expect(tokens).toEqual(["Bearer new-access"]);
+    expect(token("gmail.refresh")).toBe("old-refresh");
+    expect((JSON.parse(token("gmail.access") ?? "null") as { token: string }).token).toBe("new-access");
+  });
 });
