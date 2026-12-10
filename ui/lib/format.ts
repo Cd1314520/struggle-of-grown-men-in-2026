@@ -1,3 +1,5 @@
+import type { Summary } from "../../src/api-types";
+
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 export const esc = (s: string | number | null | undefined) => String(s ?? "").replace(/[&<>"]/g, c => ESCAPES[c] ?? c);
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -148,3 +150,7 @@ export const host = (url: string) => {
     return url;
   }
 };
+
+/** What a Gmail warning says: a lost or changed token needs reconnecting, not a first connection. */
+export const gmailNotice = (gmail: Summary["gmail"]) =>
+  gmail.reconnect ? { text: "Gmail needs reconnecting", action: "Reconnect Gmail" } : { text: "Gmail isn't connected", action: "Connect Gmail" };

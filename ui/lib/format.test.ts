@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { agoShort, brief, DAY, firstClause, HOUR, place, plain, shortUrl, span, withoutCompany } from "./format";
+import { agoShort, brief, DAY, firstClause, gmailNotice, HOUR, place, plain, shortUrl, span, withoutCompany } from "./format";
 
 describe("agent text", () => {
   it("shortens an address to its host and the start of its path", () => {
@@ -58,5 +58,16 @@ describe("a posting's place", () => {
   it("says so when there is none", () => {
     expect(place(null)).toBe("No location given");
     expect(place(" ")).toBe("No location given");
+  });
+});
+
+describe("gmail notice", () => {
+  it("asks to connect when Gmail was never connected", () => {
+    expect(gmailNotice({ connected: false, address: null })).toEqual({ text: "Gmail isn't connected", action: "Connect Gmail" });
+  });
+
+  it("asks to reconnect when the stored token can't be read", () => {
+    const gmail = { connected: false, address: "me@example.com", reconnect: "Gmail needs reconnecting: the token can't be read" };
+    expect(gmailNotice(gmail)).toEqual({ text: "Gmail needs reconnecting", action: "Reconnect Gmail" });
   });
 });

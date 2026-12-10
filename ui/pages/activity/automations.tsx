@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import type { Summary } from "../../../src/api-types";
 import { Button, Menu, MenuContent, MenuItem, MenuTrigger, Spinner } from "../../components/ui";
 import { api, refreshAll } from "../../lib/api";
-import { ago, plural } from "../../lib/format";
+import { ago, gmailNotice, plural } from "../../lib/format";
 
 type Run = "scan" | "track" | "discover";
 const STARTED: Record<Run, string> = { scan: "Scan started", track: "Checking mail", discover: "Looking for new companies" };
@@ -34,7 +34,7 @@ const automations = (s: Summary): Automation[] => [
     name: "Check mail",
     running: s.running.track,
     status: s.running.track ? "Checking now" : s.lastTrack ? `Last run ${ago(s.lastTrack)}` : "Not run yet",
-    detail: s.gmail.connected ? (s.gmail.address ?? "Gmail connected") : "Gmail isn't connected",
+    detail: s.gmail.connected ? (s.gmail.address ?? "Gmail connected") : gmailNotice(s.gmail).text,
   },
   {
     run: "discover",

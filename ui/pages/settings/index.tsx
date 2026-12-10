@@ -5,7 +5,7 @@ import type { Summary } from "../../../src/api-types";
 import { Button, ConfirmDialog, ListNotice, Select, Skeleton, SkeletonRows, StatusLabel, Workspace, WorkspaceBody } from "../../components/ui";
 import { api, refreshAll, useSettings, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
-import { num, plural } from "../../lib/format";
+import { gmailNotice, num, plural } from "../../lib/format";
 import { href, navigate, useRoute } from "../../lib/router";
 import { scrollPageTop } from "../../lib/scroller";
 import { Mail } from "./mail";
@@ -75,10 +75,18 @@ function MailNotice({ s }: { s: Summary }) {
     <ListNotice tone="warning" icon={<MailWarning />}>
       {!s.gmail.connected ? (
         <>
-          Gmail isn&apos;t connected. Jobs needing email verification stop, and the digest can&apos;t send.{" "}
+          {gmailNotice(s.gmail).text}. Jobs needing email verification stop, and the digest can&apos;t send.{" "}
           <a className="font-medium underline underline-offset-2" href="/oauth/start">
-            Connect Gmail
+            {gmailNotice(s.gmail).action}
           </a>
+          {s.gmail.reconnect && (
+            <>
+              {" · "}
+              <a className="font-medium underline underline-offset-2" href={href("settings", "mail")}>
+                Mail &amp; digest
+              </a>
+            </>
+          )}
         </>
       ) : (
         <>

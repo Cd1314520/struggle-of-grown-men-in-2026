@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ActivityResult, Summary } from "../../../src/api-types";
 import { Button, Clamp, EmptyState, JobStatus, Linkified, ListGroup, ListNotice, ListRow, Select, SkeletonRows, Workspace } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { host, num, plural } from "../../lib/format";
+import { gmailNotice, host, num, plural } from "../../lib/format";
 import { href, setParams, useRoute } from "../../lib/router";
 import { feed, isKindFilter, KIND_FILTERS, type FeedBoard, type FeedJob, type FeedRow, type FeedWeight, type KindFilter } from "./feed";
 import { KindIcon } from "./kind-icon";
@@ -131,7 +131,7 @@ function Waiting({ s }: { s: Summary | undefined }) {
             </Button>
           }
         >
-          Gmail isn't connected, so replies from employers aren't being recorded.
+          {gmailNotice(s.gmail).text}, so replies from employers aren't being recorded.
         </ListNotice>
       )}
       {shown.length > 0 && (
