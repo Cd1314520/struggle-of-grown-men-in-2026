@@ -5,7 +5,15 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
-import { candidateOf, finishPasswordReset, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import {
+  candidateOf,
+  finishPasswordReset,
+  newPassword,
+  normalizeTenantDomain,
+  researchAccountStore,
+  resolveAccount,
+  startPasswordReset,
+} from "../src/accounts";
 import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS, plainPasswordBackup } from "../src/schema";
 import * as research from "../scripts/research-gmail";
 
@@ -1312,5 +1320,71 @@ describe("research mailbox token", () => {
       rmSync(tokenFile, { force: true });
       rmSync(clientFile, { force: true });
     }
+  });
+});
+
+describe("batch 12B: tenant keys, reset rounds and short password limits", () => {
+  it("normalizing a myworkdaysite tenant key gives the same key (B4)", () => {
+    const key = normalizeTenantDomain("https://wd1.myworkdaysite.com/en-US/recruiting/acme/External/job/123");
+    expect(key).toBe("wd1.myworkdaysite.com/acme");
+    expect(normalizeTenantDomain(key)).toBe(key);
+    scenario(`
+    const made = register("https://wd1.myworkdaysite.com/en-US/recruiting/acme/External/job/123");
+    assert.equal(JSON.parse(resolveAccount("wd1.myworkdaysite.com/acme", "app@example.com", false)).password, made.password);
+    `);
+  });
+
+  it("honours a site maximum shorter than 8 and refuses one that cannot fit (B10)", () => {
+    for (const max of [6, 7]) {
+      const password = newPassword({ max });
+      expect(password).toHaveLength(max);
+      expect(password).toMatch(/[a-z]/);
+      expect(password).toMatch(/[A-Z]/);
+      expect(password).toMatch(/\d/);
+      expect(password).toMatch(/[^a-zA-Z0-9]/);
+    }
+    expect(newPassword({ min: 6, max: 6 })).toHaveLength(6);
+    expect(() => newPassword({ max: 4 })).toThrow();
+    expect(() => newPassword({ min: 10, max: 8 })).toThrow();
+    scenario(`
+    const tooShort = JSON.parse(resolveAccount("short.example", "app@example.com", true, { max: 4 }));
+    assert.equal(tooShort.error, "password_rule_unsatisfiable");
+    assert.equal(tooShort.password, undefined);
+    assert.equal(JSON.parse(accounts.resetPassword("short.example", "app@example.com", { min: 10, max: 8 }, db)).error, "password_rule_unsatisfiable");
+    assert.equal(JSON.parse(resolveAccount("short.example", "app@example.com", true, { max: 7 })).password.length, 7);
+    `);
+  });
+
+  it("a second reset round reuses the unconfirmed pending password (B6)", () => {
+    scenario(
+      `
+    register("reuse.example");
+    const first = JSON.parse(accounts.resetPassword("reuse.example", "app@example.com", {}, db));
+    const second = JSON.parse(accounts.resetPassword("reuse.example", "app@example.com", {}, db));
+    assert.equal(second.password, first.password);
+    assert.equal(second.candidate, first.candidate);
+    assert.ok(second.reused);
+    assert.equal(first.reused, undefined);
+    // A pending password that breaks the new form's rule is replaced.
+    const third = JSON.parse(accounts.resetPassword("reuse.example", "app@example.com", { max: 10 }, db));
+    assert.notEqual(third.password, first.password);
+    assert.equal(third.password.length, 10);
+    `,
+      `
+    const fourth = JSON.parse(accounts.resetPassword("reuse.example", "app@example.com", { max: 10 }, db));
+    assert.equal(JSON.parse(finishPasswordReset("reuse.example", fourth.candidate, "app@example.com")).saved, true);
+    `,
+    );
+  });
+
+  it("reset hands out the email the stored login is under, not a changed mailbox (B11)", () => {
+    scenario(`
+    register("moved.example", "old@example.com");
+    const reset = JSON.parse(accounts.resetPassword("moved.example", "new@example.com", {}, db));
+    assert.equal(reset.email, "old@example.com");
+    const saved = JSON.parse(finishPasswordReset("moved.example", reset.candidate, "new@example.com"));
+    assert.equal(saved.saved, true);
+    assert.equal(saved.email, reset.email);
+    `);
   });
 });

@@ -1547,7 +1547,11 @@ ${letter}`),
   assert.equal(pending["pending_password"], password, "the reset password is kept, in case the site already took it");
   const candidate = String(fresh["candidate"]);
   assert.equal(pending["pending_candidate"], candidate);
-  assert.match(await call(first, "password_reset_done", { domain: "other.wd1.myworkdayjobs.com", candidate }), /call reset_password/);
+  assert.match(
+    await call(first, "password_reset_done", { domain: "other.wd1.myworkdayjobs.com", candidate }),
+    /domain_mismatch/,
+    "another employer's site is refused",
+  );
   const refused = await json("password_reset_done", { domain: "acme.wd5.myworkdayjobs.com", candidate: "0123456789abcdef" });
   assert.equal(refused["error"], "candidate_mismatch", "another round's candidate is refused");
   assert.equal(stored(), "old-pass");
@@ -1561,6 +1565,7 @@ ${letter}`),
   assert.match(await call(first, "reset_password", { domain: "ftp://acme.example" }), /invalid_domain/);
 } else if (scenario === "reset-unsaved") {
   // No application mailbox and no stored login for the site: the save fails, and the new password must survive it.
+  tabUrl = "https://acme.wd5.myworkdayjobs.com/en-US/External/job/Austin/Engineer_R1/apply";
   const { decryptPassword, encryptPassword } = await import("../../src/account-crypto");
   const events = () =>
     db

@@ -12,7 +12,7 @@ const facts: Facts = buildFacts(
     links: { linkedin: "https://linkedin.com/in/ada", github: null, website: null },
     current_company: "Analytical Engines",
     current_title: "AI Engineer",
-    education: [{ school: "University of Texas at Austin", degree: "Bachelor of Science", field: "Computer Science" }],
+    education: [{ school: "University of Texas at Austin", degree: "Bachelor of Science", field: "Computer Science", graduated: "May 2020" }],
     prefill: {
       work_authorized: "yes",
       sponsorship: "no",
@@ -145,5 +145,53 @@ describe("prefill compares", () => {
     expect(holds("ADA@example.com", plan({ text: "ada@example.com" }))).toBe(true);
     expect(holds("ada.l@gmail.com", plan({ text: "ada@example.com" }))).toBe(false);
     expect(holds("United States", plan({ choose: [/^united states\b/i] }))).toBe(true);
+  });
+});
+
+describe("highest completed education (B5)", () => {
+  const studying = (graduated: string | undefined, degree = "B.S. in Electrical Engineering") =>
+    buildFacts(
+      { education: [{ school: "University of Houston", degree, field: "Electrical Engineering", ...(graduated === undefined ? {} : { graduated }) }] },
+      "ada@example.com",
+      "resume.pdf",
+    );
+  const options = ["High School", "Associate's Degree", "Bachelor's Degree", "Master's Degree"];
+
+  it("leaves the highest completed education to the agent while the degree is still in progress", () => {
+    for (const facts of [studying("May 2099"), studying(undefined), studying("Expected May 2099")]) {
+      for (const q of ["What is your highest level of completed education? *", "Highest level of education"])
+        expect(decide(choice(q, options, "select"), facts)).toBeNull();
+      // The degree being studied for is still given where the form asks for the degree itself.
+      expect(
+        pick(
+          options.map(text => ({ text })),
+          decide(choice("Degree", options, "select"), facts) as { choose: RegExp[] },
+        )?.text,
+      ).toBe("Bachelor's Degree");
+    }
+  });
+
+  it("gives the highest completed education once the degree is finished", () => {
+    const plan = decide(choice("What is your highest level of completed education? *", options, "select"), studying("May 2020"));
+    expect(
+      plan && "choose" in plan
+        ? pick(
+            options.map(text => ({ text })),
+            plan,
+          )?.text
+        : plan,
+    ).toBe("Bachelor's Degree");
+  });
+
+  it("never falls back to a bachelor's option for another degree", () => {
+    const plan = decide(choice("Degree", options, "select"), studying("May 2020", "Master of Science"));
+    expect(
+      plan && "choose" in plan
+        ? pick(
+            options.map(text => ({ text })),
+            plan,
+          )?.text
+        : plan,
+    ).toBeUndefined();
   });
 });

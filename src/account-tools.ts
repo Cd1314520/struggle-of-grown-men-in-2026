@@ -1,6 +1,6 @@
 // Sign-in tools shared by the workers that use the candidate's accounts on an employer's sites (fill,
 // questionnaire): look up or create the login for one site, and reset its password.
-import { finishPasswordReset, newPassword, normalizeTenantDomain, resolveAccount, startPasswordReset } from "./accounts";
+import { finishPasswordReset, normalizeTenantDomain, resetPassword, resolveAccount } from "./accounts";
 import { db, logEvent } from "./db";
 import { errorMessage } from "./errors";
 import { arg, S, schema, type HostTool } from "./worker";
@@ -26,6 +26,22 @@ export interface AccountToolsContext {
 }
 
 export function accountTools(ctx: AccountToolsContext): { get_account: HostTool; reset_password: HostTool; password_reset_done: HostTool } {
+  // The tenant key of `domain` when it is this application's own site (ctx.ownUrls says which), never another
+  // employer's; else a JSON error to return. Throws once the worker no longer owns its work.
+  const ownTenant = async (domain: string): Promise<{ tenant: string } | { error: string }> => {
+    const tenant = tenantOf(domain);
+    if (typeof tenant !== "string") return tenant;
+    const own = await ctx.ownUrls();
+    if (!ctx.isLive()) throw new Error(`stale ${ctx.category} worker`);
+    if (!own.some(url => tenantOf(url) === tenant))
+      return {
+        error: JSON.stringify({
+          error: "domain_mismatch",
+          message: `${tenant} is not the site of this application: give the domain of the page this application's tab is on.`,
+        }),
+      };
+    return { tenant };
+  };
   return {
     get_account: {
       description:
@@ -41,16 +57,8 @@ export function accountTools(ctx: AccountToolsContext): { get_account: HostTool;
       ),
       handler: async args => {
         const domain = arg.str(args, "domain");
-        const tenant = tenantOf(domain);
-        if (typeof tenant !== "string") return tenant.error;
-        // Only the login of this application's own site, never another employer's (ctx.ownUrls says which).
-        const own = await ctx.ownUrls();
-        if (!ctx.isLive()) throw new Error(`stale ${ctx.category} worker`);
-        if (!own.some(url => tenantOf(url) === tenant))
-          return JSON.stringify({
-            error: "domain_mismatch",
-            message: `${tenant} is not the site of this application: give the domain of the page this application's tab is on.`,
-          });
+        const own = await ownTenant(domain);
+        if ("error" in own) return own.error;
         const wantsRegister = args["register"] === true;
         const refusal = wantsRegister ? ctx.registerRefusal() : null;
         if (refusal) return refusal;
@@ -71,15 +79,15 @@ export function accountTools(ctx: AccountToolsContext): { get_account: HostTool;
         },
         ["domain"],
       ),
-      handler: args => {
+      handler: async args => {
         const min = arg.optInt(args, "password_min"),
           max = arg.optInt(args, "password_max");
-        const domain = tenantOf(arg.str(args, "domain"));
-        if (typeof domain !== "string") return domain.error;
-        const password = newPassword({ ...(min ? { min } : {}), ...(max ? { max } : {}) });
-        const candidate = startPasswordReset(domain, password, ctx.mailbox, db);
-        logEvent("auto", `Password reset started for ${domain}`, ctx.jobId, ctx.category);
-        return JSON.stringify({ email: ctx.mailbox, password, candidate, saved: false });
+        const own = await ownTenant(arg.str(args, "domain"));
+        if ("error" in own) return own.error;
+        const domain = own.tenant;
+        const result = resetPassword(domain, ctx.mailbox, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
+        if (!(JSON.parse(result) as { error?: unknown }).error) logEvent("auto", `Password reset started for ${domain}`, ctx.jobId, ctx.category);
+        return result;
       },
     },
     password_reset_done: {
@@ -89,9 +97,10 @@ export function accountTools(ctx: AccountToolsContext): { get_account: HostTool;
         domain: S.str("Site domain, exactly as given to reset_password or get_account"),
         candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
       }),
-      handler: args => {
-        const domain = tenantOf(arg.str(args, "domain"));
-        if (typeof domain !== "string") return domain.error;
+      handler: async args => {
+        const own = await ownTenant(arg.str(args, "domain"));
+        if ("error" in own) return own.error;
+        const domain = own.tenant;
         let saved: string | null;
         try {
           saved = finishPasswordReset(domain, arg.str(args, "candidate"), ctx.mailbox, db);

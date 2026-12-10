@@ -75,3 +75,36 @@ describe("account tools", () => {
     `);
   });
 });
+
+describe("batch 12B: reset tools check the site and the worker like get_account", () => {
+  it("reset_password and password_reset_done refuse another employer's domain (B1)", () => {
+    scenario(`
+    const reset = JSON.parse(await call(tools().reset_password, { domain: "other-employer.example" }));
+    assert.equal(reset.error, "domain_mismatch");
+    assert.equal(reset.password, undefined);
+    assert.equal(db.query("SELECT COUNT(*) AS n FROM password_resets").get().n, 0);
+    const done = JSON.parse(await call(tools().password_reset_done, { domain: "other-employer.example", candidate: "x" }));
+    assert.equal(done.error, "domain_mismatch");
+    `);
+  });
+
+  it("reset_password and password_reset_done throw for a stale worker (B1)", () => {
+    scenario(`
+    const stale = tools({ isLive: () => false });
+    await assert.rejects(call(stale.reset_password, { domain: "acme.example" }), /stale questionnaire worker/);
+    await assert.rejects(call(stale.password_reset_done, { domain: "acme.example", candidate: "x" }), /stale questionnaire worker/);
+    assert.equal(db.query("SELECT COUNT(*) AS n FROM password_resets").get().n, 0);
+    `);
+  });
+
+  it("reset_password returns the stored login's email after the mailbox changed (B11)", () => {
+    scenario(`
+    const reg = JSON.parse(await call(tools({ mailbox: "old@example.com" }).get_account, { domain: "acme.example", register: true }));
+    assert.equal(JSON.parse(await call(tools({ mailbox: "old@example.com" }).password_reset_done, { domain: "acme.example", candidate: reg.candidate })).saved, true);
+    const reset = JSON.parse(await call(tools({ mailbox: "new@example.com" }).reset_password, { domain: "acme.example" }));
+    assert.equal(reset.email, "old@example.com");
+    const done = JSON.parse(await call(tools({ mailbox: "new@example.com" }).password_reset_done, { domain: "acme.example", candidate: reset.candidate }));
+    assert.equal(done.email, "old@example.com");
+    `);
+  });
+});
