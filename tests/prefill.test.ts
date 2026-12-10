@@ -215,6 +215,23 @@ describe("graduation date has passed (B5)", () => {
     expect(finished("2026-12-11", today)).toBe(false);
     expect(finished("12/10/2026", today)).toBe(true);
   });
+  it("reads a day only next to the month name, never from other small numbers", () => {
+    for (const [text, done] of [
+      ["December 2026 (GPA: 3.8)", false],
+      ["Dec 20 2026", false],
+      ["20 December 2026", false],
+      ["December 20th, 2026", false],
+      ["December 9th, 2026", true],
+      ["9 Dec 2026", true],
+      ["May 2020, 3.8 GPA", true],
+      ["2026 (3.9)", false],
+      ["2025 (3.9)", true],
+      ["Class of 2027", false],
+      ["Class of 2025", true],
+    ] as const)
+      expect([text, finished(text, today)]).toEqual([text, done]);
+    expect(finished("December 2026 (GPA: 3.8)", new Date(2026, 11, 31, 8))).toBe(true);
+  });
   it("takes a month alone as its last day and a year alone as December 31", () => {
     expect(finished("Nov 2026", new Date(2026, 10, 29))).toBe(false);
     expect(finished("Nov 2026", new Date(2026, 10, 30))).toBe(true);

@@ -255,9 +255,10 @@ function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
 
 // A long run with a digit, or 24+ letters mixing case past the first letter with no hyphen, reads as a token; words and slugs do not.
 const tokenLike = (m: string) => /\d/.test(m) || (m.length >= 24 && !m.includes("-") && /[a-z]/.test(m) && /[A-Z]/.test(m.slice(1)));
+// Text with token-like strings replaced; short numbers stay, so a handoff keeps the reference numbers the candidate needs.
+export const redactTokens = (text: string) => text.replace(/[A-Za-z0-9_-]{20,}/g, m => (tokenLike(m) ? "[redacted]" : m));
 // Log text with verification codes and token-like strings (URL path segments, response messages) replaced.
-export const redactSecrets = (text: string) =>
-  text.replace(/[A-Za-z0-9_-]{20,}/g, m => (tokenLike(m) ? "[redacted]" : m)).replace(/\b\d{4,8}\b/g, "[redacted]");
+export const redactSecrets = (text: string) => redactTokens(text).replace(/\b\d{4,8}\b/g, "[redacted]");
 
 // Why a cover letter draft cannot go to the candidate as it is, or null.
 export function coverLetterProblem(draft: string): string | null {
@@ -561,7 +562,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         if (refusal && !isVerification && ownsFill(rt, session) && refuseSubmit(job.id))
           logEvent("auto", `The site refused the submission, so this stop can be retried: ${redactSecrets(refusal)}`, job.id, "fill");
         let checkpoint = session.checkpoint;
-        let reason = redactSecrets(arg.str(args, "reason"));
+        let reason = redactTokens(arg.str(args, "reason"));
         try {
           checkpoint = await checkpointFrom(rt, session, args);
         } catch (err) {

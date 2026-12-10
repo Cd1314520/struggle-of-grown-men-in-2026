@@ -215,18 +215,20 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
-  it("redacts codes and tokens from the need_manual reason before the handoff, blocker and gate log", () => {
+  it("redacts tokens from the need_manual reason before the handoff, blocker and gate log but keeps reference numbers", () => {
     runScenario(`
       const { tools } = makeContext(6);
       authorizeSubmit(6);
       await tools.need_manual.handler({
-        cause: "site_down", reason: "Code 482913 rejected; token QwErTyUiOpAsDfGhJkLzXcVb expired",
+        cause: "site_down", reason: "请联系支持并提供问卷编号 482913; token QwErTyUiOpAsDfGhJkLzXcVb expired",
         tab_id: "tab-6", url: "https://ats.example/jobs/6", step: "Submit", notes: "Error shown",
       });
-      const secret = /482913|QwErTyUiOpAsDfGhJkLzXcVb/;
+      const secret = /QwErTyUiOpAsDfGhJkLzXcVb/;
       const gate = getOpenGate(6);
       assert.doesNotMatch(gate.text + " " + (gate.context ?? ""), secret);
+      assert.ok(gate.text.includes("问卷编号 482913; token [redacted] expired"), gate.text);
       assert.doesNotMatch(jobBlockers(6).at(-1).detail, secret);
+      assert.match(jobBlockers(6).at(-1).detail, /问卷编号 482913/);
       for (const row of db.query("SELECT message FROM events WHERE job_id = 6").all()) assert.doesNotMatch(row.message, secret);
     `);
   });

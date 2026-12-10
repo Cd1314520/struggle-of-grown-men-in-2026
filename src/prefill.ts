@@ -482,7 +482,13 @@ export function finished(graduated: string, now = new Date()): boolean {
   if (!year || /expect|anticipat|present|current|pursuing/i.test(graduated)) return false;
   const named = MONTHS.findIndex(m => graduated.toLowerCase().includes(m));
   const numbered = /\b\d{4}-(\d{1,2})(?:-(\d{1,2}))?\b/.exec(graduated) ?? /\b(\d{1,2})\/(?:(\d{1,2})\/)?\d{4}\b/.exec(graduated);
-  const dayOfNamed = /\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(graduated.replace(year, ""))?.[1];
+  // A day counts only right next to the month name ("Dec 20, 2026", "20 December 2026"); a GPA or other number is not one.
+  const months = MONTHS.join("|");
+  const nextToMonth = new RegExp(
+    `\\b(?:${months})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\.\\d)|\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:${months})`,
+    "i",
+  ).exec(graduated);
+  const dayOfNamed = nextToMonth?.[1] ?? nextToMonth?.[2];
   const [month, day] = numbered
     ? [Number(numbered[1]), numbered[2] ? Number(numbered[2]) : undefined]
     : named >= 0
