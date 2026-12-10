@@ -32,7 +32,7 @@ const { db, getJob, moveJob, updateJob } = await import(${JSON.stringify(join(im
 const { jobDir } = await import(${JSON.stringify(join(import.meta.dir, "../src/config.ts"))});
 const { to } = await import(${JSON.stringify(join(import.meta.dir, "../src/status.ts"))});
 const { freezeResume, PDF_NAME } = await import(${JSON.stringify(join(import.meta.dir, "../src/resume.ts"))});
-const { fillTools } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-tools.ts"))});
+const { fillTools, redactSecrets } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-tools.ts"))});
 const { authorizeSubmit, isSubmitting, isAmbiguous, fillPhase, markAmbiguous, queueVerification, beginAttempt } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-state.ts"))});
 const { getOpenGate, readCheckpoint, recordCheckpoint } = await import(${JSON.stringify(join(import.meta.dir, "../src/questions.ts"))});
 const { jobBlockers } = await import(${JSON.stringify(join(import.meta.dir, "../src/blockers.ts"))});
@@ -203,6 +203,31 @@ describe("fill resilience tools and guards", () => {
       assert.match(logged, /HTTP 422/);
       assert.ok(logged.includes("https://ats.example/verify/[redacted]/confirm"), logged);
       assert.doesNotMatch(logged, /Ab3dEf9GhJkLmNoPqRsT12345|482913|Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2/);
+    `);
+  });
+
+  it("redacts long mixed-case letter tokens but keeps words and hyphen slugs", () => {
+    runScenario(`
+      const token = "QwErTyUiOpAsDfGhJkLzXcVb";
+      assert.equal(redactSecrets("token " + token + " expired"), "token [redacted] expired");
+      for (const keep of ["application-submitted-confirmation", "Pneumonoultramicroscopicsilicovolcanoconiosis", "internationalization", "AbCdEfGhIjKlMnOpQrStUvW"])
+        assert.equal(redactSecrets(keep), keep);
+    `);
+  });
+
+  it("redacts codes and tokens from the need_manual reason before the handoff, blocker and gate log", () => {
+    runScenario(`
+      const { tools } = makeContext(6);
+      authorizeSubmit(6);
+      await tools.need_manual.handler({
+        cause: "site_down", reason: "Code 482913 rejected; token QwErTyUiOpAsDfGhJkLzXcVb expired",
+        tab_id: "tab-6", url: "https://ats.example/jobs/6", step: "Submit", notes: "Error shown",
+      });
+      const secret = /482913|QwErTyUiOpAsDfGhJkLzXcVb/;
+      const gate = getOpenGate(6);
+      assert.doesNotMatch(gate.text + " " + (gate.context ?? ""), secret);
+      assert.doesNotMatch(jobBlockers(6).at(-1).detail, secret);
+      for (const row of db.query("SELECT message FROM events WHERE job_id = 6").all()) assert.doesNotMatch(row.message, secret);
     `);
   });
 

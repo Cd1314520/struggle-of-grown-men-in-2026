@@ -420,4 +420,47 @@ describe("questionnaire worker", () => {
     assert.equal(steps.getStep(id).state, "done");
     `);
   });
+
+  it("done after submit_now clears the may-be-sent note", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async tools => {
+      await tools.submit_now.handler({});
+      await finish(tools, { outcome: "done", note: "Sent", answers: ANSWERS, confirmation: "Your responses were received" });
+    });
+    await fillQuestionnaires(rt, lender());
+    const s = steps.getStep(id);
+    assert.equal(s.state, "done");
+    assert.equal(s.detail, null);
+    `);
+  });
+
+  it("done without submit_now keeps the step's other detail", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    db.query("UPDATE application_steps SET detail = 'Use the invite link from the mail' WHERE id = ?").run(id);
+    const { rt } = runtime(async tools => {
+      await finish(tools, { outcome: "done", note: "Sent", answers: ANSWERS, confirmation: "Your responses were received" });
+    });
+    await fillQuestionnaires(rt, lender());
+    assert.equal(steps.getStep(id).detail, "Use the invite link from the mail");
+    `);
+  });
+
+  it("the submit_now note does not claim the click happened", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async tools => {
+      await tools.submit_now.handler({});
+      return { status: "error", error: "stopped" };
+    });
+    await fillQuestionnaires(rt, lender());
+    const s = steps.getStep(id);
+    assert.match(s.detail, /may already have been sent/);
+    assert.doesNotMatch(s.detail, /clicked submit/);
+    `);
+  });
 });

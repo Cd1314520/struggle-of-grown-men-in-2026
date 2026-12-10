@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { buildFacts, decide, holds, pick, type Facts, type Field, type Plan } from "../src/prefill";
+import { buildFacts, decide, finished, holds, pick, type Facts, type Field, type Plan } from "../src/prefill";
 
 const facts: Facts = buildFacts(
   {
@@ -193,5 +193,37 @@ describe("highest completed education (B5)", () => {
           )?.text
         : plan,
     ).toBeUndefined();
+  });
+});
+
+describe("graduation date has passed (B5)", () => {
+  const today = new Date(2026, 11, 10, 9, 30);
+  it("keeps the earlier results", () => {
+    for (const [text, done] of [
+      ["May 2029", false],
+      ["Expected May 2029", false],
+      ["", false],
+      ["2026", false],
+      ["Dec 2025", true],
+    ] as const)
+      expect([text, finished(text, today)]).toEqual([text, done]);
+  });
+  it("uses the day when one is given; graduation day counts as done", () => {
+    expect(finished("December 20, 2026", today)).toBe(false);
+    expect(finished("December 20, 2026", new Date(2026, 11, 20, 8))).toBe(true);
+    expect(finished("2026-12-09", today)).toBe(true);
+    expect(finished("2026-12-11", today)).toBe(false);
+    expect(finished("12/10/2026", today)).toBe(true);
+  });
+  it("takes a month alone as its last day and a year alone as December 31", () => {
+    expect(finished("Nov 2026", new Date(2026, 10, 29))).toBe(false);
+    expect(finished("Nov 2026", new Date(2026, 10, 30))).toBe(true);
+    expect(finished("2025-11", new Date(2025, 10, 30))).toBe(true);
+    expect(finished("2025-11", new Date(2025, 10, 29))).toBe(false);
+    expect(finished("2025", new Date(2025, 11, 30))).toBe(false);
+    expect(finished("2025", new Date(2025, 11, 31))).toBe(true);
+  });
+  it("treats an impossible month or day as unknown", () => {
+    for (const text of ["2025-13", "2025-02-30", "February 30, 2025", "13/2025", "garbage"]) expect([text, finished(text, today)]).toEqual([text, false]);
   });
 });

@@ -474,15 +474,24 @@ async function fillField(tab: Tab, f: Field, plan: Plan, replace = false): Promi
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-// Whether a graduation date ("May 2024", "2024-05") has passed; false when it is missing, unreadable or
+// Whether a graduation date ("May 2024", "2024-05", "May 20, 2024") has passed: on the day itself when one is
+// given, else the month's last day, else December 31. False when it is missing, unreadable, impossible or
 // marked as expected.
-function finished(graduated: string, now = new Date()): boolean {
+export function finished(graduated: string, now = new Date()): boolean {
   const year = /\b(19|20)\d{2}\b/.exec(graduated)?.[0];
   if (!year || /expect|anticipat|present|current|pursuing/i.test(graduated)) return false;
   const named = MONTHS.findIndex(m => graduated.toLowerCase().includes(m));
-  const numbered = Number(/\b\d{4}-(\d{1,2})\b|\b(\d{1,2})\/\d{4}\b/.exec(graduated)?.slice(1).find(Boolean) ?? 0) - 1;
-  const month = named >= 0 ? named : numbered >= 0 && numbered < 12 ? numbered : 11;
-  return new Date(Number(year), month + 1, 1) <= now;
+  const numbered = /\b\d{4}-(\d{1,2})(?:-(\d{1,2}))?\b/.exec(graduated) ?? /\b(\d{1,2})\/(?:(\d{1,2})\/)?\d{4}\b/.exec(graduated);
+  const dayOfNamed = /\b(\d{1,2})(?:st|nd|rd|th)?\b/.exec(graduated.replace(year, ""))?.[1];
+  const [month, day] = numbered
+    ? [Number(numbered[1]), numbered[2] ? Number(numbered[2]) : undefined]
+    : named >= 0
+      ? [named + 1, dayOfNamed ? Number(dayOfNamed) : undefined]
+      : [12, undefined];
+  if (month < 1 || month > 12) return false;
+  const last = new Date(Number(year), month, 0).getDate();
+  if (day !== undefined && (day < 1 || day > last)) return false;
+  return new Date(Number(year), month - 1, day ?? last) <= now;
 }
 
 export function buildFacts(personal: Record<string, unknown>, mailbox: string, resume: string): Facts {

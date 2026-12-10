@@ -347,16 +347,17 @@ export const refundFillTry = (stepId: number) => void db.query("UPDATE applicati
 
 export type QuestionnaireOutcome = "done" | "skill_test" | "needs_you" | "closed";
 export const QUESTIONNAIRE_OUTCOMES: readonly QuestionnaireOutcome[] = ["done", "skill_test", "needs_you", "closed"];
+/** Written by the questionnaire's submit_now before the click; a later done clears it. */
+export const QUESTIONNAIRE_SENT_MAYBE =
+  "The agent was about to submit this questionnaire but did not confirm the employer received it, so it may already have been sent. Check before doing it again.";
 export function finishQuestionnaire(id: number, outcome: QuestionnaireOutcome, note: string): Step {
   const step = getStep(id);
   if (!step) throw new Error("no such step");
   const now = new Date().toISOString();
   if (outcome === "done")
-    db.query("UPDATE application_steps SET state = 'done', done_at = ?, done_note = ?, closed_at = NULL, updated_at = datetime('now') WHERE id = ?").run(
-      now,
-      note,
-      id,
-    );
+    db.query(
+      "UPDATE application_steps SET state = 'done', done_at = ?, done_note = ?, closed_at = NULL, detail = NULLIF(detail, ?), updated_at = datetime('now') WHERE id = ?",
+    ).run(now, note, QUESTIONNAIRE_SENT_MAYBE, id);
   else if (outcome === "skill_test")
     // A video test: left for the candidate, and the tries are used up so the worker does not pick it up again.
     db.query("UPDATE application_steps SET kind = 'assessment', detail = ?, fill_tries = ?, updated_at = datetime('now') WHERE id = ?").run(

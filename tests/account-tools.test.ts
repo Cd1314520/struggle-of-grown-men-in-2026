@@ -77,6 +77,21 @@ describe("account tools", () => {
 });
 
 describe("batch 12B: reset tools check the site and the worker like get_account", () => {
+  it("reset_password with previous_rejected drops the pending password and hands out a new one (B6)", () => {
+    scenario(`
+    const first = JSON.parse(await call(tools().reset_password, { domain: "acme.example" }));
+    const again = JSON.parse(await call(tools().reset_password, { domain: "acme.example" }));
+    assert.equal(again.password, first.password);
+    const fresh = JSON.parse(await call(tools().reset_password, { domain: "acme.example", previous_rejected: true }));
+    assert.notEqual(fresh.password, first.password);
+    assert.notEqual(fresh.candidate, first.candidate);
+    assert.equal(fresh.reused, undefined);
+    const next = JSON.parse(await call(tools().reset_password, { domain: "acme.example" }));
+    assert.equal(next.password, fresh.password);
+    assert.ok(next.reused);
+    `);
+  });
+
   it("reset_password and password_reset_done refuse another employer's domain (B1)", () => {
     scenario(`
     const reset = JSON.parse(await call(tools().reset_password, { domain: "other-employer.example" }));

@@ -23,6 +23,7 @@ import {
   getStep,
   QUESTIONNAIRE_MAX_TRIES,
   QUESTIONNAIRE_OUTCOMES,
+  QUESTIONNAIRE_SENT_MAYBE,
   questionnairesDue,
   refundFillTry,
   type Step,
@@ -107,8 +108,6 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
   const ownTabs = async () => (await rt.browser.tabs(slot).catch(() => [])).filter(tab => jobBrowser.ownsTarget(tab.id));
   // Set by `finish` and `submit_now`; an object so the checks after the run are not narrowed away.
   const run = { finished: false, submitting: false };
-  const SENT_MAYBE =
-    "The agent clicked submit on this questionnaire but did not confirm the employer received it, so it may already have been sent. Check before doing it again.";
   // Like the fill's submit marker: recorded before the click, so a run that stops after it is not redone.
   const submitNow: HostTool = {
     description: "Call this right before the one click that sends the questionnaire or test, then click it and call finish.",
@@ -117,7 +116,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
       if (run.finished) return "ERROR: finish was already called for this questionnaire.";
       if (!unchanged()) return "ERROR: the candidate changed or closed this step while you worked; do not submit.";
       run.submitting = true;
-      finishQuestionnaire(step.id, "needs_you", SENT_MAYBE);
+      finishQuestionnaire(step.id, "needs_you", QUESTIONNAIRE_SENT_MAYBE);
       return "Recorded. Click submit now, then call finish.";
     },
   };

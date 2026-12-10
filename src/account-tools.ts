@@ -76,6 +76,10 @@ export function accountTools(ctx: AccountToolsContext): { get_account: HostTool;
           domain: S.str("Site domain, exactly as for get_account"),
           password_min: S.int("The shortest password the reset form accepts, when it states one"),
           password_max: S.int("The longest password the reset form accepts, when it states one"),
+          previous_rejected: {
+            type: "boolean",
+            description: "Set true only when the site rejected the password the last reset_password returned: a new one replaces it",
+          },
         },
         ["domain"],
       ),
@@ -85,7 +89,8 @@ export function accountTools(ctx: AccountToolsContext): { get_account: HostTool;
         const own = await ownTenant(arg.str(args, "domain"));
         if ("error" in own) return own.error;
         const domain = own.tenant;
-        const result = resetPassword(domain, ctx.mailbox, { ...(min ? { min } : {}), ...(max ? { max } : {}) }, db);
+        const rule = { ...(min ? { min } : {}), ...(max ? { max } : {}) };
+        const result = resetPassword(domain, ctx.mailbox, rule, db, args["previous_rejected"] === true);
         if (!(JSON.parse(result) as { error?: unknown }).error) logEvent("auto", `Password reset started for ${domain}`, ctx.jobId, ctx.category);
         return result;
       },

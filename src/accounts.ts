@@ -281,9 +281,9 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
 // A password to register or reset with: a pending one that fits the rule is handed out again, so an
 // interrupted sign-up finishes with the same password and a second reset round never replaces one the site
 // may already have taken; otherwise (it breaks the rule, or was for another or an unknown email) a new one
-// replaces it.
-function registration(domain: string, mailbox: string, rule: PasswordRule, store: Database) {
-  const pending = pendingReset(domain, store);
+// replaces it, as it does when `fresh` says the site rejected the pending one.
+function registration(domain: string, mailbox: string, rule: PasswordRule, store: Database, fresh = false) {
+  const pending = fresh ? null : pendingReset(domain, store);
   if (pending && !breaksRule(pending.password, rule) && !movedEmail(pending, domain, mailbox, store) && !unknownEmail(pending, domain, store))
     return { password: pending.password, candidate: pending.candidate, reused: true };
   const password = newPassword(rule);
@@ -297,12 +297,13 @@ const signUp = (domain: string, mailbox: string, rule: PasswordRule, store: Data
 
 // A password for the site's reset form of `domain` (a tenant key), kept pending until password_reset_done.
 // The email is the one the login is saved under (the stored login's, which may differ from the mailbox).
-export function resetPassword(domain: string, mailbox: string, rule: PasswordRule, store: Database): string {
+// `previousRejected`: the site refused the pending password, so a new one replaces it instead of handing it out again.
+export function resetPassword(domain: string, mailbox: string, rule: PasswordRule, store: Database, previousRejected = false): string {
   const problem = ruleProblem(rule);
   if (problem) return unsatisfiable(problem, { saved: false });
   return store
     .transaction(() => {
-      const { password, candidate, reused } = registration(domain, mailbox, rule, store);
+      const { password, candidate, reused } = registration(domain, mailbox, rule, store, previousRejected);
       return JSON.stringify({
         email: loginEmail(domain, mailbox, store),
         password,
