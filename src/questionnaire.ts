@@ -105,8 +105,22 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
     if (employer && ` ${squash(`${message.from} ${message.subject} ${message.body}`)} `.includes(` ${employer} `)) readMail.add(message.id);
   };
   const ownTabs = async () => (await rt.browser.tabs(slot).catch(() => [])).filter(tab => jobBrowser.ownsTarget(tab.id));
-  // Set by `finish`; an object so the check after the run is not narrowed away.
-  const run = { finished: false };
+  // Set by `finish` and `submit_now`; an object so the checks after the run are not narrowed away.
+  const run = { finished: false, submitting: false };
+  const SENT_MAYBE =
+    "The agent clicked submit on this questionnaire but did not confirm the employer received it, so it may already have been sent. Check before doing it again.";
+  // Like the fill's submit marker: recorded before the click, so a run that stops after it is not redone.
+  const submitNow: HostTool = {
+    description: "Call this right before the one click that sends the questionnaire or test, then click it and call finish.",
+    parameters: schema({}, []),
+    handler: () => {
+      if (run.finished) return "ERROR: finish was already called for this questionnaire.";
+      if (!unchanged()) return "ERROR: the candidate changed or closed this step while you worked; do not submit.";
+      run.submitting = true;
+      finishQuestionnaire(step.id, "needs_you", SENT_MAYBE);
+      return "Recorded. Click submit now, then call finish.";
+    },
+  };
   const finish: HostTool = {
     description: "Record how the questionnaire ended. Call it exactly once, as your last action.",
     parameters: schema(
@@ -188,6 +202,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
       registerRefusal: () => null,
       isLive: () => true,
     }),
+    submit_now: submitNow,
     finish,
   };
   // Its own model when one is set, else the fill stage's chain (fill's model and fallbacks).
@@ -228,7 +243,7 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
     }).done;
   } catch (err) {
     // The worker never started (its CLI missing, say): not the questionnaire's fault, so the try is given back.
-    if (unchanged()) refundFillTry(step.id);
+    if (unchanged() && !run.submitting) refundFillTry(step.id);
     logEvent("error", `Questionnaire waits: the worker could not start (${errorMessage(err)})`, job.id, "questionnaire");
     return false;
   } finally {
@@ -241,6 +256,10 @@ async function fillOne(rt: FillRuntime, slot: number, step: Step, job: NonNullab
   if (run.finished) {
     if (readMail.size && getStep(step.id)?.state === "done") await archiveMail(readMail, job.id, "questionnaire");
     return true;
+  }
+  if (run.submitting) {
+    logEvent("system", `Questionnaire may already have been sent, check it: ${step.title}${result.error ? ` (${result.error})` : ""}`, job.id, "questionnaire");
+    return !isCapacityError(result.error);
   }
   if (isCapacityError(result.error)) {
     if (unchanged()) refundFillTry(step.id);

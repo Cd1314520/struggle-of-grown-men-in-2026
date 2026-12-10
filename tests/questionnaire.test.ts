@@ -374,4 +374,50 @@ describe("questionnaire worker", () => {
     assert.match(row.message, /could not start.*omp/);
     `);
   });
+
+  it("a run that stops after the submit click is not redone: the step waits for the candidate", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async tools => {
+      assert.equal(await tools.submit_now.handler({}), "Recorded. Click submit now, then call finish.");
+      return { status: "error", error: "timed out after 40m" };
+    });
+    await fillQuestionnaires(rt, lender());
+    const s = steps.getStep(id);
+    assert.equal(s.state, "todo");
+    assert.equal(s.fill_tries, steps.QUESTIONNAIRE_MAX_TRIES);
+    assert.match(s.detail, /may already have been sent/);
+    assert.equal(steps.questionnairesDue(5).length, 0);
+    const row = db.query("SELECT message FROM events WHERE job_id = 1 AND worker = 'questionnaire' ORDER BY id DESC").get();
+    assert.match(row.message, /may already have been sent/);
+    `);
+  });
+
+  it("a capacity error after the submit click does not give the try back", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async tools => {
+      await tools.submit_now.handler({});
+      return { status: "error", error: "429 Too Many Requests" };
+    });
+    await fillQuestionnaires(rt, lender());
+    assert.equal(steps.getStep(id).fill_tries, steps.QUESTIONNAIRE_MAX_TRIES);
+    assert.equal(steps.questionnairesDue(5).length, 0);
+    `);
+  });
+
+  it("done after submit_now still marks the step done", () => {
+    scenario(`
+    job(1);
+    const id = step(1);
+    const { rt } = runtime(async tools => {
+      await tools.submit_now.handler({});
+      assert.equal(await finish(tools, { outcome: "done", note: "Sent", answers: ANSWERS, confirmation: "Your responses were received" }), "Recorded.");
+    });
+    await fillQuestionnaires(rt, lender());
+    assert.equal(steps.getStep(id).state, "done");
+    `);
+  });
 });

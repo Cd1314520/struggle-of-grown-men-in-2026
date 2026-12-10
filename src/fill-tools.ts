@@ -245,11 +245,17 @@ function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
   if (!posts.length) return null;
   const succeeded = posts.some(p => p.status !== null && p.status >= 200 && p.status < 300 && !p.bodyError);
   if (succeeded) return null;
-  const failed = posts.find(p => (p.status !== null && p.status >= 400) || p.errorText !== null || p.bodyError !== null);
+  // A request that failed in the network (reset, timeout) with no response may still have reached the site: unknown, not refused.
+  if (posts.some(p => p.status === null && p.errorText !== null)) return null;
+  const failed = posts.find(p => (p.status !== null && p.status >= 400) || p.bodyError !== null);
   if (!failed) return null;
   const why = failed.status !== null ? `HTTP ${failed.status}` : (failed.errorText ?? "network error");
   return `${failed.method} ${failed.url} returned ${why}${failed.bodyError ? `: ${failed.bodyError}` : ""}`;
 }
+
+// Log text with verification codes and token-like strings (URL path segments, response messages) replaced.
+export const redactSecrets = (text: string) =>
+  text.replace(/[A-Za-z0-9_-]{20,}/g, m => (/\d/.test(m) ? "[redacted]" : m)).replace(/\b\d{4,8}\b/g, "[redacted]");
 
 // Why a cover letter draft cannot go to the candidate as it is, or null.
 export function coverLetterProblem(draft: string): string | null {
@@ -551,7 +557,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         const observedRejection = !explicitRefusal && !isVerification ? definiteSubmitRejection(session.submitWatch?.posts() ?? []) : null;
         const refusal = explicitRefusal && explicitRefusal.length >= 5 ? explicitRefusal : observedRejection;
         if (refusal && !isVerification && ownsFill(rt, session) && refuseSubmit(job.id))
-          logEvent("auto", `The site refused the submission, so this stop can be retried: ${refusal}`, job.id, "fill");
+          logEvent("auto", `The site refused the submission, so this stop can be retried: ${redactSecrets(refusal)}`, job.id, "fill");
         let checkpoint = session.checkpoint;
         let reason = arg.str(args, "reason");
         try {

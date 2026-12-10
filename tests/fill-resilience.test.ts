@@ -169,6 +169,43 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
+  it("keeps the submit marker when the submit request failed in the network, with no response from the site", () => {
+    runScenario(`
+      const { tools } = makeContext(4, {
+        posts: [{ method: "POST", url: "https://ats.example/api/apply", status: null, errorText: "net::ERR_CONNECTION_RESET", bodyError: null, at: new Date().toISOString() }],
+      });
+      authorizeSubmit(4);
+      await tools.need_manual.handler({
+        cause: "site_down", reason: "The page hung after submit",
+        tab_id: "tab-4", url: "https://ats.example/jobs/4", step: "Submit", notes: "No confirmation",
+      });
+      assert.equal(getOpenGate(4).kind, "submission_ambiguous", "a dropped connection is not the site refusing the application");
+      const refused = db.query("SELECT count(*) AS n FROM events WHERE job_id = 4 AND message LIKE '%refused the submission%'").get();
+      assert.equal(refused.n, 0);
+    `);
+  });
+
+  it("redacts codes and tokens from the logged submit refusal", () => {
+    runScenario(`
+      const { tools } = makeContext(5, {
+        posts: [{
+          method: "POST", url: "https://ats.example/verify/Ab3dEf9GhJkLmNoPqRsT12345/confirm", status: 422, errorText: null,
+          bodyError: "Code 482913 is wrong; token Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2 expired", at: new Date().toISOString(),
+        }],
+      });
+      authorizeSubmit(5);
+      await tools.need_manual.handler({
+        cause: "site_down", reason: "Form came back",
+        tab_id: "tab-5", url: "https://ats.example/jobs/5", step: "Submit", notes: "Error shown",
+      });
+      assert.equal(isSubmitting(5), false, "an HTTP 422 is still a refusal");
+      const logged = db.query("SELECT message FROM events WHERE job_id = 5 AND message LIKE '%refused the submission%'").get().message;
+      assert.match(logged, /HTTP 422/);
+      assert.ok(logged.includes("https://ats.example/verify/[redacted]/confirm"), logged);
+      assert.doesNotMatch(logged, /Ab3dEf9GhJkLmNoPqRsT12345|482913|Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2/);
+    `);
+  });
+
   it("fixes get_account registration during submitting vs ambiguity, keeps CAPTCHAs out of skip_application, and supports new skip reasons", () => {
     runScenario(`
       const { tools: t1 } = makeContext(1);
