@@ -322,12 +322,12 @@ export function nextToSend(
   });
   const maybeGuesses = maybe.filter(p => deps.unsure.get(p.id)?.guess ?? (p.email_source === "guess" && p.promoted !== 1)).length;
   const guesses = guessing ? Math.max(0, guessesLeft(people, now, deps) - maybeGuesses) : 0;
-  // Drafts it may not send are left out before the day's places are counted out, so they hold none; an
-  // email that did go out today, by hand or not, still takes its place.
-  const free = people.filter(p => p.stage !== "drafted" || (!deps.refused.has(p.id) && !claimed.has(p.id)));
-  const first = todayList(free, store.leads(), s.perDay - maybe.length, now, tz, s.resuggestDays, guesses > 0).find(
-    p => p.email_source !== "guess" || p.promoted === 1 || guesses > 0,
-  );
+  // Drafts it may not send (refused, claimed or held, or an unchecked guess while no guess may go out) are
+  // left out before the day's places are counted out, so they hold none; an email that did go out today,
+  // by hand or not, still takes its place.
+  const mayGo = (p: Person) => !deps.refused.has(p.id) && !claimed.has(p.id) && (p.email_source !== "guess" || p.promoted === 1 || guesses > 0);
+  const free = people.filter(p => p.stage !== "drafted" || mayGo(p));
+  const first = todayList(free, store.leads(), s.perDay - maybe.length, now, tz, s.resuggestDays, guesses > 0)[0];
   return first ? { person: first, followUp: false } : null;
 }
 

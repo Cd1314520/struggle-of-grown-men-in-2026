@@ -190,6 +190,16 @@ describe("outreach auto-send", () => {
     expect(nextToSend(s, NOW, d)?.person.id).toBe(next.id);
   });
 
+  it("does not let an unchecked guess it may not send hold the day's last place", () => {
+    config.outreach = { ...config.outreach, perDay: 1 };
+    const s = store();
+    const [top, next] = [seed(s, "guess"), seed(s)];
+    // A guessed address the scout rated above low still waits for the owner's check when guesses may not go out.
+    s.db.run("UPDATE outreach_people SET email_confidence = 'medium' WHERE id = ?", [top.id]);
+    const { d } = deps(s, ok);
+    expect(nextToSend(s, NOW, d, { guesses: false })?.person.id).toBe(next.id);
+  });
+
   it("counts a refused draft the owner then sent by hand today against the day's places", () => {
     config.outreach = { ...config.outreach, perDay: 1 };
     const s = store();
