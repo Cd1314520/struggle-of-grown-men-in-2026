@@ -30,6 +30,9 @@ export interface Facts {
   current_title: string;
   school: string;
   degree: string;
+  // true only when the profile shows the degree finished (a past graduation date): a degree still being
+  // studied for is not the highest completed education.
+  degree_completed?: boolean;
   field: string;
   answers: {
     work_authorized?: YesNo;
@@ -156,8 +159,12 @@ function factOf(q: string, f: Facts): Fact | null {
   if (/^(current |most recent )?(company|employer)( name)?$/.test(q)) return text(f.current_company);
   if (/^(current |most recent )?(job )?title$|^current (role|position)$/.test(q)) return text(f.current_title);
   if (/^(school|university|college|institution)( name)?$/.test(q)) return text(f.school);
-  if (/^degree( type)?$|^(what is your )?highest (level of )?(completed )?(education|degree)( completed)?\??$/.test(q))
-    return text(f.degree, { choose: [exact(f.degree), /bachelor/i] });
+  const bachelor = /bachelor|^b\.?\s?[sa]\.?\b/i.test(f.degree) ? [/bachelor/i] : [];
+  if (/^degree( type)?$/.test(q)) return text(f.degree, { choose: [exact(f.degree), ...bachelor] });
+  // The degree being studied for is not a completed one; the real highest completed level is not in the
+  // profile, so the agent answers it.
+  if (/^(what is your )?highest (level of )?(completed )?(education|degree)( completed)?\??$/.test(q))
+    return f.degree_completed ? text(f.degree, { choose: [exact(f.degree), ...bachelor] }) : null;
   if (/^(discipline|major|field of study|area of study)$/.test(q)) return text(f.field);
   return null;
 }
@@ -465,6 +472,19 @@ async function fillField(tab: Tab, f: Field, plan: Plan, replace = false): Promi
   return option.text;
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+// Whether a graduation date ("May 2024", "2024-05") has passed; false when it is missing, unreadable or
+// marked as expected.
+function finished(graduated: string, now = new Date()): boolean {
+  const year = /\b(19|20)\d{2}\b/.exec(graduated)?.[0];
+  if (!year || /expect|anticipat|present|current|pursuing/i.test(graduated)) return false;
+  const named = MONTHS.findIndex(m => graduated.toLowerCase().includes(m));
+  const numbered = Number(/\b\d{4}-(\d{1,2})\b|\b(\d{1,2})\/\d{4}\b/.exec(graduated)?.slice(1).find(Boolean) ?? 0) - 1;
+  const month = named >= 0 ? named : numbered >= 0 && numbered < 12 ? numbered : 11;
+  return new Date(Number(year), month + 1, 1) <= now;
+}
+
 export function buildFacts(personal: Record<string, unknown>, mailbox: string, resume: string): Facts {
   const str = (v: unknown) => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
   const obj = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -500,6 +520,7 @@ export function buildFacts(personal: Record<string, unknown>, mailbox: string, r
     current_title: str(personal["current_title"]),
     school: str(school["school"]),
     degree: str(school["degree"]),
+    degree_completed: finished(str(school["graduated"])),
     field: str(school["field"]),
     answers,
   };

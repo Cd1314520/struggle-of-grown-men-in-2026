@@ -82,7 +82,8 @@ export function normalizeTenantDomain(urlOrDomain: string): string {
   if (hostname.endsWith(".myworkdaysite.com")) {
     const segments = url.pathname.split("/").filter(Boolean);
     const at = segments.findIndex(s => s.toLowerCase() === "recruiting");
-    const tenant = at < 0 ? undefined : segments[at + 1];
+    // A key this function made ("host/tenant") names the tenant alone, so it normalizes to itself.
+    const tenant = at < 0 ? (segments.length === 1 ? segments[0] : undefined) : segments[at + 1];
     if (!tenant) throw new Error("Workday domain requires employer tenant in path");
     return `${hostname}${portSuffix}/${decodeURIComponent(tenant).toLowerCase()}`;
   }
@@ -123,13 +124,33 @@ export interface PasswordRule {
 
 const DEFAULT_LENGTH = 16;
 const SUFFIX = "aA1!";
+// The shortest password made, and only when the site's own maximum asks for it: the suffix plus two random
+// characters.
+const SHORTEST = SUFFIX.length + 2;
+
+// Why no password can fit the site's stated limits; null when one can.
+function ruleProblem(rule: PasswordRule): string | null {
+  const min = Math.floor(rule.min ?? 0);
+  if (rule.max === undefined) return null;
+  const max = Math.floor(rule.max);
+  if (max < min) return `The stated longest password (${max}) is shorter than the stated shortest (${min}): check the limits the form gives.`;
+  if (max < SHORTEST)
+    return `The stated longest password (${max}) is too short for a password with upper and lower case, a digit and a symbol (at least ${SHORTEST}).`;
+  return null;
+}
 
 function passwordLength(rule: PasswordRule): number {
+  const problem = ruleProblem(rule);
+  if (problem) throw new Error(problem);
   const min = Math.max(SUFFIX.length + 4, Math.floor(rule.min ?? 0));
-  const max = Math.max(min, Math.floor(rule.max ?? 64));
+  const max = rule.max === undefined ? Math.max(min, 64) : Math.floor(rule.max);
   return Math.min(Math.max(DEFAULT_LENGTH, min), max);
 }
 
+const unsatisfiable = (problem: string, more: Record<string, unknown> = {}) =>
+  JSON.stringify({ ...more, error: "password_rule_unsatisfiable", message: `${problem} No password was made.` });
+
+// Throws when the rule cannot be met (ruleProblem).
 export function newPassword(rule: PasswordRule = {}): string {
   const length = passwordLength(rule) - SUFFIX.length;
   return randomBytes(length).toString("base64url").replace(/[-_]/g, "x").slice(0, length) + SUFFIX;
@@ -257,15 +278,45 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
   });
 };
 
-// A password to register with: a pending one that fits the rule is handed out again, so an interrupted
-// sign-up finishes with the same password; otherwise (it breaks the rule, or was for another or an unknown
-// email) a new one replaces it.
+// A password to register or reset with: a pending one that fits the rule is handed out again, so an
+// interrupted sign-up finishes with the same password and a second reset round never replaces one the site
+// may already have taken; otherwise (it breaks the rule, or was for another or an unknown email) a new one
+// replaces it.
 function registration(domain: string, mailbox: string, rule: PasswordRule, store: Database) {
   const pending = pendingReset(domain, store);
   if (pending && !breaksRule(pending.password, rule) && !movedEmail(pending, domain, mailbox, store) && !unknownEmail(pending, domain, store))
-    return { password: pending.password, candidate: pending.candidate };
+    return { password: pending.password, candidate: pending.candidate, reused: true };
   const password = newPassword(rule);
-  return { password, candidate: startPasswordReset(domain, password, mailbox, store) };
+  return { password, candidate: startPasswordReset(domain, password, mailbox, store), reused: false };
+}
+
+const signUp = (domain: string, mailbox: string, rule: PasswordRule, store: Database) => {
+  const { password, candidate } = registration(domain, mailbox, rule, store);
+  return { password, candidate };
+};
+
+// A password for the site's reset form of `domain` (a tenant key), kept pending until password_reset_done.
+// The email is the one the login is saved under (the stored login's, which may differ from the mailbox).
+export function resetPassword(domain: string, mailbox: string, rule: PasswordRule, store: Database): string {
+  const problem = ruleProblem(rule);
+  if (problem) return unsatisfiable(problem, { saved: false });
+  return store
+    .transaction(() => {
+      const { password, candidate, reused } = registration(domain, mailbox, rule, store);
+      return JSON.stringify({
+        email: loginEmail(domain, mailbox, store),
+        password,
+        candidate,
+        saved: false,
+        ...(reused
+          ? {
+              reused:
+                "This is the pending password an earlier reset or sign-up handed out and never confirmed: the site may already have it. Try signing in with it first; if the reset form refuses it as the current or a recent password, the site already took it. Either way, once signing in with it works, call password_reset_done with this candidate.",
+            }
+          : {}),
+      });
+    })
+    .immediate();
 }
 
 export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule, store: Database): string {
@@ -281,6 +332,9 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
     });
   }
 
+  const problem = allowCreate ? ruleProblem(rule) : null;
+  if (problem) return unsatisfiable(problem, { existing: false });
+
   const stored = store.query<{ email: string; password: string }, [string]>("SELECT email, password FROM accounts WHERE domain = ?").get(key);
   const existingRow = stored && { email: stored.email, password: reveal(stored.password, key, store) };
 
@@ -289,7 +343,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   if (existingRow && allowCreate && breaksRule(existingRow.password, rule)) {
     return JSON.stringify({
       email: existingRow.email,
-      ...registration(key, mailbox, rule, store),
+      ...signUp(key, mailbox, rule, store),
       existing: false,
       saved: false,
       replaced:
@@ -326,7 +380,7 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   // leave credentials that look like an account.
   return JSON.stringify({
     email: cleanMailbox,
-    ...registration(key, mailbox, rule, store),
+    ...signUp(key, mailbox, rule, store),
     existing: false,
     saved: false,
     note: "Register with these. They become the stored login once the site confirms the new account (it says so, or signing in with them works): then call password_reset_done with this candidate. If the sign-up fails, do not call it.",
