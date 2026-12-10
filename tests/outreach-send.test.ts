@@ -200,6 +200,19 @@ describe("outreach auto-send", () => {
     expect(nextToSend(s, NOW, d, { guesses: false })?.person.id).toBe(next.id);
   });
 
+  it("still counts an unchecked guess sent today and set back to drafted against the day's places", () => {
+    config.outreach = { ...config.outreach, perDay: 1 };
+    const s = store();
+    const [top, next] = [seed(s, "guess"), seed(s)];
+    const { d } = deps(s, ok);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(top.id, { stage: "sent" }, s, NOW, unsure)).toBeNull();
+    expect(changePerson(top.id, { stage: "drafted" }, s, NOW, unsure)).toBeNull();
+    expect([s.person(top.id)?.stage, s.person(top.id)?.sent_on]).toEqual(["drafted", DAY]);
+    expect(nextToSend(s, NOW, d, { guesses: false })).toBeNull();
+    expect(next.stage).toBe("drafted");
+  });
+
   it("counts a refused draft the owner then sent by hand today against the day's places", () => {
     config.outreach = { ...config.outreach, perDay: 1 };
     const s = store();

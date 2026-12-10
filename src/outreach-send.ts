@@ -327,7 +327,8 @@ export function nextToSend(
   // by hand or not, still takes its place.
   const mayGo = (p: Person) => !deps.refused.has(p.id) && !claimed.has(p.id) && (p.email_source !== "guess" || p.promoted === 1 || guesses > 0);
   const free = people.filter(p => p.stage !== "drafted" || mayGo(p));
-  const first = todayList(free, store.leads(), s.perDay - maybe.length, now, tz, s.resuggestDays, guesses > 0)[0];
+  const sentAway = people.filter(p => p.stage === "drafted" && !mayGo(p) && p.sent_on === today).length;
+  const first = todayList(free, store.leads(), s.perDay - maybe.length - sentAway, now, tz, s.resuggestDays, guesses > 0)[0];
   return first ? { person: first, followUp: false } : null;
 }
 
