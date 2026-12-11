@@ -362,7 +362,7 @@ function shingles(text: string) {
   return out;
 }
 
-type Twinnable = Pick<Job, "company" | "title" | "description">;
+type Twinnable = Pick<Job, "company" | "title" | "description"> & { url?: string | null };
 interface Prepared {
   title: string;
   description: string | null;
@@ -408,6 +408,21 @@ function prepare(j: Twinnable): Prepared {
 }
 const textOf = (p: Prepared) => (p.text ??= shingles(p.description ?? ""));
 
+// Query parameters that carry a posting's id.
+export const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
+// An id tag in a title ("(R-12345)", "REQ-12345", "JR12345"), which TITLE_TAGS drops from its words.
+const TITLE_REQ = /\b((?:req|jr|r)-?\d{3,})\b/i;
+// The requisition id a posting names: an id parameter of its link, else an id tag in its title.
+export function requisitionOf(j: { title: string; url?: string | null }): string | null {
+  const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  try {
+    const param = j.url ? [...new URL(j.url).searchParams].find(([name, value]) => ID_PARAMS.test(name) && compact(value)) : undefined;
+    if (param) return compact(param[1]);
+  } catch {}
+  const tag = TITLE_REQ.exec(j.title)?.[1];
+  return tag ? compact(tag) : null;
+}
+
 // An employer's jobs without their descriptions, which are most of a row's bytes and which matching only
 // reads for the few titles close enough to compare bodies (descriptionOf). An employer with thousands of
 // postings made every new posting, and every duplicate sweep, read hundreds of megabytes.
@@ -447,7 +462,14 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
     const theirTerm = term && titleWords(c.title).term;
     if (theirTerm && theirTerm !== term) continue;
     const theirs = prepare(c).tokens;
-    if (prepare(c).key === mine.key) return found(c);
+    if (prepare(c).key === mine.key) {
+      // The same title under two different requisition ids is two openings unless the bodies match.
+      const [ours, their] = [requisitionOf(j), requisitionOf(c)];
+      if (!ours || !their || ours === their) return found(c);
+      const [a, b] = [descriptionOf(j) ?? "", descriptionOf(c) ?? ""];
+      if (a.length > 400 && b.length > 400 && similarAtLeast(textOf(prepare(j)), textOf(prepare(c)), 0.85)) return found(c);
+      continue;
+    }
     const overlap = jaccard(tokens, theirs);
     if (overlap < 0.5) continue;
     const differing = [...tokens].filter(t => !theirs.has(t)).concat([...theirs].filter(t => !tokens.has(t)));
