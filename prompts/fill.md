@@ -132,6 +132,6 @@ The candidate's notes for tailoring the resume. Their facts count as what the ca
 
 {{resumeNotes}}
 
-## Job description
+{{storyBank}}## Job description
 
 {{description}}

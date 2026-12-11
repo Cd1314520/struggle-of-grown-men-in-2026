@@ -72,6 +72,8 @@ export interface Config {
   // A form that requires a cover letter: "skip" drops the application; "draft" has the fill worker
   // draft one and park it for the owner to edit and approve, whatever `approval` says.
   coverLetters?: "skip" | "draft";
+  // With coverLetters "draft": the worker's letter goes in unread on a job scoring this or higher; the rest are dropped.
+  coverLetterMinScore?: number;
   // The owner writes the prose of a job scoring above this themselves: its required cover letter and essay
   // questions park for them. At or below it, the fill worker writes them and enters them without waiting.
   // Absent: every required cover letter parks on its draft, and the worker answers essay questions.
@@ -164,6 +166,17 @@ export const describing = () => !!config.targets.describe?.trim();
 export const ownerWrites = (score: number | null | undefined) => config.ownWritingAbove != null && score != null && score > config.ownWritingAbove;
 // Whether the fill worker's own cover letter goes in without waiting for the owner.
 export const sendsOwnLetter = (score: number | null | undefined) => config.ownWritingAbove != null && !ownerWrites(score);
+// What becomes of a required cover letter on a job with this score: the application is dropped ("skip"), the
+// worker's letter goes in unread ("send"), or it parks on the worker's draft for the owner ("park").
+// `coverLetterMinScore` decides it alone where set; `ownWritingAbove` still decides the essay questions.
+export function letterPlan(score: number | null | undefined): "skip" | "send" | "park" {
+  if (config.coverLetters !== "draft") return "skip";
+  const min = config.coverLetterMinScore;
+  if (min == null) return sendsOwnLetter(score) ? "send" : "park";
+  return score != null && score >= min ? "send" : "skip";
+}
+// Whether the worker's own cover letter goes in at once, with no park and no gate.
+export const letterWithoutWait = (score: number | null | undefined) => letterPlan(score) === "send";
 
 export const publicUrl = () => (config.publicUrl ?? `http://localhost:${config.port}`).replace(/\/$/, "");
 

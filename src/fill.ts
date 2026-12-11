@@ -3,7 +3,7 @@ import { copyFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
 import { checkAutoApprovedPractice } from "./auto";
-import { browserSlot, config, jobDir, ownerWrites, PROFILE, readProfile, sendsOwnLetter } from "./config";
+import { browserSlot, config, jobDir, letterPlan, ownerWrites, PROFILE, readProfile } from "./config";
 import { isCapacityError } from "./errors";
 import { db, lastEventId, logEvent, moveJob, notifyJobChange, stepsSince, updateJob, type Job } from "./db";
 import { isSubmitting, isVerifying, queueDraftRecovery, queueVerification, rememberSlot } from "./fill-state";
@@ -41,14 +41,33 @@ const REFERENCES =
   "Never invent a reference. Leave optional reference fields empty. When the form requires references (names and contact details of people to contact), the candidate does not apply: call `skip_application` with `requires: references` and the field's label in `note`, as soon as you see it and before filling further. A question asking only whether references can be provided is answered from the answer bank, not skipped. When the form makes completed coursework a condition of applying and the answer bank says the candidate has not completed it, call `skip_application` with `requires: coursework` and the question in `note`.";
 const LETTER_ENTRY =
   "paste it into a text box, or upload `cover_letter.txt` from this application's folder (if the upload refuses a .txt file, call `need_manual`)";
-export const coverLetterRule = (score: number | null = null) =>
-  config.coverLetters === "draft"
-    ? `- **Cover letters and references:** leave an optional cover letter field or upload empty. When the form requires a cover letter, call \`cover_letter\` with the field's label and your draft. ${
-        sendsOwnLetter(score)
-          ? `No one reads this letter before it is sent, so edit the draft as "Editing a free-text answer" below says before you call. It returns the letter to enter, exactly as written: ${LETTER_ENTRY}.`
-          : `If it returns the candidate's approved letter, enter that exactly: ${LETTER_ENTRY}. Otherwise the application parks while the candidate reads and edits your draft; stop.`
-      } Write the draft in under 250 words from the resume and the answer bank only, with one or two specifics from the posting: what draws the candidate to this role, the one or two projects that match it best with their real numbers, and when they can start. Plain sentences under the writing rules: no invented facts, tools or numbers, no em or en dashes, no generic openers. ${REFERENCES}`
-    : `- **Cover letters and references:** never write a cover letter. Leave an optional cover letter field or upload empty. When the form requires a cover letter, the candidate does not apply: call \`skip_application\` with \`requires: cover_letter\` and the field's label in \`note\`, as soon as you see it and before filling further. ${REFERENCES}`;
+// A letter that goes in unread on a job scoring `coverLetterMinScore` or more: what it says and how it reads.
+const UNREAD_LETTER =
+  'No one reads this letter before it is sent, not even the candidate, so the editing step is mandatory: write a draft, edit it as "Editing a free-text answer" below says, and call `cover_letter` only with the edited letter. ' +
+  "Write it as the candidate, in the first person and in their own plain voice; their own answers in the answer bank are the sample to match. " +
+  "Draw only on the resume you upload, the resume notes (profile/resume-notes.md), the answer bank (profile/answers.md) and the story bank (profile/story-bank.md), all below. " +
+  "Read the posting for what the company actually makes or does; when it does not say, read the company's own website in a new tab and close that tab after. " +
+  "Then connect one or two of the candidate's real projects to that work, with their real numbers. " +
+  'Keep it between 60 and 250 words, in plain sentences under the writing rules: no invented facts, tools, numbers or employers, no em or en dashes, and no generic opener ("I am writing to apply", "I am excited to apply").';
+export const coverLetterRule = (score: number | null = null) => {
+  const plan = letterPlan(score);
+  if (plan === "skip")
+    return `- **Cover letters and references:** never write a cover letter. Leave an optional cover letter field or upload empty. When the form requires a cover letter, the candidate does not apply: call \`skip_application\` with \`requires: cover_letter\` and the field's label in \`note\`, as soon as you see it and before filling further. ${REFERENCES}`;
+  if (plan === "send" && config.coverLetterMinScore != null)
+    return `- **Cover letters and references:** leave an optional cover letter field or upload empty. When the form requires a cover letter, call \`cover_letter\` with the field's label and your letter. It returns the letter to enter, exactly as written: ${LETTER_ENTRY}. ${UNREAD_LETTER} ${REFERENCES}`;
+  return `- **Cover letters and references:** leave an optional cover letter field or upload empty. When the form requires a cover letter, call \`cover_letter\` with the field's label and your draft. ${
+    plan === "send"
+      ? `No one reads this letter before it is sent, so edit the draft as "Editing a free-text answer" below says before you call. It returns the letter to enter, exactly as written: ${LETTER_ENTRY}.`
+      : `If it returns the candidate's approved letter, enter that exactly: ${LETTER_ENTRY}. Otherwise the application parks while the candidate reads and edits your draft; stop.`
+  } Write the draft in under 250 words from the resume and the answer bank only, with one or two specifics from the posting: what draws the candidate to this role, the one or two projects that match it best with their real numbers, and when they can start. Plain sentences under the writing rules: no invented facts, tools or numbers, no em or en dashes, no generic openers. ${REFERENCES}`;
+};
+// The story bank, for the one letter the worker writes that no one reads first (`coverLetterMinScore`).
+export const storyBankSection = (score: number | null = null) => {
+  const stories = config.coverLetterMinScore != null && letterPlan(score) === "send" ? readProfile("story-bank.md").trim() : "";
+  return stories
+    ? `## Story bank\n\nThe candidate's own stories (profile/story-bank.md), for a cover letter. Their facts count as what the candidate has done.\n\n${stories}\n\n`
+    : "";
+};
 
 // Who writes a free-text answer that takes sentences about the candidate (`ownWritingAbove`).
 export const freeTextRule = (score: number | null = null) =>
@@ -179,7 +198,7 @@ export async function fill(rt: FillRuntime, job: Job, session: FillSession) {
   if (onPlaywright) tools["prefill"] = prefillTool(rt, ctx, prefillFacts);
   const guide = onPlaywright ? "browser-playwright" : "browser-omp";
   // An owner-reviewed cover-letter draft still counts as worker-written prose.
-  const canDraft = !isVerification && (!ownerWrites(job.score) || config.coverLetters === "draft");
+  const canDraft = !isVerification && (!ownerWrites(job.score) || letterPlan(job.score) !== "skip");
   const vars = {
     ...job,
     task: isVerification ? "verify one job application's submission status" : "submit one job application",
@@ -189,6 +208,7 @@ export async function fill(rt: FillRuntime, job: Job, session: FillSession) {
     personal: readProfile("personal.yml"),
     answers: readProfile("answers.md"),
     resumeNotes: readProfile("resume-notes.md"),
+    storyBank: isVerification ? "" : storyBankSection(job.score),
     lowStakes: lowStakesRule(),
     coverLetterRule: isVerification
       ? "- **Cover letters and references:** do not draft, enter, or upload any in verification-only mode."

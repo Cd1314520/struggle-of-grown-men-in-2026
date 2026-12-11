@@ -424,7 +424,7 @@ export const approvedCoverLetter = (jobId: number) =>
   db
     .query<{ answer: string }, [number]>("SELECT answer FROM application_answers WHERE job_id = ? AND kind = 'cover_letter' ORDER BY answered_at DESC LIMIT 1")
     .get(jobId)?.answer ?? null;
-// A letter the fill worker wrote that goes in without the candidate reading it first (`ownWritingAbove`).
+// A letter the fill worker wrote that goes in without the candidate reading it first (`ownWritingAbove`, `coverLetterMinScore`).
 // Stored like an approved one, so a later worker on this application is handed the same letter.
 export function saveCoverLetter(jobId: number, input: GateInput, letter: string) {
   const key = identity(requireJob(jobId), input);
