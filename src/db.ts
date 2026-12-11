@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DATA } from "./config";
 import { placeOf } from "./location";
 import { companyKey, squash } from "./company-key";
-import { connectDatabase, migrate, plainBackupWarning, plainPasswordBackup } from "./schema";
+import { connectDatabase, migrate, MIGRATIONS, plainBackupWarning, plainPasswordBackup } from "./schema";
 import { applicationStarted, AWAITING_OUTCOME, canMove, NOT_STARTED, OFF_BOARD, PARKED, to, UNASSESSED, type HoldReason, type Status } from "./status";
 
 // SQL lives with the module that owns the table: jobs, job_sources, status_changes, events and kv here,
@@ -988,7 +988,7 @@ export const kvOn = (database: typeof db) => {
 
 // A fresh database has nothing worth telling; an existing one records what changed under it.
 if (dbExisted) for (const migration of appliedMigrations) logEvent("system", `Database schema upgraded to version ${migration.version} (${migration.name})`);
-const plainBackup = dbExisted ? plainPasswordBackup(DB_PATH, appliedMigrations) : null;
+const plainBackup = dbExisted ? plainPasswordBackup(DB_PATH, MIGRATIONS) : null;
 if (plainBackup) {
   console.warn(plainBackupWarning(plainBackup));
   logEvent("system", plainBackupWarning(plainBackup));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { kvSet } from "../src/db";
-import { backedOff, backOff, clearBackoff } from "../src/limits";
+import { backedOff, backOff, clearBackoff, trackRetryDue } from "../src/limits";
 import { limitResetsAt as resetTime } from "../src/errors";
 
 describe("capacity back-off", () => {
@@ -74,5 +74,22 @@ describe("limitResetsAt, for a wait given as a span", () => {
     expect(resetTime(agy, now)).toBe(now.getTime() + 3_600_000 + 57 * 60_000 + 57_000);
     expect(resetTime("Resets in 45s.", now)).toBe(now.getTime() + 45_000);
     expect(resetTime("Resets in 2d3h.", now)).toBe(now.getTime() + 2 * 86_400_000 + 3 * 3_600_000);
+  });
+});
+
+describe("tracking retry throttle", () => {
+  const at = (iso: string) => Date.parse(iso);
+  it("lets a 15-minute interval run again 15 minutes after the last attempt, within the same UTC hour", () => {
+    expect(trackRetryDue("2026-12-10T10:05:00.000Z", 15, at("2026-12-10T10:21:00.000Z"))).toBe(true);
+    expect(trackRetryDue("2026-12-10T10:05:00.000Z", 15, at("2026-12-10T10:12:00.000Z"))).toBe(false);
+  });
+  it("still waits an hour between attempts when the interval is longer", () => {
+    expect(trackRetryDue("2026-12-10T10:59:00.000Z", 120, at("2026-12-10T11:01:00.000Z"))).toBe(false);
+    expect(trackRetryDue("2026-12-10T10:59:00.000Z", 120, at("2026-12-10T12:00:00.000Z"))).toBe(true);
+  });
+  it("treats a missing or unreadable attempt as due", () => {
+    expect(trackRetryDue(null, 15)).toBe(true);
+    expect(trackRetryDue("2026-12-10T10", 15, at("2026-12-10T10:30:00.000Z"))).toBe(true);
+    expect(trackRetryDue("garbage", 15)).toBe(true);
   });
 });

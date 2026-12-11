@@ -3,6 +3,10 @@ import { kvDelete, kvGet, kvSet } from "./db";
 
 // Whether the thing last stamped under `key` is due again. A period of 0 means never.
 export const due = (key: string, minutes: number) => minutes > 0 && Date.now() - Date.parse(kvGet(key) ?? "1970-01-01") > minutes * 60_000;
+// A tracking run that did not finish is tried again at most hourly, but never less often than the interval:
+// measured from the attempt's full timestamp. A missing or unreadable one (NaN) counts as due.
+export const trackRetryDue = (attempt: string | null | undefined, minutes: number, now = Date.now()) =>
+  !(now - Date.parse(attempt ?? "") < Math.min(minutes, 60) * 60_000);
 
 // Daily caps keep token spend and application volume bounded whatever a scan turns up.
 const today = () => new Date().toISOString().slice(0, 10);
