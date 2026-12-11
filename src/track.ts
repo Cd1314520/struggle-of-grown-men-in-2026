@@ -121,18 +121,28 @@ export async function trackMailbox(run: RunWorker) {
           }),
       },
       find_application: {
-        description: "Look up older open applications that are not in the list, by company or role title. Returns them with their open steps.",
-        parameters: schema({ query: S.str("Company name or role title, or a word of it") }),
+        description: `Look up older open applications that are not in the list, by company or role title. Returns up to ${FOUND_MAX}, newest first, with their open steps.`,
+        parameters: schema(
+          {
+            query: S.str("Company name or role title, or a word of it"),
+            offset: S.int(`How many matches to skip: pass the offset the last result named to see the next ${FOUND_MAX}`),
+          },
+          ["query"],
+        ),
         handler: args =>
           attempt(() => {
             const query = arg.str(args, "query").trim().toLowerCase();
             if (!query) return "ERROR: give a company or title to look for.";
-            const found = older.filter(j => `${j.company} ${j.title}`.toLowerCase().includes(query)).slice(0, FOUND_MAX);
+            const offset = Math.max(0, arg.optInt(args, "offset") ?? 0);
+            const matches = older.filter(j => `${j.company} ${j.title}`.toLowerCase().includes(query));
+            const found = matches.slice(offset, offset + FOUND_MAX);
             if (!found.length) return "No older open application matches.";
             const foundSteps = openSteps(found.map(j => j.id));
             for (const j of found) shown.add(j.id);
             for (const s of foundSteps) shownSteps.add(s.id);
-            return applicationList(found, foundSteps);
+            const rest = matches.length - offset - found.length;
+            const more = rest > 0 ? `\n\n(${rest} more: use offset=${offset + found.length} to continue.)` : "";
+            return applicationList(found, foundSteps) + more;
           }),
       },
       add_step: {
@@ -163,7 +173,8 @@ export async function trackMailbox(run: RunWorker) {
               source: "mail",
               message_id: arg.str(args, "message_id"),
             });
-            shownSteps.add(id);
+            // A repeat of a step that later mail closed stays closed: only a step still open can be updated.
+            if (added || openSteps([job.id]).some(s => s.id === id)) shownSteps.add(id);
             if (!added) return `Already recorded as step ${id}.`;
             job.status = "interview";
             logEvent("mail", `New step: ${title}`, job.id, "track");
@@ -191,7 +202,9 @@ export async function trackMailbox(run: RunWorker) {
             const state = arg.oneOf(args, "state", MAIL_STEP_STATES),
               note = arg.str(args, "note");
             const scheduledAt = arg.optStr(args, "scheduled_at");
-            changeStep(step.id, { state, note, ...(scheduledAt ? { scheduled_at: scheduledAt } : {}) });
+            // The note on a done step is the candidate's own: a later receipt does not replace one they wrote.
+            const keepNote = state === "done" && step.state === "done" && !!step.done_note;
+            changeStep(step.id, { state, ...(keepNote ? {} : { note }), ...(scheduledAt ? { scheduled_at: scheduledAt } : {}) });
             logEvent("mail", `${step.title}: ${state}. ${note}`, step.job_id, "track");
             return "Recorded.";
           }),
