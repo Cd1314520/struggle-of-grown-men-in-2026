@@ -4,6 +4,7 @@ import {
   db,
   getJob,
   getJobCheckpoint,
+  ID_PARAMS,
   jobSources,
   moveJob,
   notifyJobChange,
@@ -849,8 +850,6 @@ export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "req
   return null;
 }
 
-// Query parameters that carry a posting's id.
-const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
 // Whether an employer's listing URL names this requisition id: a whole path segment, or part of one after
 // an underscore ("/jobs/REQ-100", "/Hardware-Intern_R12345"), or an id parameter ("?gh_jid=100"). The last
 // segment and id parameters may also give it without its letter prefix ("/jobs/100" for "REQ-100"). An id
