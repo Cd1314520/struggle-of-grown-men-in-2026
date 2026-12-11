@@ -16,6 +16,7 @@
     "test": "bun test --timeout 60000",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "check:fast": "bun scripts/fast-check.ts --worktree",
     "check": "bun run typecheck && bun run lint && bun run format:check && bun run test",
     "prepare": "git config core.hooksPath .githooks"
   },

@@ -1,2 +1,5 @@
 #!/bin/sh
-exec bun run check
+# Fast check on every commit (changed files and their tests); the full check runs once per batch after the merge.
+# FULL_CHECK=1 git commit ... runs the full `bun run check` instead.
+if [ "$FULL_CHECK" = "1" ]; then exec bun run check; fi
+exec bun scripts/fast-check.ts
