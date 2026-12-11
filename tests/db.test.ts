@@ -1097,6 +1097,7 @@ describe("where SQL lives", () => {
     "src/referrals.ts",
     "src/leads.ts",
     "src/stats.ts", // reads only: the Overview's aggregates across jobs and status_changes
+    "src/job-archive.ts", // archive.db's job_text, and putting archived text back on a job
   ]);
   // Standalone tools that read a database by path rather than through the app's connection.
   const tools = new Set([
@@ -1106,6 +1107,7 @@ describe("where SQL lives", () => {
     "scripts/migrate.ts",
     "scripts/watch-known-boards.ts",
     "scripts/import-internscouter-outreach.ts", // reads jobs only, to tie old contacts to applications; writes through referrals.ts
+    "scripts/archive-skipped.ts", // moves old skipped jobs' text into archive.db, with the app stopped
   ]);
   it("keeps statements in the modules that own the tables", async () => {
     expect(files.length).toBeGreaterThan(20);

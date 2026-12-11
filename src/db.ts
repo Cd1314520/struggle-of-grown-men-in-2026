@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DATA } from "./config";
 import { placeOf } from "./location";
 import { companyKey, squash } from "./company-key";
+import { archivedDescription, archivePathFor, restoreDescription } from "./job-archive";
 import { connectDatabase, migrate, plainBackupWarning, plainPasswordBackup } from "./schema";
 import { applicationStarted, AWAITING_OUTCOME, canMove, NOT_STARTED, OFF_BOARD, PARKED, to, UNASSESSED, type HoldReason, type Status } from "./status";
 
@@ -72,6 +73,11 @@ const emit: Listener = change => {
 export const notifyJobChange = (jobId: number) => {
   emit({ type: "job", jobId });
 };
+
+// Long-skipped jobs keep their posting text in archive.db (scripts/archive-skipped.ts), not on the row.
+const ARCHIVE = archivePathFor(DB_PATH);
+// A job's posting text, from the archive when it was moved there.
+export const jobDescription = (job: Pick<Job, "id" | "description" | "found_at">) => job.description ?? archivedDescription(ARCHIVE, job);
 
 export const getJob = (id: number) => db.query<Job, [number]>("SELECT * FROM jobs WHERE id = ?").get(id);
 export const getJobCheckpoint = (id: number) =>
@@ -426,7 +432,9 @@ export function lightJobsOf(key: string): Job[] {
 function descriptionOf(j: Twinnable): string | null {
   if (!light.has(j) || !("id" in j) || typeof j.id !== "number") return j.description;
   light.delete(j);
-  j.description = db.query<{ description: string | null }, [number]>("SELECT description FROM jobs WHERE id = ?").get(j.id)?.description ?? null;
+  const row = db.query<Pick<Job, "id" | "description" | "found_at">, [number]>("SELECT id, description, found_at FROM jobs WHERE id = ?").get(j.id);
+  // An archived skipped job is compared on its archived text, as it was before the text moved.
+  j.description = row ? jobDescription(row) : null;
   return j.description;
 }
 
@@ -782,6 +790,8 @@ export function moveJob(id: number, from: Status | readonly Status[], move: Move
       .get(target, ...keys.map(k => fields[k] ?? null), id, JSON.stringify(sources));
     if (!row) return false;
     if (!PARKED.includes(target)) closeGates([id]);
+    // A job leaving "skipped" gets back the posting text archived while it sat there.
+    if (target !== "skipped" && sources.includes("skipped")) restoreDescription(db, ARCHIVE, id);
     return true;
   })();
   if (moved && !opts.quiet) emit({ type: "job", jobId: id });
