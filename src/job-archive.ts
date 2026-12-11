@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { connectDatabase } from "./schema";
 
@@ -14,6 +14,17 @@ export const ARCHIVE_SCHEMA =
   "CREATE TABLE IF NOT EXISTS job_text (job_id INTEGER PRIMARY KEY, url TEXT NOT NULL, found_at TEXT NOT NULL, description TEXT, archived_at TEXT)";
 export const archivePathFor = (dbPath: string) => join(dirname(dbPath), "archive.db");
 
+export function hasArchiveTable(db: Database, path: string): boolean {
+  const columns = db
+    .query<{ name: string }, []>("PRAGMA table_info(job_text)")
+    .all()
+    .map(column => column.name);
+  if (!columns.length) return false;
+  if (!columns.includes("url") || !columns.includes("found_at"))
+    throw new Error(`archive.db at ${path} is from an older draft without row identity; move it aside and run scripts/archive-skipped.ts again`);
+  return true;
+}
+
 // The row an archived text belongs to.
 export interface ArchivedRow {
   id: number;
@@ -23,19 +34,36 @@ export interface ArchivedRow {
 
 // One read-only connection per archive file, opened on first use. The archive is only written while the
 // app is stopped, so a connection kept open never misses rows.
-const connections = new Map<string, Database>();
-function archive(path: string): Database | null {
+interface ArchiveConnection {
+  db: Database;
+  hasTable: boolean;
+}
+
+const connections = new Map<string, ArchiveConnection>();
+function archive(path: string): ArchiveConnection | null {
   const open = connections.get(path);
   if (open) return open;
-  if (!existsSync(path)) return null;
+  try {
+    statSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
   const db = connectDatabase(path, "readonly");
-  connections.set(path, db);
-  return db;
+  try {
+    const connection = { db, hasTable: hasArchiveTable(db, path) };
+    connections.set(path, connection);
+    return connection;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 
 // For tests, which delete their temp directories (Windows will not while a file is open).
 export function closeArchives() {
-  for (const db of connections.values()) db.close();
+  for (const { db } of connections.values()) db.close();
   connections.clear();
 }
 
@@ -44,11 +72,11 @@ export function closeArchives() {
 // past the timeout, an I/O error, a damaged file) throws, so a status change that needs the text rolls back
 // and can be tried again.
 export function archivedDescription(path: string, job: ArchivedRow): string | null {
-  const db = archive(path);
-  if (!db) return null;
-  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_text'").get()) return null;
+  const connection = archive(path);
+  if (!connection?.hasTable) return null;
+  // A row with the same id, URL, and second of found_at is treated as the same posting and gets its text.
   return (
-    db
+    connection.db
       .query<{ description: string | null }, [number, string, string]>("SELECT description FROM job_text WHERE job_id = ? AND url = ? AND found_at = ?")
       .get(job.id, job.url, job.found_at)?.description ?? null
   );

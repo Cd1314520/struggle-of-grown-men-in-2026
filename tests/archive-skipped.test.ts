@@ -100,6 +100,25 @@ describe("archive-skipped script", () => {
     }
   });
 
+  it("rejects an older archive on read and apply without changing the main database", () => {
+    const f = fixture();
+    try {
+      const a = new Database(f.archivePath, { create: true });
+      a.run("CREATE TABLE job_text (job_id INTEGER PRIMARY KEY, description TEXT, archived_at TEXT)");
+      a.close();
+      const message = `archive.db at ${f.archivePath} is from an older draft without row identity; move it aside and run scripts/archive-skipped.ts again`;
+      expect(() => archivedDescription(f.archivePath, f.identity(1))).toThrow(message);
+
+      for (const days of [30, 365]) {
+        const before = f.rows();
+        expect(() => archiveSkipped({ dbPath: f.dbPath, apply: true, days })).toThrow(message);
+        expect(f.rows()).toEqual(before);
+      }
+    } finally {
+      cleanup(f);
+    }
+  });
+
   it("finishes a run that died after archiving, and replaces archived text that has since changed", () => {
     const f = fixture();
     try {
@@ -403,10 +422,19 @@ describe("archived descriptions in the app", () => {
       db.query("UPDATE jobs SET source = 'remotive', updated_at = datetime('now', '-40 days') WHERE id = ?").run(a);
       assert.equal(archive().cleared, 1);
       // The employer's own listing turns up: the job now applies through it and stays skipped.
-      assert.equal(store.insertJob({ url: "https://boards.example/acme-1", source: "greenhouse", company: "Acme 1", title: "Engineer", location: null, description: posting(1) }), null);
+      const employer = { url: "https://boards.example/acme-1", source: "greenhouse", company: "Acme 1", title: "Engineer", location: null, description: posting(1) };
+      db.run("CREATE TRIGGER block_switch BEFORE UPDATE OF url ON jobs BEGIN SELECT RAISE(ABORT, 'blocked listing switch'); END");
+      assert.throws(() => store.insertJob(employer), /blocked listing switch/);
+      assert.equal(store.getJob(a).description, null);
+      assert.equal(store.getJob(a).url, "https://ats.example/1");
+      assert.equal(store.getJob(a).source, "remotive");
+      db.run("DROP TRIGGER block_switch");
+
+      assert.equal(store.insertJob(employer), null);
       const job = store.getJob(a);
       assert.equal(job.status, "skipped");
-      assert.notEqual(job.url, "https://ats.example/1");
+      assert.equal(job.url, employer.url);
+      assert.equal(job.source, employer.source);
       assert.equal(job.description, posting(1));
       assert.ok(store.moveJob(a, "skipped", { status: "found", note: null }));
       assert.equal(store.getJob(a).description, posting(1));

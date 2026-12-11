@@ -518,12 +518,14 @@ export const appliedLocation = (job: Pick<Job, "location">) => job.location?.spl
 
 // Makes another listing the one a job is applied through. The old one stays on as a listing.
 export function applyThrough(job: Pick<Job, "id" | "url" | "source" | "location">, url: string, source: string, location: string | null) {
-  // Archived text names the row by its url (src/job-archive.ts): put it back before the url changes.
-  restoreDescription(db, ARCHIVE, job.id);
-  addSource(job.id, job.url, job.source, appliedLocation(job));
-  db.query("DELETE FROM job_sources WHERE url = ?").run(url);
-  const places = location ? [location, ...(job.location?.split(" | ") ?? []).filter(place => place !== location)].join(" | ") : job.location;
-  db.query("UPDATE jobs SET url = ?, source = ?, location = ? WHERE id = ?").run(url, source, places, job.id);
+  db.transaction(() => {
+    // Archived text names the row by its url (src/job-archive.ts): put it back before the url changes.
+    restoreDescription(db, ARCHIVE, job.id);
+    addSource(job.id, job.url, job.source, appliedLocation(job));
+    db.query("DELETE FROM job_sources WHERE url = ?").run(url);
+    const places = location ? [location, ...(job.location?.split(" | ") ?? []).filter(place => place !== location)].join(" | ") : job.location;
+    db.query("UPDATE jobs SET url = ?, source = ?, location = ? WHERE id = ?").run(url, source, places, job.id);
+  }).immediate();
 }
 
 // A role is often listed once per office. Whether `listing` is a better one to apply through than the

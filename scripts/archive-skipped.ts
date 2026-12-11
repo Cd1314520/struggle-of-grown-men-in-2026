@@ -11,7 +11,7 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ARCHIVE_SCHEMA, archivePathFor } from "../src/job-archive";
+import { ARCHIVE_SCHEMA, archivePathFor, hasArchiveTable } from "../src/job-archive";
 import { connectDatabase, openDatabase } from "../src/schema";
 
 export interface ArchiveOptions {
@@ -96,6 +96,14 @@ export function archiveSkipped(options: ArchiveOptions): ArchiveSummary {
   const archivePath = options.archivePath ?? archivePathFor(dbPath);
   const log = options.log ?? (() => {});
   if (!Number.isFinite(days) || days < 0) throw new Error(`--days must be a number of days, not ${days}`);
+  if (apply && existsSync(archivePath)) {
+    const probe = connectDatabase(archivePath, "readonly");
+    try {
+      hasArchiveTable(probe, archivePath);
+    } finally {
+      probe.close();
+    }
+  }
   const db = open(dbPath, apply);
   try {
     if (apply) takeWriteLock(db);
