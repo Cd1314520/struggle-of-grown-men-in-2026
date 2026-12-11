@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppRunningError, archiveSkipped, portListening } from "../scripts/archive-skipped";
 import { runReassessment } from "../scripts/reassess-backlog";
-import { ARCHIVE_SCHEMA, closeArchives } from "../src/job-archive";
+import { ARCHIVE_SCHEMA, archivedDescription, closeArchives, restoreDescription } from "../src/job-archive";
 import { openDatabase } from "../src/schema";
 
 const OLD = "datetime('now', '-40 days')";
@@ -33,7 +33,13 @@ function fixture() {
         "SELECT id, description, checklist, updated_at FROM jobs ORDER BY id",
       )
       .all();
-  return { dir, dbPath, db, rows, archivePath: join(dir, "archive.db") };
+  const identity = (id: number) =>
+    db.query<{ id: number; url: string; found_at: string }, [number]>("SELECT id, url, found_at FROM jobs WHERE id = ?").get(id) ?? {
+      id,
+      url: "",
+      found_at: "",
+    };
+  return { dir, dbPath, db, add, rows, identity, archivePath: join(dir, "archive.db") };
 }
 
 function cleanup(f: { dir: string; db: Database }) {
@@ -100,8 +106,10 @@ describe("archive-skipped script", () => {
       // An earlier run copied job 1 but died before clearing it; job 2's archived copy is from an earlier stint in "skipped".
       const a = new Database(f.archivePath, { create: true });
       a.run(ARCHIVE_SCHEMA);
-      a.query("INSERT INTO job_text VALUES (1, ?, datetime('now'))").run(text(1));
-      a.query("INSERT INTO job_text VALUES (2, 'older text', datetime('now', '-90 days'))").run();
+      const one = f.identity(1),
+        two = f.identity(2);
+      a.query("INSERT INTO job_text VALUES (1, ?, ?, ?, datetime('now'))").run(one.url, one.found_at, text(1));
+      a.query("INSERT INTO job_text VALUES (2, ?, ?, 'older text', datetime('now', '-90 days'))").run(two.url, two.found_at);
       a.close();
       const s = archiveSkipped({ dbPath: f.dbPath, apply: true });
       expect(s).toMatchObject({ candidates: 2, archived: 2, cleared: 2 });
@@ -168,6 +176,131 @@ describe("archive-skipped script", () => {
   });
 });
 
+const archivedAt = (path: string, id: number) => {
+  const a = new Database(path, { readonly: true });
+  try {
+    return a.query<{ archived_at: string }, [number]>("SELECT archived_at FROM job_text WHERE job_id = ?").get(id)?.archived_at ?? "";
+  } finally {
+    a.close();
+  }
+};
+const code = (error: unknown) => (error instanceof Error && "code" in error ? String(error.code) : String(error));
+
+describe("archived text belongs to the row it came from", () => {
+  it("archives and restores a job that reuses an archived job's id with byte-identical text", () => {
+    const f = fixture();
+    try {
+      archiveSkipped({ dbPath: f.dbPath, apply: true });
+      // Job 2 was archived long ago, then folded away; a later job takes its id with the same text and ages into the archive.
+      const old = new Database(f.archivePath);
+      old.run("UPDATE job_text SET archived_at = datetime('now', '-50 days') WHERE job_id = 2");
+      old.close();
+      f.db.run("DELETE FROM jobs WHERE id = 2");
+      f.db
+        .query(
+          `INSERT INTO jobs (id, url, source, company, title, status, description, found_at, updated_at)
+           VALUES (2, 'https://ats.example/2-new', 'test', 'Acme', 'Engineer 2', 'skipped', ?, datetime('now', '-40 days'), datetime('now', '-35 days'))`,
+        )
+        .run(text(2));
+      expect(archiveSkipped({ dbPath: f.dbPath, apply: true })).toMatchObject({ candidates: 1, archived: 1, cleared: 1 });
+      const b = f.identity(2);
+      expect(archivedDescription(f.archivePath, b)).toBe(text(2));
+      expect(restoreDescription(f.db, f.archivePath, 2)).toBe(true);
+      expect(f.rows()[1]?.description).toBe(text(2));
+    } finally {
+      cleanup(f);
+    }
+  });
+
+  it("gives no text to a job that reuses an archived job's id in the same second", () => {
+    const f = fixture();
+    try {
+      archiveSkipped({ dbPath: f.dbPath, apply: true });
+      const a = f.identity(1);
+      f.db.run("DELETE FROM jobs WHERE id = 1");
+      // Found in the second job 1 was archived, and (a clock set back) in the second job 1 was found.
+      for (const found of [archivedAt(f.archivePath, 1), a.found_at]) {
+        f.db.run("DELETE FROM jobs WHERE id = 1");
+        f.db
+          .query(
+            "INSERT INTO jobs (id, url, source, company, title, status, found_at) VALUES (1, 'https://ats.example/new', 'test', 'Other', 'Designer', 'skipped', ?)",
+          )
+          .run(found);
+        expect(archivedDescription(f.archivePath, f.identity(1))).toBeNull();
+        expect(restoreDescription(f.db, f.archivePath, 1)).toBe(false);
+        expect(f.rows()[0]?.description).toBeNull();
+      }
+    } finally {
+      cleanup(f);
+    }
+  });
+
+  it("rolls back a reassess-backlog requeue when the archive cannot be read, and the retry restores the text", () => {
+    const f = fixture();
+    try {
+      f.db.run("UPDATE jobs SET score = 40 WHERE id = 1");
+      archiveSkipped({ dbPath: f.dbPath, apply: true });
+      // Another process holds the archive past the busy timeout.
+      const lock = new Database(f.archivePath);
+      lock.run("BEGIN EXCLUSIVE");
+      try {
+        expect(() => runReassessment({ dbPath: f.dbPath, apply: true, silent: true })).toThrow();
+      } finally {
+        lock.run("ROLLBACK");
+        lock.close();
+      }
+      const job = () => f.db.query<{ status: string; description: string | null }, []>("SELECT status, description FROM jobs WHERE id = 1").get();
+      expect(job()).toEqual({ status: "skipped", description: null });
+      runReassessment({ dbPath: f.dbPath, apply: true, silent: true });
+      expect(job()).toEqual({ status: "triaged", description: text(1) });
+    } finally {
+      cleanup(f);
+    }
+  }, 30_000);
+});
+
+describe("archive-skipped --apply and the running app", () => {
+  it("holds the write lock from the first count to the last clear", () => {
+    const f = fixture();
+    try {
+      f.db.run("PRAGMA busy_timeout = 0");
+      // The app tries to re-skip job 1 (making it recent) at each step of the run.
+      const tries: string[] = [];
+      const s = archiveSkipped({
+        dbPath: f.dbPath,
+        apply: true,
+        batch: 1,
+        log: line => {
+          if (/^Cleared|^Run again/.test(line)) return;
+          try {
+            f.db.run("UPDATE jobs SET updated_at = datetime('now') WHERE id = 1");
+            tries.push("wrote");
+          } catch (error) {
+            tries.push(code(error));
+          }
+        },
+      });
+      expect(tries).toEqual(["SQLITE_BUSY", "SQLITE_BUSY"]);
+      expect(s).toMatchObject({ candidates: 2, archived: 2, cleared: 2 });
+    } finally {
+      cleanup(f);
+    }
+  });
+
+  it("says to stop the app when a database not yet in WAL mode is busy at open", () => {
+    const f = fixture();
+    try {
+      f.db.run("PRAGMA journal_mode = DELETE");
+      f.db.run("BEGIN IMMEDIATE");
+      expect(() => archiveSkipped({ dbPath: f.dbPath, apply: true })).toThrow(AppRunningError);
+      f.db.run("ROLLBACK");
+      expect(f.rows()[0]?.description).toBe(text(1));
+    } finally {
+      cleanup(f);
+    }
+  }, 30_000);
+});
+
 // A scenario starts a fresh bun process: allow it more than the default 5 seconds on a busy machine.
 const SCENARIO_MS = 30_000;
 
@@ -180,7 +313,8 @@ function scenario(body: string) {
     import { Database } from "bun:sqlite";
     import * as store from ${JSON.stringify(join(root, "src/db.ts"))};
     import { archiveSkipped } from ${JSON.stringify(join(root, "scripts/archive-skipped.ts"))};
-    import { ARCHIVE_SCHEMA } from ${JSON.stringify(join(root, "src/job-archive.ts"))};
+    import { ARCHIVE_SCHEMA, closeArchives } from ${JSON.stringify(join(root, "src/job-archive.ts"))};
+    import { readFileSync, writeFileSync } from "node:fs";
     const { db } = store;
     const posting = n => "Posting " + n + " ".padEnd(1000, "y");
     function skippedLongAgo(n) {
@@ -190,7 +324,8 @@ function scenario(body: string) {
       return id;
     }
     const archive = () => archiveSkipped({ dbPath: db.filename, apply: true });
-    void ARCHIVE_SCHEMA; void Database;
+    const archivePath = db.filename.slice(0, -"app.db".length) + "archive.db";
+    void ARCHIVE_SCHEMA; void Database; void closeArchives; void readFileSync; void writeFileSync; void archivePath;
     ${body}
     db.close();`;
   try {
@@ -261,6 +396,53 @@ describe("archived descriptions in the app", () => {
   );
 
   it(
+    "stay with a skipped job whose aggregator listing gives way to the employer's own",
+    () => {
+      scenario(`
+      const a = skippedLongAgo(1);
+      db.query("UPDATE jobs SET source = 'remotive', updated_at = datetime('now', '-40 days') WHERE id = ?").run(a);
+      assert.equal(archive().cleared, 1);
+      // The employer's own listing turns up: the job now applies through it and stays skipped.
+      assert.equal(store.insertJob({ url: "https://boards.example/acme-1", source: "greenhouse", company: "Acme 1", title: "Engineer", location: null, description: posting(1) }), null);
+      const job = store.getJob(a);
+      assert.equal(job.status, "skipped");
+      assert.notEqual(job.url, "https://ats.example/1");
+      assert.equal(job.description, posting(1));
+      assert.ok(store.moveJob(a, "skipped", { status: "found", note: null }));
+      assert.equal(store.getJob(a).description, posting(1));
+    `);
+    },
+    SCENARIO_MS,
+  );
+
+  it(
+    "keep a job skipped when the archive cannot be read, and come back on the retry",
+    () => {
+      scenario(`
+      const a = skippedLongAgo(1);
+      assert.equal(archive().cleared, 1);
+      const good = readFileSync(archivePath);
+      writeFileSync(archivePath, "not a database ".repeat(200));
+      assert.throws(() => store.moveJob(a, "skipped", { status: "found", note: null }));
+      assert.equal(store.getJob(a).status, "skipped");
+      assert.equal(store.getJob(a).description, null);
+      // The job page shows no text and logs why.
+      const errors = [];
+      const original = console.error;
+      console.error = line => errors.push(String(line));
+      assert.equal(store.shownDescription(store.getJob(a)), null);
+      console.error = original;
+      assert.match(errors.join("\\n"), /archived description/);
+      closeArchives();
+      writeFileSync(archivePath, good);
+      assert.ok(store.moveJob(a, "skipped", { status: "found", note: null }));
+      assert.equal(store.getJob(a).description, posting(1));
+    `);
+    },
+    SCENARIO_MS,
+  );
+
+  it(
     "still tell a different posting with a close title apart from an archived job",
     () => {
       scenario(`
@@ -279,19 +461,21 @@ describe("archived descriptions in the app", () => {
 });
 
 // The helper the app uses to read an archive with no table yet (an interrupted first run).
-it("reads nothing from an archive file without its table", async () => {
+it("reads nothing from an archive file without its table", () => {
   const dir = mkdtempSync(join(tmpdir(), "archive-empty-"));
   try {
     const path = join(dir, "archive.db");
     new Database(path, { create: true }).close();
-    const { archivedDescription } = await import("../src/job-archive");
-    expect(archivedDescription(path, { id: 1, found_at: "2000-01-01 00:00:00" })).toBeNull();
+    const job = { id: 1, url: "https://ats.example/1", found_at: "2000-01-01 00:00:00" };
+    expect(archivedDescription(path, job)).toBeNull();
+    expect(archivedDescription(join(dir, "missing.db"), job)).toBeNull();
     closeArchives();
     const a = new Database(path);
     a.run(ARCHIVE_SCHEMA);
-    a.query("INSERT INTO job_text VALUES (1, 'kept', datetime('now'))").run();
+    a.query("INSERT INTO job_text VALUES (1, ?, ?, 'kept', datetime('now'))").run(job.url, job.found_at);
     a.close();
-    expect(archivedDescription(path, { id: 1, found_at: "2000-01-01 00:00:00" })).toBe("kept");
+    expect(archivedDescription(path, job)).toBe("kept");
+    expect(archivedDescription(path, { ...job, id: 2 })).toBeNull();
     closeArchives();
   } finally {
     rmSync(dir, { recursive: true, force: true });

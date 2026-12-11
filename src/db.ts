@@ -76,8 +76,17 @@ export const notifyJobChange = (jobId: number) => {
 
 // Long-skipped jobs keep their posting text in archive.db (scripts/archive-skipped.ts), not on the row.
 const ARCHIVE = archivePathFor(DB_PATH);
-// A job's posting text, from the archive when it was moved there.
-export const jobDescription = (job: Pick<Job, "id" | "description" | "found_at">) => job.description ?? archivedDescription(ARCHIVE, job);
+// A job's posting text, from the archive when it was moved there. Throws when the archive cannot be read.
+export const jobDescription = (job: Pick<Job, "id" | "url" | "description" | "found_at">) => job.description ?? archivedDescription(ARCHIVE, job);
+// The same for a page or a score, which can be read again later: a failed archive read is logged and shows no text.
+export function shownDescription(job: Pick<Job, "id" | "url" | "description" | "found_at">): string | null {
+  try {
+    return jobDescription(job);
+  } catch (error) {
+    console.error(`Could not read job ${job.id}'s archived description: ${error instanceof Error ? error.message : String(error)}`);
+    return null;
+  }
+}
 
 export const getJob = (id: number) => db.query<Job, [number]>("SELECT * FROM jobs WHERE id = ?").get(id);
 export const getJobCheckpoint = (id: number) =>
@@ -432,7 +441,9 @@ export function lightJobsOf(key: string): Job[] {
 function descriptionOf(j: Twinnable): string | null {
   if (!light.has(j) || !("id" in j) || typeof j.id !== "number") return j.description;
   light.delete(j);
-  const row = db.query<Pick<Job, "id" | "description" | "found_at">, [number]>("SELECT id, description, found_at FROM jobs WHERE id = ?").get(j.id);
+  const row = db
+    .query<Pick<Job, "id" | "url" | "description" | "found_at">, [number]>("SELECT id, url, description, found_at FROM jobs WHERE id = ?")
+    .get(j.id);
   // An archived skipped job is compared on its archived text, as it was before the text moved.
   j.description = row ? jobDescription(row) : null;
   return j.description;
@@ -507,6 +518,8 @@ export const appliedLocation = (job: Pick<Job, "location">) => job.location?.spl
 
 // Makes another listing the one a job is applied through. The old one stays on as a listing.
 export function applyThrough(job: Pick<Job, "id" | "url" | "source" | "location">, url: string, source: string, location: string | null) {
+  // Archived text names the row by its url (src/job-archive.ts): put it back before the url changes.
+  restoreDescription(db, ARCHIVE, job.id);
   addSource(job.id, job.url, job.source, appliedLocation(job));
   db.query("DELETE FROM job_sources WHERE url = ?").run(url);
   const places = location ? [location, ...(job.location?.split(" | ") ?? []).filter(place => place !== location)].join(" | ") : job.location;

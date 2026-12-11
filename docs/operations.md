@@ -151,9 +151,9 @@ Codex workers keep their whole conversation, including the passwords `get_accoun
 
 ## Archiving old skipped jobs
 
-Almost every row in `jobs` is a skipped job, and their posting text is most of `data/app.db`. `scripts/archive-skipped.ts` moves the `description` of jobs skipped and untouched for 30 days (`--days N` to change it) into `data/archive.db` (table `job_text`), checks the copy, and only then clears it from `app.db`. `checklist` stays. When such a job leaves "skipped" (un-skipped by hand, requeued by `scripts/reassess-backlog.ts`, or reassessed when a better listing is folded into it), its text is put back on the row. While it stays skipped, the job page, its ATS score and duplicate matching read the text from the archive. The posting search box does not see archived text. Keep `archive.db` next to `app.db` and back them up together: deleting it loses that text.
+Almost every row in `jobs` is a skipped job, and their posting text is most of `data/app.db`. `scripts/archive-skipped.ts` moves the `description` of jobs skipped and untouched for 30 days (`--days N` to change it) into `data/archive.db` (table `job_text`, one row per job, naming the job by id, url and `found_at` so a later job that reuses the id never gets another job's text), checks the copy, and only then clears it from `app.db`. `checklist` stays. When such a job leaves "skipped" (un-skipped by hand, requeued by `scripts/reassess-backlog.ts`, or reassessed when a better listing is folded into it), its text is put back on the row. While it stays skipped, the job page, its ATS score and duplicate matching read the text from the archive. The posting search box does not see archived text. Keep `archive.db` next to `app.db` and back them up together: deleting it loses that text.
 
-A dry run is safe while the app runs. `--apply` refuses while anything listens on the app's port or holds the database's write lock. In PowerShell, from `E:\internship\auto-apply`:
+A dry run is safe while the app runs. `--apply` refuses while anything listens on the app's port or holds the database's write lock, and then keeps that lock itself until copying, checking and clearing are done. If the archive cannot be read (locked or damaged), un-skipping or requeuing an archived job fails and changes nothing, so it can be retried once the file is back; the job page and ATS score then show no text and log the error. In PowerShell, from `E:\internship\auto-apply`:
 
 ```powershell
 bun scripts/archive-skipped.ts                       # dry run: count and MB that would move
@@ -163,4 +163,4 @@ bun scripts/archive-skipped.ts --apply --vacuum      # archive, then compact app
 Remove-Item E:\ai-tools\auto-apply-watchdog\PAUSE    # the watchdog starts the app again within a few minutes
 ```
 
-`VACUUM` rewrites the whole database: it needs free disk about the size of `app.db` and takes a minute or two. Without `--vacuum` the cleared space is reused by SQLite but the file does not shrink. Rerunning is safe: text already archived is skipped.
+`VACUUM` rewrites the whole database: it needs free disk about the size of `app.db` and takes a minute or two. Without `--vacuum` the cleared space is reused by SQLite but the file does not shrink. Rerunning is safe: text already archived for the same job is left as it is.
