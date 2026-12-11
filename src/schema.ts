@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import { accountsKey, ENCRYPTED_PREFIX, encryptPassword, isEncrypted, secretKeyPath } from "./account-crypto";
@@ -1001,13 +1001,26 @@ function isWholeDatabase(path: string, version: number) {
   }
 }
 
-// The backup an upgrade through "encrypt passwords" made still holds the passwords in the clear: the caller
-// says so, so the owner deletes it once the upgraded database works. Null when there is none.
-export function plainPasswordBackup(path: string, applied: readonly Migration[]): string | null {
-  const first = applied[0];
-  if (!first || !applied.some(m => m.up === encryptStoredPasswords)) return null;
-  const backup = backupPath(path, first.version - 1);
-  return existsSync(backup) && holdsPlainPasswords(backup) ? backup : null;
+// A backup taken before "encrypt passwords" (path.v<N>.bak, N below its version) still holds the passwords
+// in the clear: the caller says so on every start while one is on disk, so the owner deletes it once the
+// upgraded database works, also when the upgrade that encrypted them stopped before its own reminder.
+// The oldest such backup, or null when there is none.
+export function plainPasswordBackup(path: string, migrations: readonly Migration[]): string | null {
+  const encrypted = migrations.findIndex(m => m.up === encryptStoredPasswords) + 1;
+  if (!encrypted) return null;
+  let files: string[];
+  try {
+    files = readdirSync(dirname(path));
+  } catch {
+    return null;
+  }
+  const prefix = `${basename(path)}.v`;
+  const backups = files
+    .map(f => ({ f, v: f.startsWith(prefix) && f.endsWith(".bak") ? f.slice(prefix.length, -".bak".length) : "" }))
+    .filter(b => /^\d+$/.test(b.v) && Number(b.v) < encrypted)
+    .sort((a, b) => Number(a.v) - Number(b.v))
+    .map(b => join(dirname(path), b.f));
+  return backups.find(holdsPlainPasswords) ?? null;
 }
 
 // A backup of a database that never stored a password needs no warning.
