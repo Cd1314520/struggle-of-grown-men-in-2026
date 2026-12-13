@@ -4,7 +4,7 @@ import { DATA } from "./config";
 import { placeOf } from "./location";
 import { companyKey, squash } from "./company-key";
 import { archivedDescription, archivePathFor, restoreDescription } from "./job-archive";
-import { connectDatabase, migrate, plainBackupWarning, plainPasswordBackup } from "./schema";
+import { connectDatabase, migrate, MIGRATIONS, plainBackupWarning, plainPasswordBackup } from "./schema";
 import { applicationStarted, AWAITING_OUTCOME, canMove, NOT_STARTED, OFF_BOARD, PARKED, to, UNASSESSED, type HoldReason, type Status } from "./status";
 
 // SQL lives with the module that owns the table: jobs, job_sources, status_changes, events and kv here,
@@ -377,7 +377,7 @@ function shingles(text: string) {
   return out;
 }
 
-type Twinnable = Pick<Job, "company" | "title" | "description">;
+type Twinnable = Pick<Job, "company" | "title" | "description"> & { url?: string | null };
 interface Prepared {
   title: string;
   description: string | null;
@@ -423,6 +423,31 @@ function prepare(j: Twinnable): Prepared {
 }
 const textOf = (p: Prepared) => (p.text ??= shingles(p.description ?? ""));
 
+// Query parameters that carry a posting's id.
+export const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
+// An id tag in a title ("(R-12345)", "REQ-12345", "JR12345"), which TITLE_TAGS drops from its words.
+const TITLE_REQ = /\b((?:req|jr|r)-?\d{3,})\b/i;
+// The requisition id a posting names, with the kind of id it is: an id parameter of its link, else an
+// id tag in its title. Only ids of the same kind number the same openings: an aggregator's plain ?id= and
+// the employer's ?gh_jid= can name one opening, and plain ?id= values only compare on the same host.
+export interface Requisition {
+  family: string;
+  value: string;
+}
+export function requisitionOf(j: { title: string; url?: string | null }): Requisition | null {
+  const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  try {
+    const url = j.url ? new URL(j.url) : null;
+    const param = url && [...url.searchParams].find(([name, value]) => ID_PARAMS.test(name) && compact(value));
+    if (url && param) {
+      const name = param[0].toLowerCase();
+      return { family: name === "id" ? `id@${url.hostname}` : name, value: compact(param[1]) };
+    }
+  } catch {}
+  const tag = TITLE_REQ.exec(j.title)?.[1];
+  return tag ? { family: "title", value: tag.replace(/\D/g, "") } : null;
+}
+
 // An employer's jobs without their descriptions, which are most of a row's bytes and which matching only
 // reads for the few titles close enough to compare bodies (descriptionOf). An employer with thousands of
 // postings made every new posting, and every duplicate sweep, read hundreds of megabytes.
@@ -466,7 +491,12 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
     const theirTerm = term && titleWords(c.title).term;
     if (theirTerm && theirTerm !== term) continue;
     const theirs = prepare(c).tokens;
-    if (prepare(c).key === mine.key) return found(c);
+    if (prepare(c).key === mine.key) {
+      // The same title under two different ids of the same kind is two openings, even on one template.
+      const [ours, their] = [requisitionOf(j), requisitionOf(c)];
+      if (ours && ours.family === their?.family && ours.value !== their.value) continue;
+      return found(c);
+    }
     const overlap = jaccard(tokens, theirs);
     if (overlap < 0.5) continue;
     const differing = [...tokens].filter(t => !theirs.has(t)).concat([...theirs].filter(t => !tokens.has(t)));
@@ -1013,7 +1043,7 @@ export const kvOn = (database: typeof db) => {
 
 // A fresh database has nothing worth telling; an existing one records what changed under it.
 if (dbExisted) for (const migration of appliedMigrations) logEvent("system", `Database schema upgraded to version ${migration.version} (${migration.name})`);
-const plainBackup = dbExisted ? plainPasswordBackup(DB_PATH, appliedMigrations) : null;
+const plainBackup = dbExisted ? plainPasswordBackup(DB_PATH, MIGRATIONS) : null;
 if (plainBackup) {
   console.warn(plainBackupWarning(plainBackup));
   logEvent("system", plainBackupWarning(plainBackup));

@@ -221,6 +221,165 @@ describe("the mailbox agent's brief", () => {
   `);
   });
 
+  it("lets the tracker reach an application older than the ones listed in its prompt", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    for (let id = 1; id <= 301; id++) {
+      job(id);
+      db.query("UPDATE jobs SET submitted_at = ? WHERE id = ?").run(at(Date.parse("2026-09-01T00:00:00Z") + id * 60000), id);
+    }
+    db.query("UPDATE jobs SET company = 'Oldco' WHERE id = 1").run();
+    const old = steps.addStep(getJob(1), { kind: "interview", title: "Screen", source: "mail" }).id;
+    let prompt = "";
+    const replies = [];
+    await trackMailbox(opts => {
+      prompt = opts.prompt;
+      const call = (name, args) => replies.push(opts.tools[name].handler(args));
+      call("add_step", { job_id: 1, kind: "assessment", title: "OA", message_id: "m1" });
+      call("find_application", { query: "oldco" });
+      call("add_step", { job_id: 1, kind: "assessment", title: "OA", message_id: "m1" });
+      call("update_step", { step_id: old, state: "closed", note: "next round" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.doesNotMatch(prompt, /\\n1 \\| Oldco/);
+    assert.match(prompt, /1 older application.*find_application/);
+    assert.match(replies[0], /^ERROR: unknown application id/);
+    assert.match(replies[1], /^1 \\| Oldco \\| Engineer 1 \\|/);
+    assert.match(replies[1], new RegExp("step " + old + " · interview"));
+    assert.match(replies[2], /^Recorded as step/);
+    assert.equal(replies[3], "Recorded.");
+    assert.deepEqual(steps.jobSteps(1).map(s => s.state), ["closed", "todo"]);
+  `);
+  });
+
+  it("adds no step to an application the candidate withdrew while the tracker ran", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    job(1);
+    const replies = [];
+    await trackMailbox(opts => {
+      assert.equal(steps.recordOutcome(1, "withdrawn", "took another offer"), true);
+      replies.push(opts.tools.add_step.handler({ job_id: 1, kind: "assessment", title: "OA", message_id: "m1" }));
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.match(replies[0], /^ERROR: .*in process, not withdrawn/);
+    assert.equal(getJob(1).status, "withdrawn");
+    assert.deepEqual(steps.jobSteps(1), []);
+    assert.throws(() => steps.addStep({ id: 1, status: "submitted" }, { kind: "other", title: "x", source: "user" }), /not withdrawn/);
+  `);
+  });
+
+  it("updates only the open steps the tracker listed, and keeps the mail's note on a step marked done", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    job(1);
+    const gone = steps.addStep(getJob(1), { kind: "interview", title: "Screen", source: "mail" }).id;
+    steps.changeStep(gone, { state: "cancelled" });
+    const oa = steps.addStep(getJob(1), { kind: "assessment", title: "OA", source: "mail" }).id;
+    const replies = [];
+    await trackMailbox(opts => {
+      const call = (name, args) => replies.push(opts.tools[name].handler(args));
+      call("update_step", { step_id: gone, state: "scheduled", note: "booked", scheduled_at: "2026-12-20T15:00:00Z" });
+      call("update_step", { step_id: oa, state: "done", note: "Acme got the assessment" });
+      const added = opts.tools.add_step.handler({ job_id: 1, kind: "interview", title: "Onsite", message_id: "m3" });
+      call("update_step", { step_id: Number(added.match(/step (\\d+)/)[1]), state: "scheduled", note: "invite", scheduled_at: "2026-12-21T15:00:00Z" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.match(replies[0], /^ERROR: unknown step id/);
+    assert.equal(steps.getStep(gone).state, "cancelled");
+    assert.equal(replies[1], "Recorded.");
+    assert.equal(steps.getStep(oa).state, "done");
+    assert.equal(steps.getStep(oa).done_note, "Acme got the assessment");
+    assert.equal(replies[2], "Recorded.", "a step added in this run can be updated in it");
+  `);
+  });
+
+  it("keeps the candidate's own note on a done step when the employer's receipt arrives", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    job(1);
+    const mine = steps.addStep(getJob(1), { kind: "assessment", title: "OA", source: "mail" }).id;
+    steps.changeStep(mine, { state: "done", note: "Solved 2 of 3 in Python" });
+    const bare = steps.addStep(getJob(1), { kind: "questionnaire", title: "Form", source: "mail" }).id;
+    steps.changeStep(bare, { state: "done" });
+    const todo = steps.addStep(getJob(1), { kind: "other", title: "Video", source: "mail" }).id;
+    const replies = [];
+    await trackMailbox(opts => {
+      const call = (name, args) => replies.push(opts.tools[name].handler(args));
+      call("update_step", { step_id: mine, state: "done", note: "Acme got the assessment" });
+      call("update_step", { step_id: bare, state: "done", note: "Acme got the form" });
+      call("update_step", { step_id: todo, state: "done", note: "Acme got the video" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.deepEqual(replies, ["Recorded.", "Recorded.", "Recorded."]);
+    assert.equal(steps.getStep(mine).done_note, "Solved 2 of 3 in Python");
+    assert.equal(steps.getStep(bare).done_note, "Acme got the form");
+    assert.equal(steps.getStep(todo).done_note, "Acme got the video");
+  `);
+  });
+
+  it("does not let a repeated add_step reopen a step later mail already closed", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    job(1);
+    const invite = steps.addStep(getJob(1), { kind: "interview", title: "Screen", source: "mail", message_id: "m1" }).id;
+    steps.changeStep(invite, { state: "closed" });
+    const replies = [];
+    await trackMailbox(opts => {
+      const call = (name, args) => replies.push(opts.tools[name].handler(args));
+      call("add_step", { job_id: 1, kind: "interview", title: "Screen", message_id: "m1" });
+      call("update_step", { step_id: invite, state: "scheduled", note: "booked", scheduled_at: "2026-12-20T15:00:00Z" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    assert.equal(replies[0], "Already recorded as step " + invite + ".");
+    assert.match(replies[1], /^ERROR: unknown step id/);
+    assert.equal(steps.getStep(invite).state, "closed");
+  `);
+  });
+
+  it("pages find_application past its first 20 matches", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    for (let id = 1; id <= 325; id++) {
+      job(id);
+      db.query("UPDATE jobs SET submitted_at = ? WHERE id = ?").run(at(Date.parse("2026-09-01T00:00:00Z") + id * 60000), id);
+    }
+    db.query("UPDATE jobs SET company = 'Oldco', title = 'Engineer' WHERE id <= 25").run();
+    const old = steps.addStep(getJob(1), { kind: "interview", title: "Screen", source: "mail" }).id;
+    const replies = [];
+    await trackMailbox(opts => {
+      const call = (name, args) => replies.push(opts.tools[name].handler(args));
+      call("find_application", { query: "oldco" });
+      call("update_step", { step_id: old, state: "closed", note: "next round" });
+      call("find_application", { query: "oldco", offset: 20 });
+      call("update_step", { step_id: old, state: "closed", note: "next round" });
+      call("add_step", { job_id: 1, kind: "assessment", title: "OA", message_id: "m1" });
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    const ids = text => [...text.matchAll(/^(\\d+) \\| Oldco/gm)].map(m => Number(m[1]));
+    assert.deepEqual(ids(replies[0]), Array.from({ length: 20 }, (_, i) => 25 - i), "newest 20 first, as before");
+    assert.match(replies[0], /5 more.*offset=20/);
+    assert.match(replies[1], /^ERROR: unknown step id/);
+    assert.deepEqual(ids(replies[2]), [5, 4, 3, 2, 1]);
+    assert.doesNotMatch(replies[2], /more/);
+    assert.match(replies[2], new RegExp("step " + old + " · interview"));
+    assert.equal(replies[3], "Recorded.");
+    assert.match(replies[4], /^Recorded as step/);
+  `);
+  });
+
   it("archives the application's mail when the employer's receipt settles an unclear submit", () => {
     scenario(`
     const { mock } = await import("bun:test");

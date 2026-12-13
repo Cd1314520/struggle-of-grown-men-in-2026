@@ -12,6 +12,9 @@ import { archiveMail, gmailTools, render, workDir } from "./worker-tools";
 const MAIL_STEP_STATES = ["done", "scheduled", "closed", "expired", "cancelled"] as const;
 const ENDINGS = ["offer", "rejected_by_company"] as const;
 const day = (s: string | null | undefined) => s?.slice(0, 10) ?? "?";
+// The prompt lists this many applications, most recent first; the agent looks up older ones with find_application.
+const LISTED = 300;
+const FOUND_MAX = 20;
 // The requisition id the page showed before the final click, so a receipt can be matched to it.
 const requisitionOf = (jobId: number) => {
   try {
@@ -45,13 +48,19 @@ export function applicationList(open: readonly Pick<Job, "id" | "company" | "tit
 
 export async function trackMailbox(run: RunWorker) {
   if (!gmail.gmailStatus().connected) return;
-  const open = applicationsAwaitingOutcome();
+  const awaiting = applicationsAwaitingOutcome(-1); // every one: SQLite reads LIMIT -1 as no limit
+  const open = awaiting.slice(0, LISTED);
+  const older = awaiting.slice(LISTED);
   const unconfirmed = unconfirmedSubmissions();
-  if (!open.length && !unconfirmed.length) return;
+  if (!awaiting.length && !unconfirmed.length) return;
   const since = kvGet("last.track") ?? new Date(Date.now() - 7 * 86400_000).toISOString();
   const started = new Date().toISOString();
-  const byId = new Map(open.map(j => [j.id, j]));
-  const listed = (id: number) => byId.get(id);
+  const byId = new Map(awaiting.map(j => [j.id, j]));
+  // What the agent has been shown, in the prompt or by find_application: only these ids are accepted.
+  const shown = new Set(open.map(j => j.id));
+  const listed = (id: number) => (shown.has(id) ? byId.get(id) : undefined);
+  const openListed = openSteps(open.map(j => j.id));
+  const shownSteps = new Set(openListed.map(s => s.id));
   const unconfirmedIds = new Set(unconfirmed.map(j => j.id));
   let finished = false as boolean; // set from the tool callback
   // A refusal goes back to the agent as text, so it can correct the call.
@@ -72,7 +81,11 @@ export async function trackMailbox(run: RunWorker) {
       mailbox: gmail.gmailStatus().address ?? "",
       since,
       sinceDate: since.slice(0, 10).replaceAll("-", "/"),
-      applications: applicationList(open, openSteps(open.map(j => j.id))) || "(none)",
+      applications:
+        (applicationList(open, openListed) || "(none)") +
+        (older.length
+          ? `\n\n(${older.length} older application${older.length === 1 ? " is" : "s are"} not listed. Before you \`note\` mail that names no listed application, look for it with \`find_application\`.)`
+          : ""),
       unconfirmed: unconfirmed.map(j => `${j.id} | ${j.company} | ${j.title} | ${requisitionOf(j.id) ?? "-"}`).join("\n") || "(none)",
     }),
     tools: {
@@ -107,6 +120,31 @@ export async function trackMailbox(run: RunWorker) {
             return "Recorded as submitted.";
           }),
       },
+      find_application: {
+        description: `Look up older open applications that are not in the list, by company or role title. Returns up to ${FOUND_MAX}, newest first, with their open steps.`,
+        parameters: schema(
+          {
+            query: S.str("Company name or role title, or a word of it"),
+            offset: S.int(`How many matches to skip: pass the offset the last result named to see the next ${FOUND_MAX}`),
+          },
+          ["query"],
+        ),
+        handler: args =>
+          attempt(() => {
+            const query = arg.str(args, "query").trim().toLowerCase();
+            if (!query) return "ERROR: give a company or title to look for.";
+            const offset = Math.max(0, arg.optInt(args, "offset") ?? 0);
+            const matches = older.filter(j => `${j.company} ${j.title}`.toLowerCase().includes(query));
+            const found = matches.slice(offset, offset + FOUND_MAX);
+            if (!found.length) return "No older open application matches.";
+            const foundSteps = openSteps(found.map(j => j.id));
+            for (const j of found) shown.add(j.id);
+            for (const s of foundSteps) shownSteps.add(s.id);
+            const rest = matches.length - offset - found.length;
+            const more = rest > 0 ? `\n\n(${rest} more: use offset=${offset + found.length} to continue.)` : "";
+            return applicationList(found, foundSteps) + more;
+          }),
+      },
       add_step: {
         description: "Record a new request from an employer on one application: something the candidate has to do, book or attend.",
         parameters: schema(
@@ -135,6 +173,8 @@ export async function trackMailbox(run: RunWorker) {
               source: "mail",
               message_id: arg.str(args, "message_id"),
             });
+            // A repeat of a step that later mail closed stays closed: only a step still open can be updated.
+            if (added || openSteps([job.id]).some(s => s.id === id)) shownSteps.add(id);
             if (!added) return `Already recorded as step ${id}.`;
             job.status = "interview";
             logEvent("mail", `New step: ${title}`, job.id, "track");
@@ -154,14 +194,17 @@ export async function trackMailbox(run: RunWorker) {
         ),
         handler: args =>
           attempt(() => {
-            const step = getStep(arg.int(args, "step_id"));
+            const id = arg.int(args, "step_id");
+            const step = shownSteps.has(id) ? getStep(id) : null;
             const job = step && listed(step.job_id);
-            if (!step || !job) return "ERROR: unknown step id.";
+            if (!step || !job) return "ERROR: unknown step id: use an open step listed for an application.";
             if (job.status === "rejected_by_company") return "ERROR: that application was rejected, which closed its steps.";
             const state = arg.oneOf(args, "state", MAIL_STEP_STATES),
               note = arg.str(args, "note");
             const scheduledAt = arg.optStr(args, "scheduled_at");
-            changeStep(step.id, { state, ...(scheduledAt ? { scheduled_at: scheduledAt } : {}) });
+            // The note on a done step is the candidate's own: a later receipt does not replace one they wrote.
+            const keepNote = state === "done" && step.state === "done" && !!step.done_note;
+            changeStep(step.id, { state, ...(keepNote ? {} : { note }), ...(scheduledAt ? { scheduled_at: scheduledAt } : {}) });
             logEvent("mail", `${step.title}: ${state}. ${note}`, step.job_id, "track");
             return "Recorded.";
           }),

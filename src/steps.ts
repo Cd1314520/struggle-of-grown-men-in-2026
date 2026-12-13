@@ -68,6 +68,9 @@ export function addStep(job: Pick<Job, "id" | "status">, step: NewStep): { id: n
   const due = step.due_at ? normalizeWhen(step.due_at) : null;
   const result = db
     .transaction(() => {
+      // The caller's copy may be stale (the candidate withdrew it meanwhile): check the status as it is now.
+      const status = getJob(job.id)?.status;
+      if (!status || !IN_PROCESS.includes(status)) throw new Error(`steps can only be added while an application is in process, not ${status ?? "deleted"}`);
       const inserted = db
         .query<{ id: number }, [number, string, string, string | null, string | null, string | null, string, string | null]>(
           `
@@ -85,7 +88,7 @@ export function addStep(job: Pick<Job, "id" | "status">, step: NewStep): { id: n
       }
       // A reminder the owner adds for themselves is not the employer moving the application on.
       const ownNote = step.source === "user" && step.kind === "other";
-      if (job.status === "submitted" && !ownNote && !moveJob(job.id, "submitted", to.outcome("interview", title), { quiet: true }))
+      if (status === "submitted" && !ownNote && !moveJob(job.id, "submitted", to.outcome("interview", title), { quiet: true }))
         return { id: inserted.id, added: true };
       return { id: inserted.id, added: true };
     })

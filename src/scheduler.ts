@@ -38,7 +38,7 @@ import {
   markAmbiguous,
   resetFillPhase,
 } from "./fill-state";
-import { backedOff, backOff, clearBackoff, countOne, due, usedToday } from "./limits";
+import { backedOff, backOff, clearBackoff, countOne, due, trackRetryDue, usedToday } from "./limits";
 import { briefInterviews } from "./interview-prep";
 import { fillQuestionnaires, pickIdleSlot, type SlotLender } from "./questionnaire";
 import { preferUsListings } from "./listings";
@@ -727,7 +727,7 @@ export class Scheduler {
       if (backedOff()) return;
       if (due("last.scan", config.schedule.scanMinutes) && !profileProblems(["targets.md"]).length)
         void this.scan({ discover: due("last.discover", config.schedule.discoverMinutes) });
-      if (due("last.track", config.schedule.trackMinutes) && !kvGet("last.track.attempt")?.startsWith(new Date().toISOString().slice(0, 13))) {
+      if (due("last.track", config.schedule.trackMinutes) && trackRetryDue(kvGet("last.track.attempt"), config.schedule.trackMinutes)) {
         kvSet("last.track.attempt", new Date().toISOString());
         void this.track();
       }

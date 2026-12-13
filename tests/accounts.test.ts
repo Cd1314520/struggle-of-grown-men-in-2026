@@ -1,7 +1,7 @@
 import { describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 import { rejects } from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
@@ -1014,8 +1014,35 @@ describe("upgrade backups", () => {
       expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
       backup.close();
       expect(readdirSync(dir).filter(f => f.endsWith(".tmp"))).toEqual([]);
-      expect(plainPasswordBackup(path, applied)).toBe(backupPath(path, 15));
-      expect(plainPasswordBackup(path, [])).toBeNull();
+      expect(plainPasswordBackup(path, MIGRATIONS)).toBe(backupPath(path, 15));
+      rmSync(backupPath(path, 15));
+      expect(plainPasswordBackup(path, MIGRATIONS)).toBeNull();
+    } finally {
+      old.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("plain password backup reminder", () => {
+  it("still names the plain backup after an upgrade stopped right after the encryption step", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-backup-"));
+    const path = join(dir, "app.db");
+    const old = connectDatabase(path, "create");
+    try {
+      migrate(old, MIGRATIONS.slice(0, 15));
+      old.run("INSERT INTO accounts (domain, email, password) VALUES ('a.example', 'me@example.com', 'plain-login-1')");
+      const encrypt = MIGRATIONS.findIndex(m => m.up === encryptStoredPasswords) + 1;
+      // The run that encrypted the passwords stopped before the later migrations and before its reminder.
+      migrate(old, MIGRATIONS.slice(0, encrypt));
+      const restart = migrate(old);
+      expect(restart.some(m => m.up === encryptStoredPasswords)).toBe(false);
+      expect(plainPasswordBackup(path, MIGRATIONS)).toBe(backupPath(path, 15));
+      // A backup taken after encryption holds no plain password and is not named.
+      expect(existsSync(backupPath(path, encrypt))).toBe(true);
+      rmSync(backupPath(path, 15));
+      expect(plainPasswordBackup(path, MIGRATIONS)).toBeNull();
+      expect(existsSync(backupPath(path, encrypt))).toBe(true);
     } finally {
       old.close();
       rmSync(dir, { recursive: true, force: true });

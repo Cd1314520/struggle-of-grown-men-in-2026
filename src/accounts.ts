@@ -394,7 +394,8 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
 export function researchAccountStore(path: string): Database {
   const store = connectDatabase(path, "create");
   try {
-    const plainBackup = plainPasswordBackup(path, migrate(store, RESEARCH_ACCOUNTS_MIGRATIONS));
+    migrate(store, RESEARCH_ACCOUNTS_MIGRATIONS);
+    const plainBackup = plainPasswordBackup(path, RESEARCH_ACCOUNTS_MIGRATIONS);
     if (plainBackup) console.error(plainBackupWarning(plainBackup)); // stderr: stdout may be an MCP channel
   } catch (error) {
     store.close();
