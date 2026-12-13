@@ -11,6 +11,7 @@ import {
   boardJobs,
   db,
   getJob,
+  shownDescription,
   highlightEvents,
   insertJob,
   knownJobId,
@@ -224,6 +225,7 @@ function jobDetail(scheduler: Scheduler, job: Job): JobDetail {
   const steps = jobSteps(job.id);
   return {
     ...job,
+    description: shownDescription(job),
     opened_at: openedAt(job),
     events: jobEvents(job.id),
     history: statusHistory(job.id),
@@ -538,7 +540,7 @@ export function createHandler(scheduler: Scheduler) {
       }
       if (sub === "/ats") {
         try {
-          const report = scoreJob(job);
+          const report = scoreJob({ ...job, description: shownDescription(job) });
           return report ? json(report) : fail("no resume yet", 404);
         } catch (e) {
           return fail(errorMessage(e), 500);

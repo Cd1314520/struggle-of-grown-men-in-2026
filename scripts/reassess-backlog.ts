@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 import { DATA, describing } from "../src/config";
 import { needsJudgment, parsePracticeAssessment } from "../src/practice";
+import { archivePathFor, restoreDescription } from "../src/job-archive";
 import { openDatabase } from "../src/schema";
 
 export interface ReassessmentSummary {
@@ -166,8 +167,11 @@ export function runReassessment(options: { apply?: boolean; dbPath?: string; sil
           VALUES (?, 'migration', 'migration', 'Requeued old assessed job for fresh practice prep')
         `);
 
+            const archive = archivePathFor(dbPath);
             for (const j of filtered.eligibleJobs) {
               updateStmt.run(j.id, j.status);
+              // Its posting text may have been archived while it was skipped: the fresh prep reads it.
+              if (j.status === "skipped") restoreDescription(db, archive, j.id);
               logEventStmt.run(j.id);
             }
           }

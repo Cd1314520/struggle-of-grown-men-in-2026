@@ -7,6 +7,16 @@ import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
 import { runReassessment } from "../scripts/reassess-backlog";
 
+// Best effort: on Windows a just-closed SQLite file in the temp dir is sometimes still held (EBUSY) when this
+// file runs alone. A leftover temp dir is not a failure of the behaviour under test.
+function removeTempDir(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EBUSY")) throw error;
+  }
+}
+
 describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () => {
   function setupTestDb(): { dir: string; dbPath: string; db: Database } {
     const dir = mkdtempSync(join(tmpdir(), "reassess-test-"));
@@ -43,7 +53,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       });
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 
@@ -97,7 +107,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       expect(row2?.practice_assessment).toBe(validPracticeJson);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 
@@ -117,7 +127,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       expect(db.query<{ status: string }, [number]>("SELECT status FROM jobs WHERE id = ?").get(2)?.status).toBe("triaged");
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 
@@ -135,7 +145,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       expect(row1?.approved_by).toBeNull();
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 
@@ -190,7 +200,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       expect(row1?.score).toBe(75);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 
@@ -235,7 +245,7 @@ describe("Backlog Reassessment Script - Migration Invariants & Edge Cases", () =
       expect(secondRun.excludedCount).toBe(3);
     } finally {
       db.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTempDir(dir);
     }
   });
 });

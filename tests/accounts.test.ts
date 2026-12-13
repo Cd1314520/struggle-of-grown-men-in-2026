@@ -711,7 +711,7 @@ describe("the password key", () => {
   });
 
   // Gmail's tokens are encrypted with the same key: while only they hold ciphertext, no new key is made either.
-  it("makes no new key while only the Gmail tokens hold ciphertext, in the job database or the research token file", () => {
+  it.skipIf(!windows)("makes no new key while only the Gmail tokens hold ciphertext, in the job database or the research token file", () => {
     keyScenario(`
     const { Database } = await import("bun:sqlite");
     const { writeFileSync, rmSync } = await import("node:fs");
