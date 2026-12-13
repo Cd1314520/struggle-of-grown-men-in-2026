@@ -72,12 +72,15 @@ export interface SendDeps {
     drop(id: number): void;
     // The day a first email the owner confirmed sent counts as a guess on, from its claim (outreach.guessOn.<id>).
     guessOn?(id: number): string | null;
+    // When the owner first copied this person's email to send by hand (outreach.copied.<id>), or null.
+    copiedAt?(id: number): string | null;
   };
   // Whether the owner copied this person's email to send by hand, and the hold has not ended (outreach.hand.<id>).
   held?(id: number, at: Date): boolean;
   // When each address bounced (an ISO time), and whether the mailbox holds a bounce for one.
   bounced: { at(id: number): string | null; add(id: number, at: string): void };
-  findBounce(email: string): Promise<boolean>;
+  // Whether the mailbox holds a bounce for an address, since `since` when given (else the last week).
+  findBounce(email: string, since?: Date): Promise<boolean>;
   // Runs `fn` in one database transaction: all of its writes, or none.
   atomic?<T>(fn: () => T): T;
 }
@@ -241,9 +244,14 @@ export const storedDeps = (database: Database = db, run: string = RUN): SendDeps
     held: (id, at) => (get(`outreach.hand.${id}`) ?? "") > at.toISOString(),
     bounced: { at: id => get(`outreach.bounced.${id}`), add: (id, at) => set(`outreach.bounced.${id}`, at) },
     atomic: fn => database.transaction(fn)(),
-    findBounce: async email => (await gmail.search(`from:(mailer-daemon OR postmaster) newer_than:7d "${email}"`, 1)).length > 0,
+    findBounce: async (email, since) => (await gmail.search(bounceQuery(email, since), 1)).length > 0,
   };
 };
+
+// The search for bounces of an email to `email` sent at `since`: a bounce from before it (an earlier
+// email to the address) is not this one's. A minute early, for Gmail's clock. Without a time, the last week.
+export const bounceQuery = (email: string, since?: Date) =>
+  `from:(mailer-daemon OR postmaster) ${since ? `after:${Math.floor(since.getTime() / 1000) - 60}` : "newer_than:7d"} "${email}"`;
 
 // Guessed addresses that bounced in the 30 days before now.
 const guessBounces = (people: readonly Person[], now: Date, deps: Pick<SendDeps, "bounced">): number => {
@@ -271,7 +279,8 @@ export async function checkBounces(store: OutreachStore, now: Date, deps: SendDe
   const found: string[] = [];
   for (const person of recent) {
     try {
-      if (!(await deps.findBounce(person.email))) continue;
+      const at = deps.sent.get(person.id)?.at;
+      if (!(await deps.findBounce(person.email, at ? new Date(at) : undefined))) continue;
     } catch {
       return { found, complete: false };
     }
@@ -307,7 +316,11 @@ export function nextToSend(
   const s = outreachSettings();
   const tz = outreachTimeZone();
   const people = store.people();
-  const claimed = new Set([...deps.claims.open().map(c => c.person), ...people.filter(p => deps.held?.(p.id, now)).map(p => p.id)]);
+  // A draft the owner copied may have gone out by hand, held or not: sendNext asks the owner (copiedDrafts).
+  const claimed = new Set([
+    ...deps.claims.open().map(c => c.person),
+    ...people.filter(p => deps.held?.(p.id, now) === true || (p.stage === "drafted" && !!deps.unsure.copiedAt?.(p.id))).map(p => p.id),
+  ]);
   const unchecked = (p: Person) => !guessing && p.email_source === "guess" && p.promoted !== 1;
   const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(
     p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id) && !claimed.has(p.id) && !unchecked(p),
@@ -325,7 +338,11 @@ export function nextToSend(
   // Drafts it may not send (refused, claimed or held, or an unchecked guess while no guess may go out) are
   // left out before the day's places are counted out, so they hold none; an email that did go out today,
   // by hand or not, still takes its place.
-  const mayGo = (p: Person) => !deps.refused.has(p.id) && !claimed.has(p.id) && (p.email_source !== "guess" || p.promoted === 1 || guesses > 0);
+  // A company whose first email may have gone out (unsure) waits as one written to, until the owner answers.
+  const leadOf = new Map(store.leads().map(l => [l.id, l.company_key]));
+  const unsureKeys = new Set(people.filter(p => !p.sent_on && deps.unsure.get(p.id)?.followUp === false).map(p => leadOf.get(p.lead_id)));
+  const mayGo = (p: Person) =>
+    !deps.refused.has(p.id) && !claimed.has(p.id) && !unsureKeys.has(leadOf.get(p.lead_id)) && (p.email_source !== "guess" || p.promoted === 1 || guesses > 0);
   const free = people.filter(p => p.stage !== "drafted" || mayGo(p));
   const sentAway = people.filter(p => p.stage === "drafted" && !mayGo(p) && p.sent_on === today).length;
   const first = todayList(free, store.leads(), s.perDay - maybe.length - sentAway, now, tz, s.resuggestDays, guesses > 0)[0];
@@ -419,6 +436,37 @@ async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): 
   return done;
 }
 
+// Drafts the owner copied to send by hand whose hold ended without an answer: they may have gone out by
+// hand, so they are marked unsure from the copy's time, for the owner to confirm, and never sent by the app.
+function copiedDrafts(store: OutreachStore, now: Date, deps: SendDeps): string[] {
+  const done: string[] = [];
+  for (const p of store.people()) {
+    const copied = p.stage === "drafted" ? deps.unsure.copiedAt?.(p.id) : null;
+    if (!copied || deps.held?.(p.id, now) || deps.refused.has(p.id) || deps.unsure.get(p.id) || deps.claims.open().some(c => claimOf(c, p))) continue;
+    const claim: SendClaim = {
+      run: deps.run,
+      at: copied,
+      person: p.id,
+      lead: p.lead_id,
+      to: p.email,
+      subject: p.subject,
+      followUp: false,
+      delivery: `hand-${crypto.randomUUID()}`,
+      guess: p.email_source === "guess" && p.promoted !== 1,
+    };
+    const mark = () => {
+      deps.refused.add(p.id);
+      deps.unsure.add(p.id, claim);
+    };
+    if (deps.atomic) deps.atomic(mark);
+    else mark();
+    const line = `Outreach: you copied the first email to ${p.name} at ${store.lead(p.lead_id)?.company ?? "?"} (${p.email}) to send by hand and did not mark it sent; the app does not send it: check Gmail's Sent folder and confirm on the page`;
+    logEvent("system", line);
+    done.push(line);
+  }
+  return done;
+}
+
 // Sends at most one email, SEND_GAP_MS after the last. What happened, for the log, or null when there was
 // nothing to send.
 export async function sendNext(store: OutreachStore = leadsStore, now = new Date(), deps: SendDeps = storedDeps()): Promise<string | null> {
@@ -428,6 +476,8 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   const settled = await settleClaims(store, deps, clock);
   if (settled.length) return settled.join("\n");
   if (!outreachSettings().autoSend || !sendingHours(now, outreachTimeZone())) return null;
+  const asked = copiedDrafts(store, now, deps);
+  if (asked.length) return asked.join("\n");
   const last = deps.claims.last();
   if (deps.claims.open().length || (last && now.getTime() - Date.parse(last) < SEND_GAP_MS)) return null;
   // Bounces are looked for only when there is something to send.
@@ -476,9 +526,12 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       delivery: claim.delivery,
     });
     record = { threadId: sent.threadId, messageId: sent.messageId, at: clock().toISOString() };
+    // Whether the stage moved to sent or followed_up: not when the owner changed it while Gmail had the email.
+    let moved: boolean;
     try {
       if (!followUp) deps.sent.set(person.id, record);
-      store.setStage(person.id, followUp ? "followed_up" : "sent", day);
+      // Only from the stage it was sent at: a stage the owner set meanwhile (replied, closed) stands.
+      moved = store.setStage(person.id, followUp ? "followed_up" : "sent", day, [person.stage]);
       recorded = true;
     } catch (error) {
       // It went out: the send gap still counts from it, and a later call records it (settleClaims).
@@ -493,7 +546,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       logEvent("error", what);
       return what;
     }
-    const what = `Outreach: sent the ${followUp ? "follow-up" : "first email"} to ${who} (${person.email})`;
+    const what = `Outreach: sent the ${followUp ? "follow-up" : "first email"} to ${who} (${person.email})${moved ? "" : "; kept the stage you set meanwhile"}`;
     logEvent("system", what);
     return what;
   } catch (error) {

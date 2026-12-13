@@ -173,11 +173,15 @@ describe("the daily list", () => {
     expect(followUpsDue([p, done], "2026-11-18", 5).map(x => x.id)).toEqual([p.id]);
   });
 
-  it("needsLeads while fewer than perDay sendable drafts wait", () => {
+  it("needsLeads while fewer companies with a sendable draft wait than perDay has room for", () => {
     const l = lead();
-    const two = [person(l), person(l)];
-    expect(needsLeads(two, [l], 3, NOW, TZ)).toBe(true);
-    expect(needsLeads(two, [l], 2, NOW, TZ)).toBe(false);
+    const m = lead();
+    const two = [person(l), person(m)];
+    expect(needsLeads(two, [l, m], 3, NOW, TZ)).toBe(true);
+    expect(needsLeads(two, [l, m], 2, NOW, TZ)).toBe(false);
+    // Drafts at one company fill one place: once one goes out, the others wait for the company's cooldown.
+    expect(needsLeads([person(l), person(l), person(l)], [l], 3, NOW, TZ)).toBe(true);
+    expect(needsLeads([person(l), person(l)], [l], 1, NOW, TZ)).toBe(false);
     expect(needsLeads([person(l, { stage: "sent", sent_on: "2026-11-18" }), person(l, { stage: "sent", sent_on: "2026-11-18" })], [l], 2, NOW, TZ)).toBe(false);
   });
 });

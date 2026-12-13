@@ -153,9 +153,10 @@ export const quietPeople = (people: readonly Person[], day: string, followUpDays
   people.filter(p => p.stage === "followed_up" && !!p.followed_up_on && addDays(p.followed_up_on, followUpDays) <= day).map(p => p.id);
 
 // How many more drafts today still has room for, beyond those already waiting; the scout looks for
-// more while this is above 0.
+// more while this is above 0. Drafts at one company fill one place: once one goes out, the rest wait.
 export function draftsWanted(people: readonly Person[], leads: readonly Lead[], perDay: number, now: Date, timeZone: string, resuggestDays = 30): number {
-  const waiting = sendableDrafts(people, leads, now, timeZone, resuggestDays).length;
+  const companyOf = new Map(leads.map(l => [l.id, l.company_key]));
+  const waiting = new Set(sendableDrafts(people, leads, now, timeZone, resuggestDays).map(p => companyOf.get(p.lead_id))).size;
   return perDay - sentOn(people, dayIn(timeZone, now)) - waiting;
 }
 export const needsLeads = (people: readonly Person[], leads: readonly Lead[], perDay: number, now: Date, timeZone: string, resuggestDays = 30): boolean =>
