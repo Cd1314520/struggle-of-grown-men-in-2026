@@ -330,7 +330,7 @@ export async function syncReferralMail(): Promise<{ checked: number; updates: nu
     if (c.email && /^[^\s@"]+@[^\s@"]+$/.test(c.email)) {
       const sent = await gmail.search(`to:${c.email} -from:${c.email}`, PER_SEARCH);
       const got = await gmail.search(`from:${c.email}`, PER_SEARCH);
-      bumps.push(...emailBumps(c.added_on, sent.map(header), got.map(header), tz));
+      bumps.push(...emailBumps(c.added_on, sent.map(header), got.map(header), tz, c.messaged_on ?? c.followed_up_on));
     }
     checked++;
     for (const b of bumps)

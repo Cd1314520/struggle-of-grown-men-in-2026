@@ -218,7 +218,9 @@ export function referralStore(db: Database) {
     bump(id: number, stage: Stage, day: string, withNote?: boolean): boolean {
       const c = need(id);
       if (DONE.includes(c.stage) || STAGES.indexOf(stage) <= STAGES.indexOf(c.stage)) {
-        if (withNote && !c.with_note) db.query("UPDATE referral_contacts SET with_note = 1 WHERE id = ?").run(id);
+        // The invite's day comes with its note, so the note counts in that month's notes.
+        if (withNote && (!c.with_note || !c.requested_on))
+          db.query("UPDATE referral_contacts SET with_note = 1, requested_on = COALESCE(requested_on, ?) WHERE id = ?").run(day, id);
         return false;
       }
       setStage(id, stage, day, withNote ? true : null);

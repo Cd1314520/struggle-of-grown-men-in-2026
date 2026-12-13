@@ -126,6 +126,17 @@ describe("the referral store", () => {
     expect(store.contact(id)).toMatchObject({ stage: "declined", closed_on: "2026-10-06" });
   });
 
+  it("stamps the invite's day with its note on a contact already further on, so the note counts in its month", () => {
+    const store = referralStore(memory());
+    const id = store.addContact({ name: "Bo", company: "Acme", relation: "connection", added_on: "2026-12-03" });
+    expect(store.bump(id, "requested", "2026-12-01", true)).toBe(false);
+    expect(store.contact(id)).toMatchObject({ stage: "connected", with_note: 1, requested_on: "2026-12-01" });
+    expect(store.notesUsed("2026-12")).toBe(1);
+    // A day already recorded stays.
+    store.bump(id, "requested", "2026-11-20", true);
+    expect(store.contact(id)?.requested_on).toBe("2026-12-01");
+  });
+
   it("replaces the network with each export and keys people by profile", () => {
     const store = referralStore(memory());
     store.replaceConnections([
@@ -562,8 +573,8 @@ describe("the LinkedIn export", () => {
   it("moves contacts on from what the export shows: invites, accepts, the owner's messages and their replies", () => {
     const ex = readExport("export.zip", zip({ "Connections.csv": CONNECTIONS, "Invitations.csv": INVITATIONS, "messages.csv": MESSAGES }));
     const bumps = exportBumps(ex, [
-      { id: 1, name: "Ana Diaz", profile_url: "https://www.linkedin.com/in/ana-diaz/" },
-      { id: 2, name: "cy  park", profile_url: null },
+      { id: 1, name: "Ana Diaz", profile_url: "https://www.linkedin.com/in/ana-diaz/", added_on: "2026-10-01" },
+      { id: 2, name: "cy  park", profile_url: null, added_on: "2026-10-01" },
     ]);
     expect(bumps.map(b => [b.contactId, b.stage, b.day, b.withNote ?? null])).toEqual([
       [2, "requested", "2026-10-20", true],
@@ -572,6 +583,27 @@ describe("the LinkedIn export", () => {
       [1, "followed_up", "2026-10-27", null],
       [1, "replied", "2026-10-28", null],
     ]);
+  });
+
+  it("moves no contact by a name two contacts share, nor by a name whose contact has another profile", () => {
+    const rows = `First Name,Last Name,URL,Email Address,Company,Position,Connected On
+Ana,Diaz,,,Acme,Engineer,23 Oct 2026
+Bo,Chen,https://www.linkedin.com/in/bo-chen-2,,Initech,Engineer,24 Oct 2026
+`;
+    const bumps = exportBumps(readExport("export.zip", zip({ "Connections.csv": rows })), [
+      { id: 1, name: "Ana Diaz", profile_url: null, added_on: "2026-10-01" },
+      { id: 2, name: "Ana Diaz", profile_url: null, added_on: "2026-10-01" },
+      { id: 3, name: "Bo Chen", profile_url: "https://www.linkedin.com/in/bo-chen/", added_on: "2026-10-01" },
+    ]);
+    expect(bumps).toEqual([]);
+  });
+
+  it("reads only messages from the day a contact was added on", () => {
+    const ex = readExport("export.zip", zip({ "messages.csv": MESSAGES }));
+    const ana = (added_on: string) => [{ id: 1, name: "Ana Diaz", profile_url: "https://www.linkedin.com/in/ana-diaz/", added_on }];
+    expect(exportBumps(ex, ana("2026-10-28")).map(b => [b.stage, b.day])).toEqual([["replied", "2026-10-28"]]);
+    // Added after the whole conversation: last year's chat moves nothing.
+    expect(exportBumps(ex, ana("2026-11-01"))).toEqual([]);
   });
 });
 
@@ -608,5 +640,20 @@ describe("the owner's mail, read for contacts", () => {
       { stage: "followed_up", day: "2026-10-19" },
       { stage: "replied", day: "2026-10-21" },
     ]);
+  });
+
+  it("counts mail back as a reply only once the owner wrote to the contact", () => {
+    const m = (date: string, subject = "Lunch?") => ({ from: "x", subject, date });
+    const early = m("Wed, 14 Oct 2026 15:00:00 +0000"),
+      late = m("Wed, 21 Oct 2026 15:00:00 +0000");
+    // Nothing written to them: their mail is not a reply.
+    expect(emailBumps("2026-10-10", [], [early], tz)).toEqual([]);
+    // Mail before the first message is not a reply; mail after it is.
+    expect(emailBumps("2026-10-10", [m("Mon, 19 Oct 2026 15:00:00 +0000", "Hello")], [early, late], tz)).toEqual([
+      { stage: "messaged", day: "2026-10-19" },
+      { stage: "replied", day: "2026-10-21" },
+    ]);
+    // Marked as written to (on LinkedIn, say) on the 20th: mail from then on is a reply.
+    expect(emailBumps("2026-10-10", [], [early, late], tz, "2026-10-20")).toEqual([{ stage: "replied", day: "2026-10-21" }]);
   });
 });

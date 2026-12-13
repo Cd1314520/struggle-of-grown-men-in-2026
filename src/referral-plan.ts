@@ -458,15 +458,24 @@ export function linkedInMailBumps(name: string, mails: readonly MailHeader[], ti
 
 // Mail with a contact the owner has an address for, since they were added: the owner's first message
 // (messaged), a second (followed_up), and theirs back (replied). Auto-replies and bounces do not count.
-export function emailBumps(addedOn: string, sent: readonly MailHeader[], received: readonly MailHeader[], timeZone: string): MailBump[] {
+// Their mail is a reply only from the day the owner first wrote to them: in the mail, or `contactedOn`
+// (the day the contact was marked messaged). Before that, or with neither, it is not.
+export function emailBumps(
+  addedOn: string,
+  sent: readonly MailHeader[],
+  received: readonly MailHeader[],
+  timeZone: string,
+  contactedOn: string | null = null,
+): MailBump[] {
   const days = (list: readonly MailHeader[]) =>
     list
       .filter(m => !AUTO_REPLY.test(m.subject))
       .map(m => mailDay(m.date, timeZone))
       .filter(d => d && d >= addedOn)
       .sort();
-  const out = days(sent),
-    back = days(received);
+  const out = days(sent);
+  const first = [out[0], contactedOn].filter((d): d is string => !!d).sort()[0];
+  const back = first ? days(received).filter(d => d >= first) : [];
   return [
     ...(out[0] ? [{ stage: "messaged" as const, day: out[0] }] : []),
     ...(out[1] ? [{ stage: "followed_up" as const, day: out[1] }] : []),
