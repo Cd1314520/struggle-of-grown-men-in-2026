@@ -184,6 +184,25 @@ describe("job queries", () => {
     });
   });
 
+  it("scores a triaged job again once its description arrives the same day", () => {
+    scenario(
+      `
+    const { nextToPrep } = await import(${JSON.stringify(join(import.meta.dir, "../src/priority.ts"))});
+    job(1, { status: "triaged", title: "Software Intern", found_at: "2026-10-03 00:00:00" });
+    job(2, { status: "triaged", title: "Hardware Intern", found_at: "2026-10-01 00:00:00" });
+    assert.equal(nextToPrep().id, 1, "without descriptions, the newest first");
+    // Another listing of job 2 fills its description, as a rescan does.
+    db.query("UPDATE jobs SET description = COALESCE(description, ?) WHERE id = ?").run("PCB bring-up and board testing.", 2);
+    assert.equal(nextToPrep().id, 2, "the description's fit counts now");`,
+      {
+        before: dir => {
+          mkdirSync(join(dir, "profile"));
+          writeFileSync(join(dir, "profile", "priority.yml"), "fit: { weight: 1, perHit: 10, unknown: 0, skills: { EE: [pcb] } }\n");
+        },
+      },
+    );
+  });
+
   it("lists the board, counts and siblings the UI shows", () => {
     scenario(`
     job(1, { status: "found", company_key: "acme" }); job(2, { status: "skipped", company_key: "acme" });

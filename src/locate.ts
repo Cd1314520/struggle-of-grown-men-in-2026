@@ -137,7 +137,12 @@ export async function locateEmployerPostings(run: RunWorker) {
     }, 15_000);
     const res = await done;
     clearInterval(watch);
+    // A run that failed (expired login, timeout, error) says nothing about the jobs it did not report:
+    // they keep their tries for a later run.
+    if (res.status !== "completed" && !capped) {
+      for (const j of open.values()) updateJob(j.id, { locate_tries: j.locate_tries });
+      break;
+    }
     for (const j of open.values()) if (j.locate_tries + 1 >= 2) moveJob(j.id, "locating", to.skipped("could not find a posting on the employer's own site"));
-    if (res.status !== "completed" && !capped) break;
   }
 }

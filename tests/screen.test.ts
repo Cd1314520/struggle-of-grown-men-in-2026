@@ -46,6 +46,28 @@ describe("screening postings before triage", () => {
     ])
       expect(screenOut(title, "Austin, TX")).toMatch(/senior-level/);
   });
+  it("keeps manager titles that are internships, but not senior ones", () => {
+    for (const title of [
+      "Product Manager Intern",
+      "Technical Program Manager Intern",
+      "Product Manager Internship",
+      "Project Manager Co-op",
+      "Program Manager Coop",
+      "Associate Product Manager Interns",
+    ])
+      expect(screenOut(title, "Austin, TX")).toBeNull();
+    for (const title of [
+      "Senior Product Manager Intern",
+      "Staff Program Manager Intern",
+      "Principal Manager Co-op",
+      "Director, Manager Internship Program",
+      "Lead Product Manager Intern",
+      "VP Manager Intern",
+    ])
+      expect(screenOut(title, "Austin, TX")).toMatch(/senior-level/);
+    expect(screenOut("Product Manager", "Austin, TX")).toMatch(/senior-level/);
+    expect(screenOut("Internal Tools Manager", "Austin, TX")).toMatch(/senior-level/);
+  });
   it("keeps titles at the candidate's level, including numbered levels", () => {
     for (const title of [
       "Software Engineer",
@@ -137,6 +159,9 @@ describe("screening postings before triage", () => {
     expect(screenOut("Software Engineer", "Hub - San Francisco | Hub - Porto")).toBeNull();
     expect(screenOut("Software Engineer", "Remote")).toBeNull();
     expect(screenOut("Software Engineer", null)).toBeNull();
+    expect(screenOut("Software Engineer", "Paris, TX")).toBeNull();
+    expect(screenOut("Software Engineer", "London, OH")).toBeNull();
+    expect(screenOut("Software Engineer", "Paris, France")).toMatch(/outside the United States/);
   });
 });
 

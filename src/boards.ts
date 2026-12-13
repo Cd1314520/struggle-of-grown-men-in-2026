@@ -74,12 +74,13 @@ async function linkedin(b: Boards): Promise<Posting[]> {
         const id = /jobPosting:(\d+)/.exec(card)?.[1];
         const title = text(/base-search-card__title[^>]*>([\s\S]*?)<\/h3>/.exec(card)?.[1]);
         const company = text(/base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/.exec(card)?.[1]);
-        if (!id || !title || !company || seen.has(id)) continue;
-        seen.add(id);
+        if (!id || !title || !company) continue;
         const url = `https://www.linkedin.com/jobs/view/${id}`;
-        if (knownUrl(url)) continue;
-        if (NO_EMPLOYER.test(company)) continue;
+        if (knownUrl(url) || NO_EMPLOYER.test(company)) continue;
+        // New to the app counts for this query even when an earlier query already took it this run.
         fresh++;
+        if (seen.has(id)) continue;
+        seen.add(id);
         out.push({
           url,
           source: "linkedin",

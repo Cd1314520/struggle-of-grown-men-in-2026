@@ -13,11 +13,16 @@ const US = new RegExp(`\\b(United States|${STATES}|${US_CITIES})\\b`, "i");
 const US_SHORT = /\b(USA|US|U\.S\.A?\.?)(?![a-z])|D\.C\./;
 const ABROAD = new RegExp(`\\b(${COUNTRIES}|${ABROAD_PLACES})\\b`, "i");
 const CITY_STATE = new RegExp(`, (${STATE_CODES})\\b`);
+// A state code after the name of a city abroad ("Paris, TX", "London, OH") makes it a US town, except
+// the codes that are also those cities' country codes ("Bangalore, IN", "Berlin, DE", "Toronto, CA", "Tel Aviv, IL").
+const COUNTRY = new RegExp(`\\b(${COUNTRIES})\\b`, "i");
+const US_TOWN = new RegExp(`, (?!(?:CA|DE|IL|IN)\\b)(${STATE_CODES})\\b`);
 
 export type Place = "us" | "abroad" | "unknown";
 export function placeOf(location: string | null | undefined): Place {
   if (!location?.trim()) return "unknown";
   if (US.test(location) || US_SHORT.test(location)) return "us";
+  if (US_TOWN.test(location) && !COUNTRY.test(location)) return "us";
   if (ABROAD.test(location)) return "abroad";
   return CITY_STATE.test(location) ? "us" : "unknown";
 }

@@ -105,8 +105,13 @@ export function openedAt(j: Pick<Job, "posted_at" | "found_at">): number {
 }
 
 // Triaged jobs waiting to be assessed, without their descriptions (src/priority.ts picks the next one).
+// `described` is the description's length, so a score taken before the description arrived is not reused.
 export const triagedJobs = () =>
-  db.query<Pick<Job, "id" | "posted_at" | "found_at">, []>("SELECT id, posted_at, found_at FROM jobs WHERE status = 'triaged'").all();
+  db
+    .query<Pick<Job, "id" | "posted_at" | "found_at"> & { described: number | null }, []>(
+      "SELECT id, posted_at, found_at, length(description) AS described FROM jobs WHERE status = 'triaged'",
+    )
+    .all();
 
 export const jobsByStatus = (status: Status, limit = 1000) =>
   db.query<Job, [string, number]>("SELECT * FROM jobs WHERE status = ? ORDER BY id LIMIT ?").all(status, limit);

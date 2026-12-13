@@ -140,7 +140,7 @@ export function priorityOf(job: Scored, rules: Compiled, frontier: boolean, now 
 }
 
 // Scores last until priority.yml, the frontier list or the day changes.
-let cache: { key: string; rules: Compiled | null; lists: ReturnType<typeof loadEmployers>; scores: Map<number, number> } | null = null;
+let cache: { key: string; rules: Compiled | null; lists: ReturnType<typeof loadEmployers>; scores: Map<string, number> } | null = null;
 let lastError: string | null = null;
 
 function current() {
@@ -157,23 +157,25 @@ function current() {
     if (errorMessage(err) !== lastError) logEvent("error", errorMessage(err));
     lastError = errorMessage(err);
   }
-  return (cache = { key, rules, lists, scores: new Map<number, number>() });
+  return (cache = { key, rules, lists, scores: new Map<string, number>() });
 }
 
 export function nextToPrep(): Job | null {
   const { rules, lists, scores } = current();
-  const score = (id: number) => {
+  // Kept by id and description length: a description filled in later scores the job again.
+  const score = (id: number, described: number | null) => {
     if (!rules) return 0;
-    let s = scores.get(id);
+    const key = `${id}:${described ?? 0}`;
+    let s = scores.get(key);
     if (s === undefined) {
       const job = getJob(id);
       s = job ? priorityOf(job, rules, employerListing(job.company, lists) === "frontier") : 0;
-      scores.set(id, s);
+      scores.set(key, s);
     }
     return s;
   };
   const best = triagedJobs()
-    .map(j => ({ id: j.id, score: score(j.id), opened: openedAt(j) }))
+    .map(j => ({ id: j.id, score: score(j.id, j.described), opened: openedAt(j) }))
     .sort((a, b) => b.score - a.score || b.opened - a.opened)[0];
   return best ? getJob(best.id) : null;
 }
