@@ -209,6 +209,7 @@ export interface OutreachItem {
   lead: Lead;
   unsure?: string; // when the app may have sent this email before it stopped: the owner checks Gmail's Sent
   sending?: true; // the app is sending it right now: nothing to check yet, and it is not marked sent by hand
+  copied?: true; // the unsure email is one the owner copied to send by hand, not one the app was sending
 }
 export interface OutreachState {
   day: string;

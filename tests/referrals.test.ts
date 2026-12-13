@@ -601,9 +601,52 @@ Bo,Chen,https://www.linkedin.com/in/bo-chen-2,,Initech,Engineer,24 Oct 2026
   it("reads only messages from the day a contact was added on", () => {
     const ex = readExport("export.zip", zip({ "messages.csv": MESSAGES }));
     const ana = (added_on: string) => [{ id: 1, name: "Ana Diaz", profile_url: "https://www.linkedin.com/in/ana-diaz/", added_on }];
-    expect(exportBumps(ex, ana("2026-10-28")).map(b => [b.stage, b.day])).toEqual([["replied", "2026-10-28"]]);
+    // From the day before (LinkedIn's days are UTC ones): the reply of the 28th, not the owner's message of the 27th.
+    expect(exportBumps(ex, ana("2026-10-29")).map(b => [b.stage, b.day])).toEqual([["replied", "2026-10-28"]]);
     // Added after the whole conversation: last year's chat moves nothing.
     expect(exportBumps(ex, ana("2026-11-01"))).toEqual([]);
+  });
+
+  it("reads a message from the UTC day before a contact was added on, not from earlier", () => {
+    const url = "https://www.linkedin.com/in/ana-diaz/";
+    const msg = (on: string, fromAna: boolean) => ({
+      from: fromAna ? "Ana Diaz" : "Chris Dong",
+      fromUrl: fromAna ? url : "https://www.linkedin.com/in/chris-dong/",
+      to: fromAna ? "Chris Dong" : "Ana Diaz",
+      toUrls: [fromAna ? "https://www.linkedin.com/in/chris-dong/" : url],
+      on,
+    });
+    const ex = (on: string, fromAna: boolean) => ({ connections: null, made: null, invitations: [], messages: [msg(on, fromAna)] });
+    const ana = [{ id: 1, name: "Ana Diaz", profile_url: url, added_on: "2026-11-01" }];
+    expect(exportBumps(ex("2026-10-31", true), ana).map(b => [b.stage, b.day])).toEqual([["replied", "2026-10-31"]]);
+    expect(exportBumps(ex("2026-10-31", false), ana).map(b => [b.stage, b.day])).toEqual([["messaged", "2026-10-31"]]);
+    expect(exportBumps(ex("2026-10-30", true), ana)).toEqual([]);
+    expect(exportBumps(ex("2026-10-30", false), ana)).toEqual([]);
+  });
+
+  it("skips a group message whose sender is known only by a name contacts share", () => {
+    const ex = {
+      connections: null,
+      made: null,
+      invitations: [],
+      messages: [
+        { from: "Ana Diaz", fromUrl: "", to: "Chris Dong, Bo Chen", toUrls: [], on: "2026-10-24" },
+        {
+          from: "Bo Chen",
+          fromUrl: "https://www.linkedin.com/in/bo-chen-2",
+          to: "Chris Dong, Ana Diaz",
+          toUrls: ["https://www.linkedin.com/in/chris-dong/", "https://www.linkedin.com/in/ana-diaz-1/"],
+          on: "2026-10-25",
+        },
+      ],
+    };
+    const bumps = exportBumps(ex, [
+      { id: 1, name: "Ana Diaz", profile_url: null, added_on: "2026-10-01" },
+      { id: 2, name: "Ana Diaz", profile_url: null, added_on: "2026-10-01" },
+      { id: 3, name: "Bo Chen", profile_url: "https://www.linkedin.com/in/bo-chen/", added_on: "2026-10-01" },
+      { id: 4, name: "Cy Park", profile_url: "https://www.linkedin.com/in/ana-diaz-1/", added_on: "2026-10-01" },
+    ]);
+    expect(bumps).toEqual([]);
   });
 });
 

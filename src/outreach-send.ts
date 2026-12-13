@@ -197,6 +197,16 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
       kv.drop(`outreach.hand.${id}`);
       kv.drop(`outreach.copied.${id}`);
     },
+    // Whether this person's unsure email is one the owner copied to send by hand (copiedDrafts), not a send of the app's.
+    copied: (p: Person) => get(p.id)?.delivery.startsWith("hand-") ?? false,
+    // A copied email the owner says did not go out: no longer refused or copied, so the app sends it again.
+    notCopied: (id: number) => {
+      database.transaction(() => {
+        kv.drop(`outreach.refused.${id}`);
+        kv.drop(`outreach.hand.${id}`);
+        kv.drop(`outreach.copied.${id}`);
+      })();
+    },
     // When an email to this person was claimed whose outcome is not known, or null.
     pending: (p: Person) => get(p.id)?.at ?? openFor(p)?.at ?? null,
     // Whether this run is sending an email to this person right now.
@@ -244,14 +254,30 @@ export const storedDeps = (database: Database = db, run: string = RUN): SendDeps
     held: (id, at) => (get(`outreach.hand.${id}`) ?? "") > at.toISOString(),
     bounced: { at: id => get(`outreach.bounced.${id}`), add: (id, at) => set(`outreach.bounced.${id}`, at) },
     atomic: fn => database.transaction(fn)(),
-    findBounce: async (email, since) => (await gmail.search(bounceQuery(email, since), 1)).length > 0,
+    findBounce: (email, since) => findBounceWith(gmail.search, email, since),
   };
 };
 
+// A valid time, or undefined.
+const validTime = (t?: Date) => (t && !Number.isNaN(t.getTime()) ? t : undefined);
+
 // The search for bounces of an email to `email` sent at `since`: a bounce from before it (an earlier
 // email to the address) is not this one's. A minute early, for Gmail's clock. Without a time, the last week.
-export const bounceQuery = (email: string, since?: Date) =>
-  `from:(mailer-daemon OR postmaster) ${since ? `after:${Math.floor(since.getTime() / 1000) - 60}` : "newer_than:7d"} "${email}"`;
+export const bounceQuery = (email: string, since?: Date) => {
+  const t = validTime(since);
+  return `from:(mailer-daemon OR postmaster) ${t ? `after:${Math.floor(t.getTime() / 1000) - 60}` : "newer_than:7d"} "${email}"`;
+};
+
+// Whether the mailbox holds a bounce of the email to `email` sent at `since`: the search's minute of slack
+// may hold an earlier email's bounce, so only one received at or after `since` counts.
+export async function findBounceWith(
+  search: (query: string, max: number) => Promise<{ receivedMs?: number }[]>,
+  email: string,
+  since?: Date,
+): Promise<boolean> {
+  const t = validTime(since);
+  return (await search(bounceQuery(email, t), 5)).some(m => !t || m.receivedMs === undefined || m.receivedMs >= t.getTime());
+}
 
 // Guessed addresses that bounced in the 30 days before now.
 const guessBounces = (people: readonly Person[], now: Date, deps: Pick<SendDeps, "bounced">): number => {
@@ -530,6 +556,8 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
     let moved: boolean;
     try {
       if (!followUp) deps.sent.set(person.id, record);
+      // It went out whatever the stage: its day counts for the day's places and the company's wait.
+      store.setDay(person.id, followUp ? "followed_up" : "sent", day);
       // Only from the stage it was sent at: a stage the owner set meanwhile (replied, closed) stands.
       moved = store.setStage(person.id, followUp ? "followed_up" : "sent", day, [person.stage]);
       recorded = true;

@@ -4,7 +4,18 @@ import { config } from "../src/config";
 import { GmailSendError } from "../src/gmail";
 import { outreachStore, type Person } from "../src/leads";
 import { changePerson, outreachState, syncOutreachMail } from "../src/outreach-leads-api";
-import { bounceQuery, checkBounces, nextToSend, sendingHours, sendNext, storedDeps, unsureSends, type SendClaim, type SendDeps } from "../src/outreach-send";
+import {
+  bounceQuery,
+  checkBounces,
+  findBounceWith,
+  nextToSend,
+  sendingHours,
+  sendNext,
+  storedDeps,
+  unsureSends,
+  type SendClaim,
+  type SendDeps,
+} from "../src/outreach-send";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -1209,5 +1220,83 @@ describe("outreach auto-send: batch 13A", () => {
     expect(changePerson(first.id, { unsure: "not_sent" }, s, at(1), unsure)).toBeNull();
     await sendNext(s, at(2), d);
     expect(calls.map(c => c.to)).toEqual([first.email, second.email]);
+  });
+});
+
+describe("outreach auto-send: batch 13 round 2", () => {
+  it("sends a copied draft the owner says did not go out, and does not ask again", async () => {
+    const s = store();
+    const top = seed(s);
+    const { d, calls } = deps(s, ok);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(top.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toBeNull();
+    const later = new Date(NOW.getTime() + 11 * 60_000);
+    expect(await sendNext(s, later, d)).toContain("copied");
+    const item = outreachState(s, later, unsure).today.find(i => i.person.id === top.id);
+    expect(item?.copied).toBe(true);
+    expect(changePerson(top.id, { unsure: "not_sent" }, s, later, unsure)).toBeNull();
+    expect(d.refused.has(top.id)).toBe(false);
+    expect(unsure.copiedAt(top.id)).toBeNull();
+    expect(await sendNext(s, at(2), d)).toContain("sent the first email");
+    expect(calls.map(c => c.to)).toEqual([top.email]);
+    expect(d.unsure.get(top.id)).toBeNull();
+    expect(s.person(top.id)?.stage).toBe("sent");
+  });
+
+  it("keeps an interrupted send refused when the owner says it did not go out", async () => {
+    const s = store();
+    const top = seed(s);
+    const unsure = unsureSends(s.db, "first");
+    const { d, calls } = deps(s, () => Promise.reject(new GmailSendError("timeout", true)));
+    expect(await sendNext(s, NOW, d)).toContain("may not have gone out");
+    expect(outreachState(s, NOW, unsure).today.find(i => i.person.id === top.id)?.copied).toBeUndefined();
+    expect(changePerson(top.id, { unsure: "not_sent" }, s, NOW, unsure)).toBeNull();
+    expect(d.refused.has(top.id)).toBe(true);
+    expect(await sendNext(s, at(2), d)).toBeNull();
+    expect(calls.length).toBe(1);
+  });
+
+  it("records a first email that went out though the owner closed it meanwhile", async () => {
+    config.outreach = { ...saved, autoSend: true, perDay: 2, followUpDays: 5, guessedPerDay: 0 };
+    const s = store();
+    const p = seed(s);
+    const c = colleague(s, p);
+    const other = seed(s);
+    const { d, calls } = deps(s, m => {
+      if (m.to === p.email) expect(changePerson(p.id, { stage: "closed" }, s, NOW, unsureSends(s.db, "first"))).toBeNull();
+      return ok(m);
+    });
+    expect(await sendNext(s, NOW, d)).toContain("kept the stage you set meanwhile");
+    expect(s.person(p.id)?.stage).toBe("closed");
+    expect(s.person(p.id)?.sent_on).toBe(DAY);
+    // The company waits, and the day's places count it: one more goes out, to another company, then none.
+    await sendNext(s, at(1), d);
+    await sendNext(s, at(2), d);
+    expect(calls.map(m => m.to)).toEqual([p.email, other.email]);
+    expect(s.person(c.id)?.stage).toBe("drafted");
+  });
+
+  it("records the day of a follow-up that went out though the owner marked a reply meanwhile", async () => {
+    const s = store();
+    const p = seed(s);
+    s.setStage(p.id, "sent", "2026-11-10");
+    s.setFollowUp(p.id, "Hi Sam,\nfollowing up.\nChris");
+    const { d } = deps(s, m => {
+      expect(changePerson(p.id, { stage: "replied" }, s, NOW, unsureSends(s.db, "first"))).toBeNull();
+      return ok(m);
+    });
+    d.sent.set(p.id, { threadId: "t9", messageId: "<first@mail.gmail.com>" });
+    await sendNext(s, NOW, d);
+    expect(s.person(p.id)?.stage).toBe("replied");
+    expect(s.person(p.id)?.followed_up_on).toBe(DAY);
+  });
+
+  it("counts only a bounce received after the send, and searches the week for a bad time", async () => {
+    const sentAt = new Date("2026-11-18T18:00:00Z");
+    const box = (ms: number) => () => Promise.resolve([{ receivedMs: ms }]);
+    expect(await findBounceWith(box(sentAt.getTime() - 30_000), "sam@example.com", sentAt)).toBe(false);
+    expect(await findBounceWith(box(sentAt.getTime() + 30_000), "sam@example.com", sentAt)).toBe(true);
+    expect(await findBounceWith(box(sentAt.getTime() - 30_000), "sam@example.com", new Date("nope"))).toBe(true);
+    expect(bounceQuery("sam@example.com", new Date("nope"))).toBe(`from:(mailer-daemon OR postmaster) newer_than:7d "sam@example.com"`);
   });
 });

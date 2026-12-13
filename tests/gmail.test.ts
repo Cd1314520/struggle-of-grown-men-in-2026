@@ -164,6 +164,13 @@ describe("reconnecting Gmail", () => {
       list: [{ name: "Precedence", value: "list" }],
       xAutoreply: [{ name: "X-Autoreply", value: "yes" }],
       xAutorespond: [{ name: "X-Autorespond", value: "Out of office" }],
+      noComment: [{ name: "Auto-Submitted", value: " No (human reply)" }],
+      noBulk: [
+        { name: "Auto-Submitted", value: "no" },
+        { name: "Precedence", value: "bulk" },
+      ],
+      generated: [{ name: "Auto-Submitted", value: "auto-generated; type=notice" }],
+      notified: [{ name: "Auto-Submitted", value: "auto-notified(by server)" }],
     };
     const urls: string[] = [];
     globalThis.fetch = Object.assign(
@@ -186,6 +193,10 @@ describe("reconnecting Gmail", () => {
       list: false,
       xAutoreply: true,
       xAutorespond: true,
+      noComment: false,
+      noBulk: false,
+      generated: true,
+      notified: true,
     });
     const asked = new URL(urls.find(u => u.includes("/messages/human?")) ?? "").searchParams.getAll("metadataHeaders");
     expect(["From", "Subject", "Date", "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"].filter(h => !asked.includes(h))).toEqual([]);

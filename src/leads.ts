@@ -75,6 +75,14 @@ const SET_STAGE = `
     replied_on = CASE WHEN ?2 = 'replied_on' THEN ?3 ELSE replied_on END,
     updated_at = datetime('now')
   WHERE id = ?4 AND (?5 IS NULL OR stage IN (SELECT value FROM json_each(?5)))`;
+// The day a stage's event happened, without moving the stage.
+const SET_DAY = `
+  UPDATE outreach_people SET
+    sent_on = CASE WHEN ?1 = 'sent_on' AND sent_on IS NULL THEN ?2 ELSE sent_on END,
+    followed_up_on = CASE WHEN ?1 = 'followed_up_on' THEN ?2 ELSE followed_up_on END,
+    replied_on = CASE WHEN ?1 = 'replied_on' THEN ?2 ELSE replied_on END,
+    updated_at = datetime('now')
+  WHERE id = ?3`;
 
 export function outreachStore(db: Database) {
   const lead = (id: number) => db.query<Lead, [number]>("SELECT * FROM outreach_leads WHERE id = ?").get(id);
@@ -147,6 +155,10 @@ export function outreachStore(db: Database) {
     // before the owner changed it does not undo the change. Whether the person moved.
     setStage(id: number, stage: PersonStage, day: string, from?: readonly PersonStage[]): boolean {
       return db.query(SET_STAGE).run(stage, DAY_OF[stage] ?? "", day, id, from ? JSON.stringify(from) : null).changes > 0;
+    },
+    // Records the day of a stage's event (an email went out) whatever the stage is now: the owner may have set another.
+    setDay(id: number, stage: PersonStage, day: string) {
+      db.query(SET_DAY).run(DAY_OF[stage] ?? "", day, id);
     },
     setFollowUp(id: number, body: string) {
       db.query("UPDATE outreach_people SET followup_body = ?, updated_at = datetime('now') WHERE id = ?").run(body, id);

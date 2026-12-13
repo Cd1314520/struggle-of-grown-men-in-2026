@@ -218,13 +218,13 @@ export async function search(query: string, max = 10) {
 // An automatic answer (out of office, a bulk sender) by its headers: it can come back in the thread, or
 // titled Re:, like a reply a person wrote.
 const AUTO_HEADERS = ["Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"];
+// Auto-Submitted is read by its first token ("no (human reply)" is no): "no" says a person wrote it, whatever
+// Precedence says; any other value (auto-replied, auto-generated) is automatic.
 const autoReply = (msg: Message) => {
-  const submitted = header(msg, "auto-submitted").trim().toLowerCase();
+  const submitted = (/^[^\s;(]*/.exec(header(msg, "auto-submitted").trim())?.[0] ?? "").toLowerCase();
+  if (submitted) return submitted !== "no";
   return (
-    (!!submitted && submitted !== "no") ||
-    !!header(msg, "x-autoreply") ||
-    !!header(msg, "x-autorespond") ||
-    ["bulk", "auto_reply", "junk"].includes(header(msg, "precedence").trim().toLowerCase())
+    !!header(msg, "x-autoreply") || !!header(msg, "x-autorespond") || ["bulk", "auto_reply", "junk"].includes(header(msg, "precedence").trim().toLowerCase())
   );
 };
 

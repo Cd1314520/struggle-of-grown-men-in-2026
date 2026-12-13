@@ -230,7 +230,10 @@ export interface Bump {
 
 // How the export moves the owner's contacts on. A contact is found by profile URL, else by name: not by a
 // name two contacts share, and not by name when the row's profile differs from the one stored for that
-// contact. Messages count from the day a contact was added on. The store applies each bump forward only,
+// contact. Messages count from the day before a contact was added on: added_on is a day in the app's time
+// zone and a message's day is LinkedIn's UTC one, a day apart at most. A message whose sender may be a contact
+// (a name contacts share, or a contact's name with another profile) is skipped, not taken for the owner's.
+// The store applies each bump forward only,
 // so what the export says never undoes what the owner recorded.
 export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact, "id" | "name" | "profile_url" | "added_on">[]): Bump[] {
   const byUrl = new Map<string, number>(),
@@ -241,7 +244,8 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
     if (pid) byUrl.set(pid, c.id);
     const key = personKey(c.name);
     byName.set(key, byName.has(key) ? null : { id: c.id, pid });
-    added.set(c.id, c.added_on);
+    const d = Date.parse(`${c.added_on}T00:00:00Z`);
+    added.set(c.id, Number.isNaN(d) ? c.added_on : new Date(d - 86_400_000).toISOString().slice(0, 10));
   }
   const who = (url: string | null | undefined, name: string) => {
     const pid = profileId(url);
@@ -271,6 +275,7 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
       if (since(from, m.on)) bumps.push({ contactId: from, stage: "replied", day: m.on });
       continue;
     }
+    if (m.from.trim() && byName.has(personKey(m.from))) continue;
     const names = m.to.split(",").map(s => s.trim());
     const ids = new Set<number>();
     m.toUrls.forEach((url, i) => {

@@ -88,8 +88,17 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
       )}
       {item.unsure && !item.sending && (
         <Callout tone="warning" title="This email may have gone out already">
-          The app stopped while sending it ({new Date(item.unsure).toLocaleString()}). Look for it in Gmail&apos;s Sent folder before you send it, then say what
-          you found; the app will not send it again either way.
+          {item.copied ? (
+            <>
+              You copied this email to send by hand ({new Date(item.unsure).toLocaleString()}). Did you send it? Look for it in Gmail&apos;s Sent folder; if it
+              was not sent, the app sends it again.
+            </>
+          ) : (
+            <>
+              The app stopped while sending it ({new Date(item.unsure).toLocaleString()}). Look for it in Gmail&apos;s Sent folder before you send it, then say
+              what you found; the app will not send it again either way.
+            </>
+          )}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="primary" icon={<Check />} onClick={() => void change({ unsure: "sent" })}>
               It was sent

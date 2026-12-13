@@ -22,7 +22,17 @@ export function outreachState(store: OutreachStore = leadsStore, now = new Date(
   const item = (person: Person): OutreachItem[] => {
     const lead = byId.get(person.lead_id);
     const maybe = unsure.pending(person);
-    return lead ? [{ person, lead, ...(maybe ? { unsure: maybe } : {}), ...(maybe && unsure.sending(person) ? { sending: true as const } : {}) }] : [];
+    return lead
+      ? [
+          {
+            person,
+            lead,
+            ...(maybe ? { unsure: maybe } : {}),
+            ...(maybe && unsure.sending(person) ? { sending: true as const } : {}),
+            ...(maybe && unsure.copied(person) ? { copied: true as const } : {}),
+          },
+        ]
+      : [];
   };
   const today = todayList(people, leads, s.perDay, now, tz, s.resuggestDays);
   const todayIds = new Set(today.map(p => p.id));
@@ -71,6 +81,7 @@ export function changePerson(
     if (b["unsure"] !== "sent" && b["unsure"] !== "not_sent") return "unsure must be sent or not_sent";
     const claim = unsure.answer(person, now);
     if (typeof claim === "string") return claim;
+    if (b["unsure"] === "not_sent" && claim.delivery.startsWith("hand-")) unsure.notCopied(id);
     if (b["unsure"] === "sent") {
       store.setStage(id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(claim.at)));
       if (!claim.followUp) unsure.markSentByHand(id, claim.at);
