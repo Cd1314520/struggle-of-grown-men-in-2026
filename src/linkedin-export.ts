@@ -228,17 +228,29 @@ export interface Bump {
   withNote?: boolean;
 }
 
-// How the export moves the owner's contacts on. A contact is found by profile URL, else by name. The
-// store applies each bump forward only, so what the export says never undoes what the owner recorded.
-export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact, "id" | "name" | "profile_url">[]): Bump[] {
+// How the export moves the owner's contacts on. A contact is found by profile URL, else by name: not by a
+// name two contacts share, and not by name when the row's profile differs from the one stored for that
+// contact. Messages count from the day a contact was added on. The store applies each bump forward only,
+// so what the export says never undoes what the owner recorded.
+export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact, "id" | "name" | "profile_url" | "added_on">[]): Bump[] {
   const byUrl = new Map<string, number>(),
-    byName = new Map<string, number>();
+    byName = new Map<string, { id: number; pid: string } | null>(),
+    added = new Map<number, string>();
   for (const c of contacts) {
     const pid = profileId(c.profile_url);
     if (pid) byUrl.set(pid, c.id);
-    byName.set(personKey(c.name), c.id);
+    const key = personKey(c.name);
+    byName.set(key, byName.has(key) ? null : { id: c.id, pid });
+    added.set(c.id, c.added_on);
   }
-  const who = (url: string | null | undefined, name: string) => byUrl.get(profileId(url)) ?? byName.get(personKey(name));
+  const who = (url: string | null | undefined, name: string) => {
+    const pid = profileId(url);
+    const hit = pid ? byUrl.get(pid) : undefined;
+    if (hit !== undefined) return hit;
+    const named = byName.get(personKey(name));
+    return named && !(pid && named.pid) ? named.id : undefined;
+  };
+  const since = (id: number, day: string) => day >= (added.get(id) ?? "");
   const bumps: Bump[] = [];
   for (const inv of ex.invitations) {
     if (!inv.outgoing) continue;
@@ -256,7 +268,7 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
     if (!m.on) continue;
     const from = who(m.fromUrl, m.from);
     if (from !== undefined) {
-      bumps.push({ contactId: from, stage: "replied", day: m.on });
+      if (since(from, m.on)) bumps.push({ contactId: from, stage: "replied", day: m.on });
       continue;
     }
     const names = m.to.split(",").map(s => s.trim());
@@ -265,8 +277,13 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
       const id = who(url, names[i] ?? "");
       if (id !== undefined) ids.add(id);
     });
-    if (!m.toUrls.length) for (const n of names) if (byName.has(personKey(n))) ids.add(byName.get(personKey(n)) ?? 0);
+    if (!m.toUrls.length)
+      for (const n of names) {
+        const id = who(null, n);
+        if (id !== undefined) ids.add(id);
+      }
     for (const id of ids) {
+      if (!since(id, m.on)) continue;
       const n = (sent.get(id) ?? 0) + 1;
       sent.set(id, n);
       bumps.push({ contactId: id, stage: n === 1 ? "messaged" : "followed_up", day: m.on });
