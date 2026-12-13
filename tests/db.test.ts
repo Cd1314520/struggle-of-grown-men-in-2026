@@ -656,49 +656,66 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
-  it("keeps same-titled postings with different requisition ids apart unless their bodies match", () => {
+  it("keeps same-titled postings apart only when they carry different ids of the same kind", () => {
     scenario(`
     const role = { source: "greenhouse", company: "Acme", title: "Hardware Engineer", location: null, description: null };
     const count = () => db.query("SELECT count(*) AS n FROM jobs").get().n;
-    const a = store.insertJob({ ...role, url: "https://boards.example/acme/apply?gh_jid=100" });
+    // One employer template for two openings: the bodies match, the gh_jids do not.
+    const body = "Design and test power electronics for our rover platform. ".repeat(20);
+    const a = store.insertJob({ ...role, description: body, url: "https://boards.example/acme/apply?gh_jid=100" });
     assert.equal(typeof a, "number");
-    // Different gh_jid: two openings.
-    const b = store.insertJob({ ...role, url: "https://boards.example/acme/apply?gh_jid=200" });
+    const b = store.insertJob({ ...role, description: body, url: "https://boards.example/acme/apply?gh_jid=200" });
     assert.equal(typeof b, "number");
     assert.notEqual(a, b);
     // The same gh_jid on another board is the same opening.
     assert.equal(store.insertJob({ ...role, url: "https://mirror.example/acme/hw?gh_jid=100" }), null);
-    // Only one side has an id: the old rule, the same title is the same opening.
+    // An aggregator's own ?id= is not a gh_jid: the old rule, the same title is the same opening.
+    assert.equal(store.insertJob({ ...role, url: "https://aggregator.example/view?id=123" }), null);
+    // Only one side has an id: the same opening.
     assert.equal(store.insertJob({ ...role, url: "https://other.example/acme/hardware" }), null);
     assert.equal(count(), 2);
 
-    // Ids in the title, read before its tags are dropped.
+    // A plain ?id= only compares with another ?id= on the same host.
+    const d1 = store.insertJob({ ...role, company: "Delta", url: "https://one.example/view?id=1" });
+    assert.equal(typeof d1, "number");
+    assert.equal(store.insertJob({ ...role, company: "Delta", url: "https://two.example/view?id=2" }), null);
+    const d2 = store.insertJob({ ...role, company: "Delta", url: "https://one.example/view?id=2" });
+    assert.equal(typeof d2, "number");
+    assert.notEqual(d1, d2);
+
+    // Ids in the title, read before its tags are dropped; R-100 and REQ-100 are one number.
     const r1 = store.insertJob({ ...role, company: "Beta", title: "Test Engineer (R-100)", url: "https://jobs.example/beta/1" });
     const r2 = store.insertJob({ ...role, company: "Beta", title: "Test Engineer (R-200)", url: "https://jobs.example/beta/2" });
     assert.equal(typeof r1, "number");
     assert.equal(typeof r2, "number");
     assert.equal(store.insertJob({ ...role, company: "Beta", title: "Test Engineer (R-100)", url: "https://jobs.example/beta/3" }), null);
-
-    // Different ids with the same body are one opening posted twice.
-    const body = "Design and test power electronics for our rover platform. ".repeat(20);
-    const c1 = store.insertJob({ ...role, company: "Gamma", description: body, url: "https://jobs.example/gamma?jobId=1" });
-    assert.equal(typeof c1, "number");
-    assert.equal(store.insertJob({ ...role, company: "Gamma", description: body, url: "https://jobs.example/gamma?jobId=2" }), null);
-    const other = "Write firmware for flight computers and test it on hardware rigs. ".repeat(20);
-    assert.equal(typeof store.insertJob({ ...role, company: "Gamma", description: other, url: "https://jobs.example/gamma?jobId=3" }), "number");
+    assert.equal(store.insertJob({ ...role, company: "Beta", title: "Test Engineer (REQ-100)", url: "https://jobs.example/beta/4" }), null);
   `);
   });
 
-  it("does not sweep away same-titled jobs with different requisition ids", () => {
+  it("reads an id's kind from its link parameter, its host for a plain id, or the title", () => {
     scenario(`
-    job(1, { title: "Hardware Engineer", url: "https://boards.example/acme?gh_jid=100" });
-    job(2, { title: "Hardware Engineer", url: "https://boards.example/acme?gh_jid=200" });
+    assert.deepEqual(store.requisitionOf({ title: "X", url: "https://boards.example/a?gh_jid=12-34" }), { family: "gh_jid", value: "1234" });
+    assert.deepEqual(store.requisitionOf({ title: "X", url: "https://Jobs.Example/v?id=AB1" }), { family: "id@jobs.example", value: "ab1" });
+    assert.deepEqual(store.requisitionOf({ title: "X (REQ-0100)", url: "https://jobs.example/x" }), { family: "title", value: "0100" });
+    assert.deepEqual(store.requisitionOf({ title: "X JR100" }), { family: "title", value: "100" });
+    assert.equal(store.requisitionOf({ title: "X", url: "https://jobs.example/x?ref=1" }), null);
+  `);
+  });
+
+  it("does not sweep away same-titled jobs with different ids of the same kind", () => {
+    scenario(`
+    const body = "Design and test power electronics for our rover platform. ".repeat(20);
+    job(1, { title: "Hardware Engineer", description: body, url: "https://boards.example/acme?gh_jid=100" });
+    job(2, { title: "Hardware Engineer", description: body, url: "https://boards.example/acme?gh_jid=200" });
     job(3, { title: "Test Engineer (R-100)" });
     job(4, { title: "Test Engineer (R-200)" });
     job(5, { title: "Hardware Engineer", url: "https://mirror.example/acme?gh_jid=100" });
     job(6, { title: "Test Engineer" });
+    job(7, { title: "Hardware Engineer", url: "https://aggregator.example/view?id=123" });
+    job(8, { title: "Test Engineer (REQ-100)" });
     store.dedupeExisting();
-    // 5 has 1's id, 6 has no id at all: both still fold.
+    // 5 has 1's id, 6 has no id, 7's id is another kind, 8 is 3's number: all still fold.
     assert.deepEqual(ids(db.query("SELECT id FROM jobs ORDER BY id").all()), [1, 2, 3, 4]);
   `);
   });

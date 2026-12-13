@@ -412,15 +412,25 @@ const textOf = (p: Prepared) => (p.text ??= shingles(p.description ?? ""));
 export const ID_PARAMS = /^(gh_jid|jid|job_?id|jobreqid|req(uisition)?(_?id)?|posting_?id|id)$/i;
 // An id tag in a title ("(R-12345)", "REQ-12345", "JR12345"), which TITLE_TAGS drops from its words.
 const TITLE_REQ = /\b((?:req|jr|r)-?\d{3,})\b/i;
-// The requisition id a posting names: an id parameter of its link, else an id tag in its title.
-export function requisitionOf(j: { title: string; url?: string | null }): string | null {
+// The requisition id a posting names, with the kind of id it is: an id parameter of its link, else an
+// id tag in its title. Only ids of the same kind number the same openings: an aggregator's plain ?id= and
+// the employer's ?gh_jid= can name one opening, and plain ?id= values only compare on the same host.
+export interface Requisition {
+  family: string;
+  value: string;
+}
+export function requisitionOf(j: { title: string; url?: string | null }): Requisition | null {
   const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
   try {
-    const param = j.url ? [...new URL(j.url).searchParams].find(([name, value]) => ID_PARAMS.test(name) && compact(value)) : undefined;
-    if (param) return compact(param[1]);
+    const url = j.url ? new URL(j.url) : null;
+    const param = url && [...url.searchParams].find(([name, value]) => ID_PARAMS.test(name) && compact(value));
+    if (url && param) {
+      const name = param[0].toLowerCase();
+      return { family: name === "id" ? `id@${url.hostname}` : name, value: compact(param[1]) };
+    }
   } catch {}
   const tag = TITLE_REQ.exec(j.title)?.[1];
-  return tag ? compact(tag) : null;
+  return tag ? { family: "title", value: tag.replace(/\D/g, "") } : null;
 }
 
 // An employer's jobs without their descriptions, which are most of a row's bytes and which matching only
@@ -463,12 +473,10 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
     if (theirTerm && theirTerm !== term) continue;
     const theirs = prepare(c).tokens;
     if (prepare(c).key === mine.key) {
-      // The same title under two different requisition ids is two openings unless the bodies match.
+      // The same title under two different ids of the same kind is two openings, even on one template.
       const [ours, their] = [requisitionOf(j), requisitionOf(c)];
-      if (!ours || !their || ours === their) return found(c);
-      const [a, b] = [descriptionOf(j) ?? "", descriptionOf(c) ?? ""];
-      if (a.length > 400 && b.length > 400 && similarAtLeast(textOf(prepare(j)), textOf(prepare(c)), 0.85)) return found(c);
-      continue;
+      if (ours && ours.family === their?.family && ours.value !== their.value) continue;
+      return found(c);
     }
     const overlap = jaccard(tokens, theirs);
     if (overlap < 0.5) continue;
