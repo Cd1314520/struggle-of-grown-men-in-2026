@@ -30,6 +30,13 @@ export const draftStore = {
     drafts.delete(file);
     changed();
   },
+  // After a save of `sent` succeeds: the file now holds `sent`. The draft goes only if it still is
+  // `sent`; text typed while the request was in flight stays, and shows as unsaved.
+  saved: (file: string, sent: string) => {
+    queryClient.setQueryData(["profile", file], sent);
+    if (drafts.get(file) === sent) drafts.delete(file);
+    changed();
+  },
   subscribe: (cb: () => void) => {
     listeners.add(cb);
     return () => {

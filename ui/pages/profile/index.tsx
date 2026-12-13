@@ -19,7 +19,7 @@ import {
   WorkspaceSection,
 } from "../../components/ui";
 import { cn } from "../../lib/cn";
-import { api, queryClient, refreshAll, useProfileFile, useSummary } from "../../lib/api";
+import { api, refreshAll, useProfileFile, useSummary } from "../../lib/api";
 import { combo, useHotkeys } from "../../lib/hotkeys";
 import { PROFILE_LABEL } from "../../lib/labels";
 import { href, navigate, useRoute } from "../../lib/router";
@@ -141,8 +141,7 @@ function FileView({ file }: { file: string }) {
     setSaving(true);
     try {
       await api.saveProfile(file, draft);
-      queryClient.setQueryData(["profile", file], draft);
-      draftStore.clear(file);
+      draftStore.saved(file, draft);
       toast.success(`Saved ${file}`);
       void refreshAll();
     } catch {
