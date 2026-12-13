@@ -21,7 +21,13 @@ try {
   process.exit(1);
 }
 const store = researchAccountStore(join(DATA, "research-accounts.db"));
-const SITES: Record<string, string> = { "instagram.com": "instagram.com", "reddit.com": "reddit.com", "x.com": "x.com", "twitter.com": "x.com" };
+const SITES: Record<string, string> = {
+  "instagram.com": "instagram.com",
+  "reddit.com": "reddit.com",
+  "x.com": "x.com",
+  "twitter.com": "x.com",
+  "facebook.com": "facebook.com",
+};
 const ruleOf = (args: ToolArgs) => {
   const min = arg.optInt(args, "password_min"),
     max = arg.optInt(args, "password_max");
@@ -37,17 +43,17 @@ const tenantOf = (args: ToolArgs) => {
     throw new Error(`invalid domain ${raw}`);
   }
   const site = SITES[host.split(".").slice(-2).join(".")];
-  if (!site) throw new Error(`Research accounts exist only for instagram.com, reddit.com and x.com. Refused: ${host}`);
+  if (!site) throw new Error(`Research accounts exist only for instagram.com, reddit.com, x.com and facebook.com. Refused: ${host}`);
   return site;
 };
 
 const tools: Record<string, HostTool> = {
   get_account: {
     description:
-      "Get the stored research-account login (email and password) for instagram.com, reddit.com or x.com (twitter.com = x.com), or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. Use the exact site domain. Never invent a password yourself.",
+      "Get the stored research-account login (email and password) for instagram.com, reddit.com, x.com (twitter.com = x.com) or facebook.com, or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. Use the exact site domain. Never invent a password yourself.",
     parameters: schema(
       {
-        domain: S.str("Site: instagram.com, reddit.com or x.com"),
+        domain: S.str("Site: instagram.com, reddit.com, x.com or facebook.com"),
         register: { type: "boolean", description: "Set true only if the site has no account for this email and you must sign up" },
         password_min: S.int("With register: the shortest password the sign-up form accepts, when it states one"),
         password_max: S.int("With register: the longest password the sign-up form accepts, when it states one"),
