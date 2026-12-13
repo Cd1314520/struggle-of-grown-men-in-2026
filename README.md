@@ -97,6 +97,9 @@ A few settings worth knowing, all in `config.yml` (override them in `config.loca
 - `limits.prepPerDay` and `limits.applyPerDay`: how many jobs it assesses and applies to each day.
 - `screen.titles` and `screen.terms`: which titles and terms (for example `Summer 2027`) it reads at all.
 - `outreach.minutes`: how often Early outreach looks for leads (once a day); `0` turns it off.
+- `coverLetters` and `coverLetterMinScore`: a form that requires a cover letter is dropped (`skip`, the default),
+  or gets a letter the agent drafts (`draft`). With `coverLetterMinScore` set, only a job scoring that or higher
+  gets one, entered without waiting for you to read it; every other job that requires one is dropped.
 - `fallback` and `claudeAccounts`: which models and accounts take over when one hits its usage limit.
 
 ## Good to know

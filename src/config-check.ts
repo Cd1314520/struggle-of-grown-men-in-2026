@@ -131,6 +131,7 @@ const CONFIG = shape(
     vncUrl: orNull(url),
     mailbox: orNull(matching(/^\S+@\S+$/, "an email address")),
     coverLetters: oneOf("skip", "draft"),
+    coverLetterMinScore: amount(),
     ownWritingAbove: amount(),
     autoApply: shape(
       {},

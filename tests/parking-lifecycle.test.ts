@@ -35,6 +35,9 @@ describe("durable parking lifecycle", () => {
   it("omits prose-editing rules only when both writing policies prohibit agent prose", () => runScenarios(["owner-prose"]));
   it("parks a required cover letter on the agent's draft and hands the approved letter back", () => runScenarios(["cover-letter"]));
   it("enters the agent's own cover letter without waiting, for a job at or below the owner's writing score", () => runScenarios(["cover-letter-sent"]));
+  it("enters the agent's own letter at once on a job at or above coverLetterMinScore, whatever approval and ownWritingAbove say", () =>
+    runScenarios(["cover-letter-min"]));
+  it("drops a job below coverLetterMinScore that requires a cover letter, as coverLetters: skip does", () => runScenarios(["cover-letter-min-dropped"]));
   it("releases stopped manual blockers and resumes their frozen drafts later", () => runScenarios(["manual"]));
   it("retries a browser stop at once, an hour and six hours later, then marks it failed", () => runScenarios(["retry-browser"]));
   it("retries a stop the host recorded itself after half an hour and three hours, then marks it failed", () => runScenarios(["retry-crash"]));

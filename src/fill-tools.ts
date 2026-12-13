@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { accountTools } from "./account-tools";
-import { config, jobDir, sendsOwnLetter } from "./config";
+import { jobDir, letterPlan, letterWithoutWait } from "./config";
 import { CAUSE_GUIDE, jobBlockers, recordBlocker, WORKER_CAUSES } from "./blockers";
 import { connectTab } from "./cdp-tab";
 import { companyWords, squash } from "./company-key";
@@ -465,7 +465,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           (await rt.browser.tabs(slot).catch(() => [])).filter(tab => tab.id === session.checkpoint.tabId && jobBrowser.ownsTarget(tab.id)).map(tab => tab.url);
         if (requires === "hcaptcha" && ![job.url, ...(await currentUrl())].some(onLever))
           return 'ERROR: requires "hcaptcha" is only for a form on jobs.lever.co. A CAPTCHA anywhere else that rejected every honest attempt is a block: call need_manual with cause "blocked" and what the challenge showed.';
-        if (requires === "cover_letter" && config.coverLetters === "draft") return "ERROR: draft the letter with cover_letter instead of skipping.";
+        if (requires === "cover_letter" && letterPlan(job.score) !== "skip") return "ERROR: draft the letter with cover_letter instead of skipping.";
         const skipped = db.transaction(() => {
           // The tab list was awaited above: this session may no longer own the application.
           if (!ownsFill(rt, session)) return false;
@@ -480,7 +480,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         return "Recorded: application skipped. Stop now.";
       },
     },
-    ...(config.coverLetters === "draft" && {
+    ...(letterPlan(job.score) !== "skip" && {
       cover_letter: {
         description:
           "The form requires a cover letter. Returns the letter to enter for this application when there is one: the one the candidate approved, or your own draft where the task says it goes in without waiting. Otherwise parks the application on your draft for the candidate to edit and approve, and terminates this worker.",
@@ -504,8 +504,8 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
             context: `${job.company}, ${job.title}`,
             options: [draft],
           };
-          // The candidate writes only the letters of the jobs they rate highest; this one goes in as drafted.
-          if (sendsOwnLetter(job.score)) {
+          // A letter the task says goes in without waiting (`ownWritingAbove`, `coverLetterMinScore`) goes in as drafted.
+          if (letterWithoutWait(job.score)) {
             saveCoverLetter(job.id, input, draft);
             writeFileSync(join(jobDir(job.id), "cover_letter.txt"), draft + "\n");
             logEvent(

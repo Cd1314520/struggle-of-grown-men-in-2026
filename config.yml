@@ -31,7 +31,12 @@ approval: auto
 # A form that requires a cover letter. skip: the application is dropped. draft: the agent drafts one
 # (under 250 words, from the resume and answers.md) and the application waits for you to edit and
 # approve it, even under approval: auto. An optional cover letter is always left empty.
-coverLetters: skip
+# coverLetterMinScore (with draft only): a job scoring this or higher gets the agent's letter, written in
+# your voice from your real projects and what the company does, and entered at once without waiting for
+# you, whatever approval and ownWritingAbove say. Every other job that requires a letter is dropped, as
+# under skip. Leave it out and draft works as above.
+coverLetters: draft
+coverLetterMinScore: 85
 
 # Whose words go on an application: a job scoring above this number waits for you to write its required
 # cover letter and its essay questions ("why this company", "tell us about a project"); at or below it

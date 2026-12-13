@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mock } from "bun:test";
 import type { WorkerHandle, WorkerOptions } from "../../src/worker";
@@ -566,6 +566,13 @@ if (scenario === "freshest-first") {
 if (scenario === "cover-letter" || scenario === "cover-letter-sent" || scenario === "owner-prose") {
   config.coverLetters = scenario === "owner-prose" ? "skip" : "draft";
   config.ownWritingAbove = 80;
+  delete config.coverLetterMinScore;
+}
+// `coverLetterMinScore` alone decides the letter: the worker's own goes in unread at or above it, the rest are dropped.
+if (scenario === "cover-letter-min" || scenario === "cover-letter-min-dropped") {
+  config.coverLetters = "draft";
+  config.ownWritingAbove = 80;
+  config.coverLetterMinScore = 85;
 }
 if (scenario === "paced") {
   config.limits.applySpreadHours = 24;
@@ -576,6 +583,8 @@ addJob(1);
 if (scenario === "cover-letter") db.query("UPDATE jobs SET score = 91 WHERE id = 1").run();
 if (scenario === "owner-prose") db.query("UPDATE jobs SET score = 91 WHERE id = 1").run();
 if (scenario === "cover-letter-sent") db.query("UPDATE jobs SET score = 80 WHERE id = 1").run();
+if (scenario === "cover-letter-min") db.query("UPDATE jobs SET score = 91 WHERE id = 1").run();
+if (scenario === "cover-letter-min-dropped") db.query("UPDATE jobs SET score = 84 WHERE id = 1").run();
 if (
   [
     "paced",
@@ -738,6 +747,41 @@ ${letter}`),
   );
   assert.equal(core.approvedCoverLetter(1), letter, "a later worker on this application is handed the same letter");
   assert.match(await call(first, "cover_letter", { ...field, draft: `${letter} changed` }), new RegExp(`Enter it exactly as written:\n\n${letter}$`));
+} else if (scenario === "cover-letter-min") {
+  const field = { ...navigation, field: "Cover Letter* (text box)" };
+  const letter = Array.from({ length: 90 }, (_, i) => `word${i}`).join(" ");
+  assert.match(first.options.prompt, /not even the candidate, so the editing step is mandatory/);
+  assert.match(first.options.prompt, /Editing a free-text answer[\s\S]*# Humanizer: remove AI writing patterns/);
+  assert.match(first.options.prompt, /The candidate writes the prose of this application themselves/, "the essays stay the owner's above ownWritingAbove");
+  assert.match(await call(first, "skip_application", { requires: "cover_letter", note: "Cover Letter*" }), /^ERROR: draft the letter/);
+  assert.match(await call(first, "cover_letter", { ...field, draft: "Too short." }), /^ERROR: the draft has 2 words/);
+  const reply = await call(first, "cover_letter", { ...field, draft: letter });
+  assert.ok(
+    reply.endsWith(`Enter it exactly as written:
+
+${letter}`),
+    "the letter comes straight back to be entered",
+  );
+  assert.equal(core.getOpenGate(1), null, "nothing waits for the owner, though approval is gated and the score is above ownWritingAbove");
+  assert.equal(jobRow(1).status, "filling");
+  assert.equal(first.aborted, false);
+  assert.equal(
+    readFileSync(join(jobDir(1), "cover_letter.txt"), "utf8"),
+    `${letter}
+`,
+  );
+  assert.equal(core.approvedCoverLetter(1), letter, "stored for a later worker on this application");
+} else if (scenario === "cover-letter-min-dropped") {
+  assert.match(first.options.prompt, /never write a cover letter/);
+  assert.equal(first.options.tools["cover_letter"], undefined, "a job below coverLetterMinScore gets no letter to write");
+  const reply = await call(first, "skip_application", { requires: "cover_letter", note: "Cover Letter* (required upload)" });
+  assert.match(reply, /skipped/);
+  first.exit();
+  assert.equal(jobRow(1).status, "skipped");
+  assert.match(jobRow(1).note ?? "", /^requires a cover letter: Cover Letter\*/);
+  assert.equal(core.getOpenGate(1), null);
+  assert.equal(existsSync(join(jobDir(1), "cover_letter.txt")), false);
+  await until(() => !scheduler.activeFillSession(1));
 } else if (scenario === "skip-after-submit") {
   assert.equal(authorizeSubmit(1), true);
   assert.match(await call(first, "skip_application", { requires: "references", note: "References*" }), /cannot be skipped/);
