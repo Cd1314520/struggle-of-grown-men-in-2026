@@ -106,6 +106,36 @@ describe("an agy worker", () => {
     expect(readFileSync(join(own, ".agents", "mcp_config.json"), "utf8")).toBe('{"mcpServers":{}}');
   });
 
+  it("keeps the config that was there on disk during the run, and puts back one a killed run left behind", async () => {
+    const own = mkdtempSync(join(dir, "killed-"));
+    const file = join(own, ".agents", "mcp_config.json");
+    mkdirSync(join(own, ".agents"));
+    writeFileSync(file, '{"mcpServers":{"mine":{}}}');
+    let during = null as string | null;
+    const peek = { report_result: tool(() => ((during = readFileSync(`${file}.bak`, "utf8")), "ok")) };
+    await run({ tool: "report_result", args: {} }, { tools: peek, cwd: own }).done;
+    expect(during).toBe('{"mcpServers":{"mine":{}}}');
+    expect(readFileSync(file, "utf8")).toBe('{"mcpServers":{"mine":{}}}');
+    expect(existsSync(`${file}.bak`)).toBe(false);
+
+    // What a run killed mid-way leaves: its own config in place, the owner's in the backup.
+    writeFileSync(`${file}.bak`, '{"mcpServers":{"mine":{}}}');
+    writeFileSync(file, '{"mcpServers":{"host":{"serverUrl":"http://127.0.0.1:1/mcp"}}}');
+    await run({ tool: "report_result", args: {} }, { tools: report, cwd: own }).done;
+    expect(readFileSync(file, "utf8")).toBe('{"mcpServers":{"mine":{}}}');
+    expect(existsSync(`${file}.bak`)).toBe(false);
+
+    // Killed where there was no config before: the empty backup says so, and nothing is left.
+    const none = mkdtempSync(join(dir, "killed-none-"));
+    const left = join(none, ".agents", "mcp_config.json");
+    mkdirSync(join(none, ".agents"));
+    writeFileSync(`${left}.bak`, "");
+    writeFileSync(left, '{"mcpServers":{"host":{"serverUrl":"http://127.0.0.1:1/mcp"}}}');
+    await run({ tool: "report_result", args: {} }, { tools: report, cwd: none }).done;
+    expect(existsSync(left)).toBe(false);
+    expect(existsSync(`${left}.bak`)).toBe(false);
+  });
+
   it("starts workers that share a directory one after the other", async () => {
     const shared = mkdtempSync(join(dir, "shared-"));
     const order: string[] = [];

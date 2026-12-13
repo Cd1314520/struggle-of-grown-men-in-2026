@@ -163,7 +163,7 @@ function coverage(rows: Row[]) {
 const o = parseArgs(process.argv.slice(2));
 const rows: Row[] = [];
 const errors: string[] = [];
-let noResume = 0;
+const unscored: number[] = [];
 
 if (o.pdf !== null) {
   const description = o.descriptionFile ? readFileSync(o.descriptionFile, "utf8") : null;
@@ -180,7 +180,7 @@ if (o.pdf !== null) {
     try {
       const r = scoreJob(job);
       if (r) rows.push({ jobId: job.id, company: job.company, title: job.title, url: job.url, report: r });
-      else noResume++;
+      else unscored.push(job.id);
     } catch (e) {
       errors.push(`job ${job.id}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -211,11 +211,14 @@ if (o.json) {
     if (o.verbose) for (const l of detail(r)) console.log(l);
   }
   if (rows.length > 1) coverage(rows);
-  if (noResume) console.log(`\nno resume: ${noResume}`);
+  if (unscored.length) console.log(`\nno resume: ${unscored.length}`);
 }
 for (const e of errors) console.error(`error: ${e}`);
 
 const min = o.min;
 const below = min !== null && rows.some(r => r.report.overall < min);
 if (below) console.error(`some reports scored below ${o.min}`);
-process.exit(errors.length > 0 || below ? 1 : 0);
+// A --min check that could not score a job has not passed it.
+const missed = min !== null && unscored.length > 0;
+if (missed) console.error(`not scored, so not checked against ${min}: ${unscored.map(id => `job ${id}`).join(", ")} (no resume PDF)`);
+process.exit(errors.length > 0 || below || missed ? 1 : 0);

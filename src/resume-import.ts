@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { config, DATA, PROFILE, readProfile, RESUME_DIR, STOCK_MAIN } from "./config";
 import { lastEventId, logEvent, workerEvents } from "./db";
@@ -236,14 +236,30 @@ export function acceptImport(notes: boolean): string | null {
   if (!existsSync(join(WORK, MAIN))) return "the draft is gone; import again";
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   mkdirSync(HISTORY, { recursive: true });
-  if (existsSync(STOCK_MAIN)) copyFileSync(STOCK_MAIN, join(HISTORY, `${stamp}-${MAIN}`));
-  mkdirSync(RESUME_DIR, { recursive: true });
-  copyFileSync(join(WORK, MAIN), STOCK_MAIN);
+  const oldMain = join(HISTORY, `${stamp}-${MAIN}`);
+  const hadMain = existsSync(STOCK_MAIN);
   const withNotes = notes && s.notesChanged && existsSync(draftNotes());
-  if (withNotes) {
-    const current = join(PROFILE, "resume-notes.md");
-    if (existsSync(current)) copyFileSync(current, join(HISTORY, `${stamp}-resume-notes.md`));
-    copyFileSync(draftNotes(), current);
+  const current = join(PROFILE, "resume-notes.md");
+  const nextNotes = `${current}.import`;
+  // Both or neither: everything that can fail is done before the live files change, and a failure
+  // while they change puts the resume back.
+  try {
+    if (hadMain) copyFileSync(STOCK_MAIN, oldMain);
+    if (withNotes) {
+      if (existsSync(current)) copyFileSync(current, join(HISTORY, `${stamp}-resume-notes.md`));
+      copyFileSync(draftNotes(), nextNotes);
+    }
+    mkdirSync(RESUME_DIR, { recursive: true });
+    try {
+      copyFileSync(join(WORK, MAIN), STOCK_MAIN);
+      if (withNotes) renameSync(nextNotes, current);
+    } catch (err) {
+      if (hadMain) copyFileSync(oldMain, STOCK_MAIN);
+      else rmSync(STOCK_MAIN, { force: true });
+      throw err;
+    }
+  } finally {
+    rmSync(nextNotes, { force: true });
   }
   clearImport();
   logEvent(

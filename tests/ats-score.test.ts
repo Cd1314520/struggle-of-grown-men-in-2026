@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import { join } from "node:path";
+import { insertJob } from "../src/db";
 import { PLATFORMS, platformOf, scoreResume, scoreText, type AtsReport, type DimensionId, type Platform, type ResumeExtraction } from "../src/ats-score";
 
 const CLEAN = [
@@ -265,5 +267,29 @@ describe("platform tiers", () => {
 describe("scoreResume", () => {
   it("throws a clear error when the PDF is missing", () => {
     expect(() => scoreResume({ pdf: "/nonexistent/resume.pdf", posting: posting(null) })).toThrow(/not found/i);
+  });
+});
+
+describe("ats script", () => {
+  const script = join(import.meta.dir, "..", "scripts", "ats-score.ts");
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, script, ...args], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" });
+
+  it("fails a --min check when a job could not be scored, and says which and why", () => {
+    const id = insertJob({
+      url: "https://example.com/jobs/ats-no-resume",
+      source: "test",
+      company: "Example Co",
+      title: "Intern",
+      location: null,
+      description: null,
+    });
+    if (id === null) throw new Error("job not inserted");
+    const checked = run("--job", String(id), "--min", "80", "--json");
+    expect(checked.stdout.toString().trim()).toBe("[]");
+    expect(checked.exitCode).toBe(1);
+    expect(checked.stderr.toString()).toContain(`job ${id}`);
+    expect(checked.stderr.toString()).toContain("no resume PDF");
+    // Without --min nothing is being checked, so an unscored job is not a failure.
+    expect(run("--job", String(id), "--json").exitCode).toBe(0);
   });
 });

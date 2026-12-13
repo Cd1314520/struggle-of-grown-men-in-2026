@@ -7,7 +7,7 @@
 // workspace's `.agents/mcp_config.json`, written into the worker's working directory for the run and
 // removed after. Workers that share a directory (data/work) therefore start there one at a time.
 // The prompt goes in on stdin, since a fill prompt is longer than a Windows command line may be.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { browserServer, serveHostTools, stepOf } from "./claude";
 import { config, PROMPTS } from "./config";
@@ -127,6 +127,15 @@ export const killAgyWorkers = () => {
   for (const p of active) p.kill();
 };
 
+function putBackMcpConfig(configFile: string) {
+  const backup = `${configFile}.bak`;
+  if (!existsSync(backup)) return;
+  if (readFileSync(backup, "utf8") === "") {
+    rmSync(configFile, { force: true });
+    rmSync(backup);
+  } else renameSync(backup, configFile);
+}
+
 export function runAntigravity(opts: WorkerOptions): WorkerHandle {
   const log = (kind: string, message: string) => {
     logEvent(kind, message, opts.jobId, opts.name);
@@ -173,13 +182,16 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
     }
     const configDir = join(opts.cwd, ".agents");
     const configFile = join(configDir, "mcp_config.json");
-    const previous = existsSync(configFile) ? readFileSync(configFile, "utf8") : null;
     mkdirSync(configDir, { recursive: true });
+    // The config that was there waits on disk beside it, so a run killed before restore() leaves it
+    // recoverable; the next run puts it back before writing its own. An empty backup: there was none.
+    putBackMcpConfig(configFile);
+    if (existsSync(configFile)) copyFileSync(configFile, `${configFile}.bak`);
+    else writeFileSync(`${configFile}.bak`, "");
     writeFileSync(configFile, JSON.stringify({ mcpServers: servers }, null, 2));
     const restore = () => {
       try {
-        if (previous === null) rmSync(configFile, { force: true });
-        else writeFileSync(configFile, previous);
+        putBackMcpConfig(configFile);
       } catch (err) {
         log("error", `could not remove agy's MCP config: ${errorMessage(err)}`);
       }
