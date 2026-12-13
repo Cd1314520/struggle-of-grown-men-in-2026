@@ -10,6 +10,8 @@ import { openDatabase } from "../src/schema";
 
 const OLD = "datetime('now', '-40 days')";
 const text = (n: number) => `Posting ${n}: `.padEnd(2000, "x");
+// Allow fresh Bun processes more than the default 5 seconds on a busy machine.
+const SCENARIO_MS = 30_000;
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "archive-skipped-"));
@@ -74,6 +76,30 @@ describe("archive-skipped script", () => {
       cleanup(f);
     }
   });
+
+  it(
+    "the CLI dry run leaves jobs and archive.db absent",
+    () => {
+      const f = fixture();
+      try {
+        f.db.run("PRAGMA journal_mode = DELETE");
+        const root = join(import.meta.dir, "..");
+        const child = Bun.spawnSync([process.execPath, join(root, "scripts/archive-skipped.ts")], {
+          cwd: root,
+          env: { ...process.env, AUTO_APPLY_DATA: f.dir },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(child.exitCode).toBe(0);
+        expect(child.stdout.toString()).toContain("Dry run: nothing changed");
+        expect(existsSync(join(f.dir, "jobs"))).toBe(false);
+        expect(existsSync(f.archivePath)).toBe(false);
+      } finally {
+        cleanup(f);
+      }
+    },
+    SCENARIO_MS,
+  );
 
   it("archives old skipped descriptions, clears only those rows, and a rerun changes nothing", () => {
     const f = fixture();
@@ -319,9 +345,6 @@ describe("archive-skipped --apply and the running app", () => {
     }
   }, 30_000);
 });
-
-// A scenario starts a fresh bun process: allow it more than the default 5 seconds on a busy machine.
-const SCENARIO_MS = 30_000;
 
 // src/db.ts opens the app database when imported: each scenario runs in a fresh process on its own data.
 function scenario(body: string) {

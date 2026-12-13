@@ -210,10 +210,14 @@ async function main(argv: string[]) {
   const apply = flag("--apply");
   const vacuum = flag("--vacuum");
   if (vacuum && !apply) throw new Error("--vacuum runs only with --apply");
-  const { DATA, config } = await import("../src/config");
-  if (apply && (await portListening(config.port))) throw new AppRunningError(`The app is listening on port ${config.port}. ${STOP_FIRST}`);
+  const data = process.env["AUTO_APPLY_DATA"] ?? join(import.meta.dir, "..", "data");
+  if (apply) {
+    // Importing config creates the jobs directory, so skip it on a dry run.
+    const { config } = await import("../src/config");
+    if (await portListening(config.port)) throw new AppRunningError(`The app is listening on port ${config.port}. ${STOP_FIRST}`);
+  }
   archiveSkipped({
-    dbPath: join(DATA, "app.db"),
+    dbPath: join(data, "app.db"),
     days,
     apply,
     vacuum,
