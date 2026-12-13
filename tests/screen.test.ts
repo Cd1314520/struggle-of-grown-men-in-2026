@@ -54,8 +54,14 @@ describe("screening postings before triage", () => {
       "Project Manager Co-op",
       "Program Manager Coop",
       "Associate Product Manager Interns",
+      "Product Manager Intern (Summer 2027)",
+      "Product Manager - Internship",
+      "Product Manager Co-op",
     ])
       expect(screenOut(title, "Austin, TX")).toBeNull();
+    // A manager whose job is the internship program is a manager.
+    for (const title of ["Intern Program Manager", "Manager, Internship Program", "Internship Program Manager", "Co-op Manager"])
+      expect(screenOut(title, "Austin, TX")).toMatch(/senior-level/);
     for (const title of [
       "Senior Product Manager Intern",
       "Staff Program Manager Intern",

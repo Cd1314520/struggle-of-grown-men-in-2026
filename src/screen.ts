@@ -19,8 +19,10 @@ function wantedTitles(): RegExp | null {
 // Senior and above, by the words titles use for it. Numbered levels are left to the model: "Software
 // Engineer III" is a new graduate's title at some employers and a senior one at others.
 const SENIOR = /\b(senior|sr|staff|principal|lead|manager|director|head of|vice president|vp|chief|distinguished)\b|\b(svp|evp|cto|cio|ciso)\b/i;
-// In an internship's title "Manager" names the team, not the level: "Product Manager Intern".
-const INTERNSHIP = /\b(interns?|internship|co-?op)\b/i;
+// In an internship's title "Manager" names the team, not the level: "Product Manager Intern". Only
+// when the internship word follows it, with no comma between: "Intern Program Manager" and "Manager,
+// Internship Program" manage the internships.
+const MANAGER_INTERN = /\bmanager\b[^,]*\b(interns?|internship|co-?op)\b/i;
 const SENIOR_INTERN = new RegExp(SENIOR.source.replace("|manager", ""), "i");
 
 // The month (1-12) each season's term is over by. A winter co-op runs January to April.
@@ -111,7 +113,7 @@ export function screenOut(title: string, location: string | null | undefined, ur
   if (wanted && !wanted.test(title)) return "the title does not match screen.titles";
   const term = termOut(title, today);
   if (term) return term;
-  const senior = (INTERNSHIP.test(title) ? SENIOR_INTERN : SENIOR).exec(title);
+  const senior = (MANAGER_INTERN.test(title) ? SENIOR_INTERN : SENIOR).exec(title);
   if (senior) return `senior-level title ("${senior[0]}")`;
   return screenPosting(location, description);
 }

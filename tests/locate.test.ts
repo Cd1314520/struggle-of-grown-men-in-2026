@@ -25,4 +25,6 @@ describe("locating the employer's posting", () => {
   it("ignores a result for a job the owner held or submitted meanwhile: no board registered, and the agent is told", () => runFixture("locate-stale.ts"));
 
   it("keeps jobs a failed run did not report, without spending their tries", () => runFixture("locate-failed.ts"));
+
+  it("counts a job's failed runs from the fourth on and runs it alone, so it is skipped and blocks no other job", () => runFixture("locate-failed-cap.ts"));
 });

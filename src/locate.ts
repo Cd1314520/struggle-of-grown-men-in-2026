@@ -1,7 +1,7 @@
 import { addCompany, fetchDescription, watchBoardOf } from "./ats";
 import { isBoardUrl, linkedinDescription, probeEmployer } from "./boards";
 import { config } from "./config";
-import { findTwin, jobsByStatus, lastEventId, logEvent, moveJob, relocateJob, updateJob, workerStepsSince } from "./db";
+import { findTwin, jobsByStatus, kvDelete, kvGet, kvSet, lastEventId, logEvent, moveJob, relocateJob, updateJob, workerStepsSince } from "./db";
 import { countOne, usedToday } from "./limits";
 import { arg, S, schema, type RunWorker } from "./worker";
 import { to } from "./status";
@@ -14,6 +14,11 @@ export const locatePerDay = () => config.limits.locatePerDay ?? 40;
 export const locateSteps = () => config.limits.locateSteps ?? 0;
 // Whether a batch of `jobs` that has taken `steps` has spent its allowance.
 export const overLocateCap = (steps: number, jobs: number, perJob = locateSteps()) => perJob > 0 && steps >= perJob * jobs;
+// Failed runs (error, timeout, expired login) a job may sit through unreported before they count as
+// tries: a job that breaks every run it is in would otherwise stay at the head of the queue for good.
+const FREE_FAILURES = 3;
+const failedKey = (id: number) => `locate.failed.${id}`;
+const failedRuns = (id: number) => Number(kvGet(failedKey(id)) ?? 0);
 
 // What is logged when the owner held, submitted or otherwise acted on a job while its posting was being found.
 const ignoredPosting = (url: string) => `Ignored the employer's posting ${url}: the job is no longer being located`;
@@ -36,7 +41,11 @@ export async function locateEmployerPostings(run: RunWorker) {
   const cap = locatePerDay();
   for (;;) {
     const room = Math.min(LOCATE_BATCH, cap - usedToday("locate"));
-    const batch = room > 0 ? jobsByStatus("locating", room) : [];
+    // Jobs that have failed FREE_FAILURES runs wait behind the others and then run one at a time, so
+    // the job that breaks the run does not take its batch down with it.
+    const queue = room > 0 ? jobsByStatus("locating") : [];
+    const fresh = queue.filter(j => failedRuns(j.id) < FREE_FAILURES);
+    const batch = fresh.length ? fresh.slice(0, room) : queue.slice(0, 1);
     if (!batch.length) break;
     const open = new Map(batch.map(j => [j.id, j]));
     for (const j of batch) {
@@ -137,12 +146,21 @@ export async function locateEmployerPostings(run: RunWorker) {
     }, 15_000);
     const res = await done;
     clearInterval(watch);
+    for (const j of batch) if (!open.has(j.id)) kvDelete(failedKey(j.id));
     // A run that failed (expired login, timeout, error) says nothing about the jobs it did not report:
-    // they keep their tries for a later run.
-    if (res.status !== "completed" && !capped) {
-      for (const j of open.values()) updateJob(j.id, { locate_tries: j.locate_tries });
-      break;
+    // they keep their tries for a later run, for their first FREE_FAILURES such runs.
+    const failed = res.status !== "completed" && !capped;
+    for (const j of open.values()) {
+      if (failed) {
+        const runs = failedRuns(j.id);
+        kvSet(failedKey(j.id), String(runs + 1));
+        if (runs < FREE_FAILURES) {
+          updateJob(j.id, { locate_tries: j.locate_tries });
+          continue;
+        }
+      }
+      if (j.locate_tries + 1 >= 2 && moveJob(j.id, "locating", to.skipped("could not find a posting on the employer's own site"))) kvDelete(failedKey(j.id));
     }
-    for (const j of open.values()) if (j.locate_tries + 1 >= 2) moveJob(j.id, "locating", to.skipped("could not find a posting on the employer's own site"));
+    if (failed) break;
   }
 }
