@@ -215,12 +215,26 @@ export async function search(query: string, max = 10) {
 
 // One page of a search, and the token for the next one (null on the last page): after a few days
 // away the mailbox holds more than one page, and a reader that stops at the first misses the rest.
+// An automatic answer (out of office, a bulk sender) by its headers: it can come back in the thread, or
+// titled Re:, like a reply a person wrote.
+const AUTO_HEADERS = ["Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"];
+const autoReply = (msg: Message) => {
+  const submitted = header(msg, "auto-submitted").trim().toLowerCase();
+  return (
+    (!!submitted && submitted !== "no") ||
+    !!header(msg, "x-autoreply") ||
+    !!header(msg, "x-autorespond") ||
+    ["bulk", "auto_reply", "junk"].includes(header(msg, "precedence").trim().toLowerCase())
+  );
+};
+
 export async function searchPage(query: string, max = 10, page?: string) {
   const params = new URLSearchParams({ q: query, maxResults: String(Math.min(max, 25)), ...(page ? { pageToken: page } : {}) });
   const list = (await call(`/messages?${params.toString()}`)) as MessageList;
   const messages = [];
   for (const m of list.messages ?? []) {
-    const msg = (await call(`/messages/${m.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)) as Message;
+    const headers = ["From", "Subject", "Date", ...AUTO_HEADERS].map(h => `metadataHeaders=${h}`).join("&");
+    const msg = (await call(`/messages/${m.id}?format=metadata&${headers}`)) as Message;
     const receivedMs = Number(msg.internalDate ?? 0) || 0;
     messages.push({
       id: m.id,
@@ -230,6 +244,7 @@ export async function searchPage(query: string, max = 10, page?: string) {
       date: header(msg, "date"),
       ...(receivedMs > 0 ? { receivedMs, receivedAt: new Date(receivedMs).toISOString() } : {}),
       unread: (msg.labelIds ?? []).includes("UNREAD"),
+      autoReply: autoReply(msg),
       snippet: msg.snippet,
     });
   }

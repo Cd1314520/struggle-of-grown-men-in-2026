@@ -110,7 +110,8 @@ export const replyBumps = (people: readonly Person[], from: ReadonlySet<string>)
 
 export interface MailCheck {
   connected(): boolean;
-  search(query: string, max: number): Promise<{ id?: string; thread?: string; subject: string; receivedMs?: number }[]>;
+  // autoReply: an automatic answer (out of office), which is not a reply.
+  search(query: string, max: number): Promise<{ id?: string; thread?: string; subject: string; receivedMs?: number; autoReply?: boolean }[]>;
   // The first email the app sent this person, when it sent it (outreach.sent.<id>).
   sent(id: number): SentRecord | null;
   // When the owner said the first email went out by hand, or null.
@@ -189,7 +190,7 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
     const free = new Set(all.filter(p => OPEN.has(p.stage) || (p.stage === "replied" && !mail.replies?.get(p.id))).map(p => p.id));
     // Oldest first, each to one record, so replies match outreach records one to one and an answer once
     // given does not move when later mail comes in.
-    for (const m of [...box].filter(m => !m.id || !kept.has(m.id)).sort((x, y) => (x.receivedMs ?? 0) - (y.receivedMs ?? 0))) {
+    for (const m of [...box].filter(m => !m.autoReply && (!m.id || !kept.has(m.id))).sort((x, y) => (x.receivedMs ?? 0) - (y.receivedMs ?? 0))) {
       const inThread = all.find(p => !!m.thread && mail.sent(p.id)?.threadId === m.thread);
       const fits = (p: Person) => free.has(p.id) && answers(p, mail.sent(p.id), tz, threads, sentAt(p))(m);
       const by = inThread
