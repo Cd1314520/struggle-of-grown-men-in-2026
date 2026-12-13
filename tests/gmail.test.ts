@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
-import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, GmailSendError, gmailStatus, search, sendOutreach } from "../src/gmail";
+import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, GmailSendError, gmailStatus, search, searchPage, sendOutreach } from "../src/gmail";
 
 // A stored Gmail token as it reads once decrypted (tokens saved before encryption are plain).
 const token = (key: string) => {
@@ -151,6 +151,45 @@ describe("reconnecting Gmail", () => {
     expect(kvGet("gmail.access")).toBe(oldAccess);
     expect(kvGet("gmail.address")).toBe("owner@example.com");
   };
+
+  // An out-of-office answer comes back in the thread, or titled Re:, like a reply; only its headers tell.
+  it("asks Gmail for the auto-reply headers and flags auto-replies in a search", async () => {
+    connected();
+    const headers: Record<string, { name: string; value: string }[]> = {
+      human: [],
+      submitted: [{ name: "Auto-Submitted", value: "Auto-Replied" }],
+      notAuto: [{ name: "Auto-Submitted", value: "no" }],
+      precedence: [{ name: "Precedence", value: "auto_reply" }],
+      bulk: [{ name: "precedence", value: "Bulk" }],
+      list: [{ name: "Precedence", value: "list" }],
+      xAutoreply: [{ name: "X-Autoreply", value: "yes" }],
+      xAutorespond: [{ name: "X-Autorespond", value: "Out of office" }],
+    };
+    const urls: string[] = [];
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        urls.push(url);
+        if (url.includes("/messages?")) return Promise.resolve(Response.json({ messages: Object.keys(headers).map(id => ({ id })) }));
+        const id = /\/messages\/([^?]+)\?/.exec(url)?.[1] ?? "";
+        return Promise.resolve(Response.json({ id, threadId: "t1", payload: { headers: [{ name: "Subject", value: "Re: Hi" }, ...(headers[id] ?? [])] } }));
+      },
+      { preconnect: real.preconnect },
+    );
+    const { messages } = await searchPage("from:sam@example.com", 25);
+    expect(Object.fromEntries(messages.map(m => [m.id, m.autoReply]))).toEqual({
+      human: false,
+      submitted: true,
+      notAuto: false,
+      precedence: true,
+      bulk: true,
+      list: false,
+      xAutoreply: true,
+      xAutorespond: true,
+    });
+    const asked = new URL(urls.find(u => u.includes("/messages/human?")) ?? "").searchParams.getAll("metadataHeaders");
+    expect(["From", "Subject", "Date", "Auto-Submitted", "X-Autoreply", "X-Autorespond", "Precedence"].filter(h => !asked.includes(h))).toEqual([]);
+  });
 
   it("keeps the working connection when the new sign-in is another mailbox", async () => {
     const state = connected();

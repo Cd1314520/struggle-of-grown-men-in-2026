@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { Database } from "bun:sqlite";
 import { outreachStore, type Person } from "../src/leads";
 import { changePerson, dropLead, outreachState, replyBumps, searchPages, syncOutreachMail } from "../src/outreach-leads-api";
+import { followUpsDue } from "../src/outreach-plan";
 import { migrate } from "../src/schema";
 
 const open: Database[] = [];
@@ -111,7 +112,7 @@ describe("outreach page state", () => {
 
   // A mailbox holding `mail` from each address, newest first, as the sync searches it.
   const mailbox = (
-    mail: Record<string, { thread?: string; subject: string; receivedMs?: number }[]>,
+    mail: Record<string, { thread?: string; subject: string; receivedMs?: number; autoReply?: boolean }[]>,
     sent: Record<number, string> = {},
     onSearch = () => {},
   ) => ({
@@ -282,6 +283,40 @@ describe("outreach page state", () => {
     };
     await syncOutreachMail(s, mail);
     expect(asked[0]).toBeGreaterThan(10);
+  });
+
+  // An out-of-office answer in the thread, or titled Re:, is no reply: the follow-up still goes out.
+  it("does not take an auto-reply as a reply, and keeps the follow-up due", async () => {
+    const s = store();
+    const [a, b] = [seed(s).person, seed(s).person];
+    for (const p of [a, b]) s.setStage(p.id, "sent", "2026-11-10");
+    const mail = mailbox(
+      {
+        [a.email]: [{ thread: "ta", subject: "Re: Hi", receivedMs: after, autoReply: true }],
+        [b.email]: [{ thread: "new", subject: "Automatic reply: Hi", receivedMs: after, autoReply: true }],
+      },
+      { [a.id]: "ta", [b.id]: "tb" },
+    );
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 0 });
+    expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["sent", "sent"]);
+    expect(followUpsDue(s.people(), DAY, 5).map(p => p.id)).toEqual([a.id, b.id]);
+  });
+
+  it("still takes a person's own reply that came after their auto-reply", async () => {
+    const s = store();
+    const p = seed(s).person;
+    s.setStage(p.id, "sent", DAY);
+    const mail = mailbox(
+      {
+        [p.email]: [
+          { thread: "tp", subject: "Re: Hi", receivedMs: after, autoReply: true },
+          { thread: "tp", subject: "Re: Hi", receivedMs: after + 86_400_000, autoReply: false },
+        ],
+      },
+      { [p.id]: "tp" },
+    );
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
+    expect(s.person(p.id)?.stage).toBe("replied");
   });
 
   it("takes an AW: reply to an email sent by hand", async () => {
