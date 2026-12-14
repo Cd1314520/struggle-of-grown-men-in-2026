@@ -303,7 +303,7 @@ describe("password resets survive a restart", () => {
     const spawn = (input: string, env: Record<string, string | undefined>) =>
       Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
         cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, AUTO_APPLY_DATA: dir, ...env },
+        env: { ...process.env, AUTO_APPLY_DATA: dir, AUTO_APPLY_SECRET_KEY: "ab".repeat(32), APPDATA: dir, ...env },
         stdin: new Blob([input]),
         stdout: "pipe",
         stderr: "pipe",
@@ -334,10 +334,16 @@ describe("password resets survive a restart", () => {
       const retry = JSON.parse(reset ?? "") as Login;
       expect(retry.password).toBe(first.password);
       expect(retry.candidate).toBe(first.candidate);
-      const [rejected] = await session([["reset_password", { domain: "reddit.com", previous_rejected: true }]]);
+      const [rejected] = await session([["reset_password", { domain: "reddit.com", previous_rejected: true, rejected_candidate: first.candidate }]]);
       const fresh = JSON.parse(rejected ?? "") as Login;
       expect(fresh.password).not.toBe(first.password);
       expect(fresh.candidate).not.toBe(first.candidate);
+      const [stale, againPending] = await session([
+        ["reset_password", { domain: "reddit.com", previous_rejected: true, rejected_candidate: first.candidate }],
+        ["reset_password", { domain: "reddit.com" }],
+      ]);
+      expect(JSON.parse(stale ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(JSON.parse(againPending ?? "")).toMatchObject({ password: fresh.password, candidate: fresh.candidate });
       const [registered] = await session([["password_reset_done", { domain: "reddit.com", candidate: first.candidate }]]);
       expect(JSON.parse(registered ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
 

@@ -71,10 +71,14 @@ const tools: Record<string, HostTool> = {
         password_min: S.int("The shortest password the reset form accepts, when it states one"),
         password_max: S.int("The longest password the reset form accepts, when it states one"),
         previous_rejected: { type: "boolean", description: "Set true only when the site rejected the previous pending password" },
+        rejected_candidate: S.str("Required with previous_rejected: the candidate returned with the rejected password"),
       },
       ["domain"],
     ),
-    handler: args => resetPassword(tenantOf(args), mailbox, ruleOf(args), store, args["previous_rejected"] === true),
+    handler: args => {
+      const rejected = args["previous_rejected"] === true;
+      return resetPassword(tenantOf(args), mailbox, ruleOf(args), store, rejected, rejected ? arg.str(args, "rejected_candidate") : undefined);
+    },
   },
   password_reset_done: {
     description:

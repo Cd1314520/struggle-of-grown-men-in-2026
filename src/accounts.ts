@@ -298,11 +298,20 @@ const signUp = (domain: string, mailbox: string, rule: PasswordRule, store: Data
 // A password for the site's reset form of `domain` (a tenant key), kept pending until password_reset_done.
 // The email is the one the login is saved under (the stored login's, which may differ from the mailbox).
 // `previousRejected`: the site refused the pending password, so a new one replaces it instead of handing it out again.
-export function resetPassword(domain: string, mailbox: string, rule: PasswordRule, store: Database, previousRejected = false): string {
+export function resetPassword(
+  domain: string,
+  mailbox: string,
+  rule: PasswordRule,
+  store: Database,
+  previousRejected = false,
+  rejectedCandidate?: string,
+): string {
   const problem = ruleProblem(rule);
   if (problem) return unsatisfiable(problem, { saved: false });
   return store
     .transaction(() => {
+      if (previousRejected && rejectedCandidate !== undefined && pendingReset(domain, store)?.candidate !== rejectedCandidate)
+        return JSON.stringify({ saved: false, error: "candidate_mismatch" });
       const { password, candidate, reused } = registration(domain, mailbox, rule, store, previousRejected);
       return JSON.stringify({
         email: loginEmail(domain, mailbox, store),
@@ -312,7 +321,7 @@ export function resetPassword(domain: string, mailbox: string, rule: PasswordRul
         ...(reused
           ? {
               reused:
-                "This is the pending password an earlier reset or sign-up handed out and never confirmed: the site may already have it. Try signing in with it first; if the reset form refuses it as the current or a recent password, the site already took it. Either way, once signing in with it works, call password_reset_done with this candidate.",
+                "This is the pending password an earlier reset or sign-up handed out and never confirmed: the site may already have it. Try signing in with it first; a reset form refusing it as a current or recent password does not prove it is the correct login. Either way, once signing in with it works, call password_reset_done with this candidate.",
             }
           : {}),
       });
