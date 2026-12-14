@@ -331,11 +331,15 @@ describe("password resets survive a restart", () => {
       ]);
       const first = JSON.parse(created ?? "") as Login;
       expect(JSON.parse(confirmed ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
-      const [registered] = await session([["password_reset_done", { domain: "reddit.com", candidate: first.candidate }]]);
-      // The reset replaced the sign-up's candidate: confirming the sign-up must not save the reset's password.
-      expect(JSON.parse(registered ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
-      const fresh = JSON.parse(reset ?? "") as Login;
+      const retry = JSON.parse(reset ?? "") as Login;
+      expect(retry.password).toBe(first.password);
+      expect(retry.candidate).toBe(first.candidate);
+      const [rejected] = await session([["reset_password", { domain: "reddit.com", previous_rejected: true }]]);
+      const fresh = JSON.parse(rejected ?? "") as Login;
       expect(fresh.password).not.toBe(first.password);
+      expect(fresh.candidate).not.toBe(first.candidate);
+      const [registered] = await session([["password_reset_done", { domain: "reddit.com", candidate: first.candidate }]]);
+      expect(JSON.parse(registered ?? "")).toMatchObject({ saved: false, error: "candidate_mismatch" });
 
       const [before, done, after, again] = await session([
         ["get_account", { domain: "reddit.com" }],

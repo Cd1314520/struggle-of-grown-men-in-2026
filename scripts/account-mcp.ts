@@ -6,7 +6,7 @@
 // Nothing it imports opens the job database (data/app.db), so a newer one never stops it.
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { finishPasswordReset, newPassword, researchAccountStore, resolveAccount, startPasswordReset } from "../src/accounts";
+import { finishPasswordReset, researchAccountStore, resetPassword, resolveAccount } from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
 import { arg, S, schema, type HostTool, type ToolArgs } from "../src/tool-schema";
@@ -70,15 +70,11 @@ const tools: Record<string, HostTool> = {
         domain: S.str("Site domain, exactly as for get_account"),
         password_min: S.int("The shortest password the reset form accepts, when it states one"),
         password_max: S.int("The longest password the reset form accepts, when it states one"),
+        previous_rejected: { type: "boolean", description: "Set true only when the site rejected the previous pending password" },
       },
       ["domain"],
     ),
-    handler: args => {
-      const domain = tenantOf(args);
-      const password = newPassword(ruleOf(args));
-      const candidate = startPasswordReset(domain, password, mailbox, store);
-      return JSON.stringify({ email: mailbox, password, candidate, saved: false });
-    },
+    handler: args => resetPassword(tenantOf(args), mailbox, ruleOf(args), store, args["previous_rejected"] === true),
   },
   password_reset_done: {
     description:
