@@ -1,18 +1,20 @@
-// A stdio MCP server that gives any Codex session account tools for Chris's RESEARCH accounts on
-// Instagram, Reddit and X only: get_account, reset_password, password_reset_done (src/accounts.ts)
-// and gmail_search, gmail_read (src/worker-tools.ts). The logins live in their own database,
-// data/research-accounts.db, never in the job `accounts` table, and any other domain is refused.
+// A stdio MCP server that gives any Codex session account tools for Chris's own logins on any website:
+// get_account, reset_password, password_reset_done (src/accounts.ts) and gmail_search, gmail_read
+// (scripts/research-gmail.ts). Passwords are generated here and saved encrypted in their own database,
+// data/research-accounts.db, never in the job `accounts` table. Domains are keyed by siteDomain
+// (src/accounts.ts); job application portals are refused, since auto-apply keeps their logins in app.db.
+// scripts/show-account.ts lists the saved sites and copies a password to the clipboard for Chris.
 // stdout is the MCP channel, so nothing else writes to it, and passwords appear only in tool results.
 // Nothing it imports opens the job database (data/app.db), so a newer one never stops it.
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { finishPasswordReset, researchAccountStore, resetPassword, resolveAccount } from "../src/accounts";
+import { finishPasswordReset, researchAccountStore, resetPassword, resolveAccount, siteDomain, withSimilar } from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
 import { arg, S, schema, type HostTool, type ToolArgs } from "../src/tool-schema";
 import * as research from "./research-gmail";
 
-// Chris's research mailbox (not the application mailbox); gmail_* read only this one.
+// Chris's research mailbox (not the application mailbox): every login here uses it, and gmail_* read only this one.
 let mailbox: string;
 try {
   mailbox = research.researchMailbox();
@@ -21,46 +23,31 @@ try {
   process.exit(1);
 }
 const store = researchAccountStore(join(DATA, "research-accounts.db"));
-const SITES: Record<string, string> = {
-  "instagram.com": "instagram.com",
-  "reddit.com": "reddit.com",
-  "x.com": "x.com",
-  "twitter.com": "x.com",
-  "facebook.com": "facebook.com",
-};
 const ruleOf = (args: ToolArgs) => {
   const min = arg.optInt(args, "password_min"),
     max = arg.optInt(args, "password_max");
   return { ...(min ? { min } : {}), ...(max ? { max } : {}) };
 };
-// One research account per site: www., m. and other subdomains map to the site, twitter.com to x.com.
-const tenantOf = (args: ToolArgs) => {
-  const raw = arg.str(args, "domain").trim().toLowerCase();
-  let host: string;
-  try {
-    host = new URL(raw.includes("://") ? raw : `https://${raw}`).hostname;
-  } catch {
-    throw new Error(`invalid domain ${raw}`);
-  }
-  const site = SITES[host.split(".").slice(-2).join(".")];
-  if (!site) throw new Error(`Research accounts exist only for instagram.com, reddit.com, x.com and facebook.com. Refused: ${host}`);
-  return site;
-};
+// One account per site (siteDomain): job application portals are refused.
+const tenantOf = (args: ToolArgs) => siteDomain(arg.str(args, "domain"));
 
 const tools: Record<string, HostTool> = {
   get_account: {
     description:
-      "Get the stored research-account login (email and password) for instagram.com, reddit.com, x.com (twitter.com = x.com) or facebook.com, or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. Use the exact site domain. Never invent a password yourself.",
+      "Get Chris's stored login (email and password) for any website, or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. One account per site: www. is dropped, and instagram.com, reddit.com, x.com (twitter.com = x.com) and facebook.com cover their subdomains. Job application portals (Greenhouse, Lever, Workday and the like) are refused: auto-apply manages those logins. When nothing is stored, `similar` lists saved domains that may be the same site: check, and use that domain instead of making a second account. Never invent a password yourself.",
     parameters: schema(
       {
-        domain: S.str("Site: instagram.com, reddit.com, x.com or facebook.com"),
+        domain: S.str("The site's domain or a URL on it, e.g. canva.com"),
         register: { type: "boolean", description: "Set true only if the site has no account for this email and you must sign up" },
         password_min: S.int("With register: the shortest password the sign-up form accepts, when it states one"),
         password_max: S.int("With register: the longest password the sign-up form accepts, when it states one"),
       },
       ["domain"],
     ),
-    handler: args => resolveAccount(tenantOf(args), mailbox, args["register"] === true, ruleOf(args), store),
+    handler: args => {
+      const domain = tenantOf(args);
+      return withSimilar(domain, resolveAccount(domain, mailbox, args["register"] === true, ruleOf(args), store), store);
+    },
   },
   reset_password: {
     description:
@@ -97,7 +84,7 @@ const tools: Record<string, HostTool> = {
   },
   gmail_search: {
     description:
-      "Search the RESEARCH mailbox (the one the Instagram/Reddit/X accounts use) with Gmail query syntax (e.g. 'from:instagram newer_than:1h'). Returns message summaries, and `next_page` when more match: call again with that `page`.",
+      "Search the RESEARCH mailbox (the one every login of these account tools uses) with Gmail query syntax (e.g. 'from:instagram newer_than:1h'). Returns message summaries, and `next_page` when more match: call again with that `page`.",
     parameters: schema(
       { query: S.str("Gmail search query"), max: S.int("Max results per page (default 10, limit 25)"), page: S.str("`next_page` from the previous call") },
       ["query"],

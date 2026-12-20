@@ -12,10 +12,12 @@ import {
   normalizeTenantDomain,
   researchAccountStore,
   resolveAccount,
+  siteDomain,
   startPasswordReset,
 } from "../src/accounts";
 import { backupPath, connectDatabase, encryptStoredPasswords, migrate, MIGRATIONS, plainPasswordBackup } from "../src/schema";
 import * as research from "../scripts/research-gmail";
+import { showAccount } from "../scripts/show-account";
 
 // Most cases start child processes (one per restart, or a DPAPI call through PowerShell): more than 5 s on a busy machine.
 // Same cap as the --timeout 60000 in the "test" script, so a plain `bun test` of this file gets it too.
@@ -254,6 +256,40 @@ interface Login {
   candidate: string;
 }
 
+// The account MCP server on data folder `dir`, with a job database newer than this code beside it: the
+// account tools must not open it, let alone migrate it.
+function accountServer(dir: string) {
+  const appDb = connectDatabase(join(dir, "app.db"), "create");
+  appDb.run("PRAGMA user_version = 999");
+  appDb.close();
+  const appVersion = () => {
+    const db = connectDatabase(join(dir, "app.db"), "readonly");
+    const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+    db.close();
+    return version;
+  };
+  const spawn = (input: string, env: Record<string, string | undefined>) =>
+    Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, AUTO_APPLY_DATA: dir, AUTO_APPLY_SECRET_KEY: "ab".repeat(32), APPDATA: dir, ...env },
+      stdin: new Blob([input]),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
+  const session = async (calls: [string, Record<string, unknown>][]) => {
+    const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
+    const child = spawn(input.join("\n") + "\n", { RESEARCH_ACCOUNT_EMAIL: "research@example.com" });
+    const out = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    return out
+      .trim()
+      .split("\n")
+      .map(line => (JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "");
+  };
+  return { appVersion, spawn, session };
+}
+
 describe("password resets survive a restart", () => {
   it("keeps the reset password in the database, shows it with get_account, and saves it after a restart", () => {
     scenario(
@@ -290,35 +326,7 @@ describe("password resets survive a restart", () => {
 
   it("does the same for the research accounts through the MCP server, across two server processes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "auto-apply-research-accounts-"));
-    // A job database newer than this code: the research tools must not open it, let alone migrate it.
-    const appDb = connectDatabase(join(dir, "app.db"), "create");
-    appDb.run("PRAGMA user_version = 999");
-    appDb.close();
-    const appVersion = () => {
-      const db = connectDatabase(join(dir, "app.db"), "readonly");
-      const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
-      db.close();
-      return version;
-    };
-    const spawn = (input: string, env: Record<string, string | undefined>) =>
-      Bun.spawn([process.execPath, join(import.meta.dir, "../scripts/account-mcp.ts")], {
-        cwd: join(import.meta.dir, ".."),
-        env: { ...process.env, AUTO_APPLY_DATA: dir, AUTO_APPLY_SECRET_KEY: "ab".repeat(32), APPDATA: dir, ...env },
-        stdin: new Blob([input]),
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-    // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
-    const session = async (calls: [string, Record<string, unknown>][]) => {
-      const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
-      const child = spawn(input.join("\n") + "\n", { RESEARCH_ACCOUNT_EMAIL: "research@example.com" });
-      const out = await new Response(child.stdout).text();
-      expect(await child.exited).toBe(0);
-      return out
-        .trim()
-        .split("\n")
-        .map(line => (JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "");
-    };
+    const { appVersion, spawn, session } = accountServer(dir);
     try {
       const noMailbox = spawn("", { RESEARCH_ACCOUNT_EMAIL: "" });
       expect(await noMailbox.exited).not.toBe(0);
@@ -362,6 +370,185 @@ describe("password resets survive a restart", () => {
       expect(appVersion()).toBe(999);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps one login per website through the MCP server, refuses job portals and never hands one site's password to another", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-any-site-"));
+    const { appVersion, session } = accountServer(dir);
+    const rows = () => {
+      const db = connectDatabase(join(dir, "research-accounts.db"), "readonly");
+      const all = db.query<{ domain: string }, []>("SELECT domain FROM accounts UNION ALL SELECT domain FROM password_resets ORDER BY domain").all();
+      db.close();
+      return all.map(row => row.domain);
+    };
+    try {
+      const [canvaUp, vercelUp, instaUp, twitterUp] = (
+        await session([
+          ["get_account", { domain: "canva.com", register: true }],
+          ["get_account", { domain: "https://a.vercel.app/home", register: true }],
+          ["get_account", { domain: "m.instagram.com", register: true }],
+          ["get_account", { domain: "twitter.com", register: true }],
+        ])
+      ).map(text => JSON.parse(text) as Login);
+      const [canvaDone, vercelDone, instaDone, xDone] = (
+        await session([
+          ["password_reset_done", { domain: "canva.com", candidate: canvaUp?.candidate }],
+          ["password_reset_done", { domain: "a.vercel.app", candidate: vercelUp?.candidate }],
+          ["password_reset_done", { domain: "instagram.com", candidate: instaUp?.candidate }],
+          ["password_reset_done", { domain: "x.com", candidate: twitterUp?.candidate }],
+        ])
+      ).map(text => JSON.parse(text) as unknown);
+      expect(canvaDone).toEqual({ saved: true, domain: "canva.com", email: "research@example.com" });
+      expect(vercelDone).toEqual({ saved: true, domain: "a.vercel.app", email: "research@example.com" });
+      expect(instaDone).toEqual({ saved: true, domain: "instagram.com", email: "research@example.com" });
+      expect(xDone).toEqual({ saved: true, domain: "x.com", email: "research@example.com" });
+
+      const [canva, www, login, other, otherUp, insta] = await session([
+        ["get_account", { domain: "canva.com" }],
+        ["get_account", { domain: "www.canva.com" }],
+        ["get_account", { domain: "login.canva.com" }],
+        ["get_account", { domain: "b.vercel.app" }],
+        ["get_account", { domain: "b.vercel.app", register: true }],
+        ["get_account", { domain: "www.instagram.com" }],
+      ]);
+      const canvaPassword = canvaUp?.password ?? "";
+      const vercelPassword = vercelUp?.password ?? "";
+      expect(JSON.parse(canva ?? "")).toEqual({ email: "research@example.com", password: canvaPassword, existing: true });
+      expect(JSON.parse(www ?? "")).toEqual({ email: "research@example.com", password: canvaPassword, existing: true });
+      expect(JSON.parse(login ?? "")).toMatchObject({ existing: false, error: "no_account_found", similar: ["canva.com"] });
+      expect(JSON.parse(login ?? "")).not.toHaveProperty("password");
+      expect(login).toMatch(/same website/);
+      expect(login).not.toContain(canvaPassword);
+      expect(JSON.parse(other ?? "")).toMatchObject({ existing: false, similar: ["a.vercel.app"] });
+      expect(other).not.toContain(vercelPassword);
+      const fresh = JSON.parse(otherUp ?? "") as Login;
+      expect(fresh.password).toBeTruthy();
+      expect(fresh.password).not.toBe(vercelPassword);
+      expect(otherUp).not.toContain(vercelPassword);
+      expect(JSON.parse(insta ?? "")).toMatchObject({ existing: true, password: instaUp?.password });
+      expect(rows()).toEqual(["a.vercel.app", "b.vercel.app", "canva.com", "instagram.com", "x.com"]);
+
+      const portals = [
+        "boards.greenhouse.io/acme",
+        "https://boards.greenhouse.io",
+        "job-boards.greenhouse.io",
+        "acme.wd5.myworkdayjobs.com",
+        "myworkdayjobs.com",
+        "https://acme.wd1.myworkdaysite.com/recruiting/acme/jobs",
+        "acme.wd1.myworkdaysite.com",
+        "jobs.lever.co",
+        "career4.successfactors.com",
+      ];
+      const refused = await session(
+        portals.flatMap(domain => [
+          ["get_account", { domain, register: true }],
+          ["reset_password", { domain }],
+        ]),
+      );
+      for (const text of refused) expect(text).toMatch(/^ERROR: .*job application portal.*app\.db/);
+      expect(rows()).toEqual(["a.vercel.app", "b.vercel.app", "canva.com", "instagram.com", "x.com"]);
+      expect(appVersion()).toBe(999);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("show-account", () => {
+  const setup = () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-show-account-"));
+    const path = join(dir, "research-accounts.db");
+    const store = researchAccountStore(path);
+    const up = JSON.parse(resolveAccount("canva.com", "research@example.com", true, {}, store)) as Login;
+    finishPasswordReset("canva.com", up.candidate, "research@example.com", store);
+    const pending = JSON.parse(resolveAccount("example.org", "research@example.com", true, {}, store)) as Login;
+    store.close();
+    const lines: string[] = [];
+    const options = (clipboard: string[]) => ({ path, clipboard, out: (line: string) => lines.push(line), err: (line: string) => lines.push(line) });
+    return { dir, path, saved: up.password, pending: pending.password, lines, options };
+  };
+  // A clipboard command that writes what it is given on stdin to a file.
+  const fakeClip = (dir: string) => {
+    const script = join(dir, "clip.ts");
+    writeFileSync(script, `import { readFileSync, writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], readFileSync(0));\n`);
+    return { command: [process.execPath, script, join(dir, "clipboard.txt")], copied: () => readFileSync(join(dir, "clipboard.txt"), "utf8") };
+  };
+
+  it("lists the sites, emails and states without any password", () => {
+    const s = setup();
+    try {
+      expect(showAccount([], s.options(["unused"]))).toBe(0);
+      expect(s.lines).toEqual(["canva.com\tresearch@example.com\t已保存", "example.org\tresearch@example.com\t待确认"]);
+      expect(s.lines.join("\n")).not.toContain(s.saved);
+      expect(s.lines.join("\n")).not.toContain(s.pending);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("copies a site's password through the clipboard command's stdin and only says so", () => {
+    const s = setup();
+    const clip = fakeClip(s.dir);
+    try {
+      expect(showAccount(["https://www.canva.com/login"], s.options(clip.command))).toBe(0);
+      expect(clip.copied()).toBe(s.saved);
+      expect(s.lines).toEqual(["已复制 canva.com 的密码。"]);
+      expect(showAccount(["example.org"], s.options(clip.command))).toBe(0);
+      expect(clip.copied()).toBe(s.pending);
+      expect(s.lines.join("\n")).not.toContain(s.saved);
+      expect(s.lines.join("\n")).not.toContain(s.pending);
+      expect(s.lines[1]).toMatch(/^已复制 example\.org .*待确认/);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails without claiming a copy when the clipboard command fails, and exits non-zero for an unknown site or no database", () => {
+    const s = setup();
+    try {
+      expect(showAccount(["canva.com"], s.options([process.execPath, "--eval", "process.exit(3)"]))).not.toBe(0);
+      expect(showAccount(["canva.com"], s.options([join(s.dir, "no-such-clip.exe")]))).not.toBe(0);
+      expect(showAccount(["unknown.example"], s.options(["unused"]))).not.toBe(0);
+      expect(s.lines.join("\n")).not.toMatch(/已复制/);
+      expect(s.lines.join("\n")).not.toContain(s.saved);
+      expect(s.lines[0]).toMatch(/复制失败/);
+      expect(s.lines[2]).toMatch(/没有 unknown\.example 的登录/);
+      const missing = join(s.dir, "none", "research-accounts.db");
+      expect(showAccount([], { ...s.options(["unused"]), path: missing })).toBe(1);
+      expect(existsSync(missing)).toBe(false);
+      expect(s.lines[3]).toMatch(/不存在/);
+      for (const input of ["https://user:dummy-secret@[invalid", "https://user:dummy-secret@canva.com"]) {
+        expect(showAccount([input], s.options(["unused"]))).toBe(1);
+      }
+      expect(s.lines.length).toBe(6);
+      expect(s.lines.join("\n")).not.toContain("dummy-secret");
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("siteDomain", () => {
+  it("drops the DNS root dot before keying a site or spotting a job portal", () => {
+    expect(siteDomain("reddit.com.")).toBe("reddit.com");
+    expect(siteDomain("https://www.reddit.com./")).toBe("reddit.com");
+    expect(siteDomain("www.canva.com.")).toBe("canva.com");
+    expect(() => siteDomain("boards.greenhouse.io./x")).toThrow(/job application portal/);
+    expect(() => siteDomain("acme.wd5.myworkdayjobs.com.")).toThrow(/job application portal/);
+  });
+
+  it("never repeats a URL it refuses, which may carry a password", () => {
+    for (const input of ["https://user:dummy-secret@[invalid", "https://user:dummy-secret@canva.com"]) {
+      let message = "";
+      try {
+        siteDomain(input);
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).not.toBe("");
+      expect(message).not.toContain("dummy-secret");
+      expect(message).not.toContain("@");
     }
   });
 });

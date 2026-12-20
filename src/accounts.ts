@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
 import { accountsKey, decryptPassword, encryptPassword, isEncrypted } from "./account-crypto";
+import { platformOf } from "./ats-score";
 import { connectDatabase, mayMakeKey, migrate, plainBackupWarning, plainPasswordBackup, RESEARCH_ACCOUNTS_MIGRATIONS } from "./schema";
 
 const PATH_TENANT_HOSTS: Record<string, true> = {
@@ -99,6 +100,67 @@ export function normalizeTenantDomain(urlOrDomain: string): string {
   return `${hostname}${portSuffix}`;
 }
 
+// Chris's own site logins (scripts/account-mcp.ts, scripts/show-account.ts) are keyed by site: one account
+// per site. Instagram, Reddit, X and Facebook keep one key for all their subdomains (twitter.com = x.com);
+// any other site is its normalizeTenantDomain host without a leading www. Job application portals are
+// refused: their logins are in data/app.db and auto-apply manages them, so one made here would be a second.
+const SITES: Record<string, string> = {
+  "instagram.com": "instagram.com",
+  "reddit.com": "reddit.com",
+  "x.com": "x.com",
+  "twitter.com": "x.com",
+  "facebook.com": "facebook.com",
+};
+
+const isPortalHost = (url: URL) =>
+  !!PATH_TENANT_HOSTS[url.hostname] ||
+  QUERY_TENANT_HOSTS.some(([host]) => host.test(url.hostname)) ||
+  /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/.test(url.hostname) ||
+  platformOf(url.href) !== "unknown";
+
+export function siteDomain(urlOrDomain: string): string {
+  const raw = urlOrDomain.trim().toLowerCase();
+  let url: URL;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    throw new Error("invalid domain or URL"); // never the input: it may hold a password
+  }
+  if (url.username || url.password) throw new Error("a site URL must not carry a user name or password");
+  url.hostname = url.hostname.replace(/\.$/, ""); // the DNS root dot: reddit.com. is reddit.com
+  const site = SITES[url.hostname.split(".").slice(-2).join(".")];
+  if (site) return site;
+  if (isPortalHost(url))
+    throw new Error(
+      `${url.hostname} is a job application portal: its logins are kept in data/app.db and managed by auto-apply, so an account made here would be a second one. Refused.`,
+    );
+  return normalizeTenantDomain(url.href).replace(/^www\./, "");
+}
+
+// The host of a key, without port, path or query.
+const hostOf = (key: string) => key.split(/[/?:]/)[0] ?? key;
+const lastTwo = (key: string) => hostOf(key).split(".").slice(-2).join(".");
+
+// Other keys in `store` (saved logins or pending passwords) under the same last two labels as `domain`:
+// maybe the same site under another name, maybe not (a.vercel.app and b.vercel.app are two sites).
+export function similarDomains(domain: string, store: Database): string[] {
+  const rows = store.query<{ domain: string }, []>("SELECT domain FROM accounts UNION SELECT domain FROM password_resets ORDER BY domain").all();
+  return rows.map(row => row.domain).filter(other => other !== domain && lastTwo(other) === lastTwo(domain));
+}
+
+// resolveAccount's answer for a site key with no saved login, plus the similar keys (names only, never their
+// passwords) and a hint; any other answer is returned as it is.
+export function withSimilar(domain: string, result: string, store: Database): string {
+  if (store.query("SELECT 1 FROM accounts WHERE domain = ?").get(domain)) return result;
+  const similar = similarDomains(domain, store);
+  if (!similar.length) return result;
+  return JSON.stringify({
+    ...(JSON.parse(result) as Record<string, unknown>),
+    similar,
+    similar_note: `No login is saved for ${domain}, but there is one (or a pending password) for ${similar.join(", ")}. First check whether that is the same website: if it is, use that domain and do not make a second account. Sites under a shared suffix (such as vercel.app) are different websites.`,
+  });
+}
+
 // The query parameter that names the employer on a host whose tenant is given there (SuccessFactors'
 // company=), as "?param=value"; "" for any other URL.
 export function tenantQuery(url: URL): string {
@@ -166,6 +228,14 @@ const breaksRule = (password: string, rule: PasswordRule) =>
 
 const keyFor = (store: Database) => accountsKey({ create: () => mayMakeKey(store) });
 const reveal = (stored: string, domain: string, store: Database) => (isEncrypted(stored) ? decryptPassword(stored, domain, keyFor(store)) : stored);
+
+// A saved login's password, else a pending one's, for show-account; undefined when `domain` has neither.
+export function storedPassword(domain: string, store: Database): { password: string; pending: boolean } | undefined {
+  const saved = store.query<{ password: string }, [string]>("SELECT password FROM accounts WHERE domain = ?").get(domain);
+  if (saved) return { password: reveal(saved.password, domain, store), pending: false };
+  const pending = store.query<{ password: string }, [string]>("SELECT password FROM password_resets WHERE domain = ?").get(domain);
+  return pending ? { password: reveal(pending.password, domain, store), pending: true } : undefined;
+}
 
 // Names one handed-out password, so password_reset_done saves the one its own round was given and never a
 // later round's. Derived, not stored: the same password handed out again (an interrupted sign-up) keeps it.
@@ -397,8 +467,8 @@ export function resolveAccount(domain: string, mailbox: string, allowCreate: boo
   });
 }
 
-// Chris's research logins (Instagram, Reddit, X; scripts/account-mcp.ts) live in a database of their own,
-// never in the job accounts table. Same shape, so the functions above work on either. Its tables and their
+// Chris's own logins on any site other than job portals (siteDomain; scripts/account-mcp.ts) live in a
+// database of their own, never in the job accounts table. Same shape, so the functions above work on either. Its tables and their
 // encryption come from schema.ts RESEARCH_ACCOUNTS_MIGRATIONS, with a .bak copy before an upgrade.
 export function researchAccountStore(path: string): Database {
   const store = connectDatabase(path, "create");
