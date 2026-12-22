@@ -23,7 +23,7 @@ while ($true) {
     if (-not $h -or $h -eq [IntPtr]::Zero) { continue }
     $r = New-Object W.T+RECT
     [W.T]::GetWindowRect($h, [ref]$r) | Out-Null
-    $off = ($r.L -le -30000)
+    $off = ($r.L -le -20000)                        # display scaling shrinks -32000 (e.g. -26214 at 125%)
     $s = [W.T]::GetWindowLong($h, $GWL)
     $isTool = (($s -band $TOOL) -ne 0)
     if ($off -and -not $isTool) { $new = ($s -bor $TOOL) -band (-bnot $APP) }
