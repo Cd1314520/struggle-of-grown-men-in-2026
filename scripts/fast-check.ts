@@ -33,6 +33,13 @@ export function relatedTests(files: string[], testFiles: string[], read: (test: 
   return [...picked].sort();
 }
 
+// The "where SQL lives" tests read every file under src/ and scripts/ rather than import it, so relatedTests
+// cannot pick them for one.
+const SQL_RULES_TEST = "tests/db.test.ts";
+
+export const needsSqlRules = (files: string[], tests: string[] | "all") =>
+  tests !== "all" && !tests.includes(SQL_RULES_TEST) && files.some(file => /^(src|scripts)\/.+\.ts$/.test(file));
+
 function run(label: string, cmd: string[]) {
   const start = performance.now();
   console.log(`\n> ${label}`);
@@ -67,6 +74,7 @@ if (import.meta.main) {
   if (tests === "all") ok = run("tests (all: a shared file changed)", [bun, "run", "test"]) && ok;
   else if (tests.length) ok = run(`tests (${tests.length} related files)`, [bun, "test", "--timeout", "60000", ...tests.map(test => `./${test}`)]) && ok;
   else console.log("\n> tests: none related to the changed files");
+  if (needsSqlRules(changed, tests)) ok = run("tests (SQL rules)", [bun, "test", "--timeout", "60000", `./${SQL_RULES_TEST}`, "-t", "where SQL lives"]) && ok;
 
   if (!ok) {
     console.error("\nfast-check failed. Fix the above; the full check (`bun run check`) runs once per batch after the merge.");

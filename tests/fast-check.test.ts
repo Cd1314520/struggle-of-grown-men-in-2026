@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { relatedTests } from "../scripts/fast-check";
+import { needsSqlRules, relatedTests } from "../scripts/fast-check";
 
 const sources: Record<string, string> = {
   "tests/db.test.ts": `import { db } from "../src/db";`,
@@ -27,5 +27,19 @@ describe("relatedTests", () => {
     expect(pick("package.json")).toBe("all");
     expect(pick("tests/setup.ts")).toBe("all");
     expect(pick("docs/operations.md")).toEqual([]);
+  });
+});
+
+describe("needsSqlRules", () => {
+  test("a changed source or script runs the SQL rules, which no import picks up", () => {
+    expect(needsSqlRules(["scripts/show-account.ts"], [])).toBe(true);
+    expect(needsSqlRules(["src/listings.ts"], ["tests/listing.test.ts"])).toBe(true);
+  });
+  test("not again when the whole of db.test.ts or every test already runs", () => {
+    expect(needsSqlRules(["src/db.ts"], ["tests/db.test.ts"])).toBe(false);
+    expect(needsSqlRules(["src/db.ts", "package.json"], "all")).toBe(false);
+  });
+  test("files the rules do not read need no run", () => {
+    expect(needsSqlRules(["docs/operations.md", "ui/lib/format.ts", "tests/stats.test.ts"], [])).toBe(false);
   });
 });
