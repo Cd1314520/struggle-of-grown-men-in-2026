@@ -2,19 +2,30 @@
 // get_account, reset_password, password_reset_done (src/accounts.ts) and gmail_search, gmail_read
 // (scripts/research-gmail.ts). Passwords are generated here and saved encrypted in their own database,
 // data/research-accounts.db, never in the job `accounts` table. Domains are keyed by siteDomain
-// (src/accounts.ts); job application portals are refused, since auto-apply keeps their logins in app.db.
+// (src/accounts.ts), with a label for a further account on the same site; job application portals are refused, since auto-apply keeps their logins in app.db.
 // scripts/show-account.ts lists the saved sites and copies a password to the clipboard for Chris.
 // stdout is the MCP channel, so nothing else writes to it, and passwords appear only in tool results.
 // Nothing it imports opens the job database (data/app.db), so a newer one never stops it.
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { finishPasswordReset, researchAccountStore, resetPassword, resolveAccount, siteDomain, withSimilar } from "../src/accounts";
+import {
+  accountKey,
+  accountMailbox,
+  finishPasswordReset,
+  researchAccountStore,
+  resetPassword,
+  resolveAccount,
+  siteDomain,
+  withOtherAccounts,
+  withSimilar,
+} from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
 import { arg, S, schema, type HostTool, type ToolArgs } from "../src/tool-schema";
 import * as research from "./research-gmail";
 
-// Chris's research mailbox (not the application mailbox): every login here uses it, and gmail_* read only this one.
+// Chris's research mailbox (not the application mailbox): every login here uses it (a labelled account its
+// plus-address), and gmail_* read only this one.
 let mailbox: string;
 try {
   mailbox = research.researchMailbox();
@@ -28,16 +39,22 @@ const ruleOf = (args: ToolArgs) => {
     max = arg.optInt(args, "password_max");
   return { ...(min ? { min } : {}), ...(max ? { max } : {}) };
 };
-// One account per site (siteDomain): job application portals are refused.
-const tenantOf = (args: ToolArgs) => siteDomain(arg.str(args, "domain"));
+// One account per site (siteDomain) and label: job application portals are refused. Only a call without the
+// `account` key means the main login: a null label is a bad label, not optStr's "left out".
+const accountOf = (args: ToolArgs) => {
+  const site = siteDomain(arg.str(args, "domain")),
+    account = "account" in args ? arg.str(args, "account") : undefined;
+  return { site, account, key: accountKey(site, account) };
+};
 
 const tools: Record<string, HostTool> = {
   get_account: {
     description:
-      "Get Chris's stored login (email and password) for any website, or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. One account per site: www. is dropped, and instagram.com, reddit.com, x.com (twitter.com = x.com) and facebook.com cover their subdomains. Job application portals (Greenhouse, Lever, Workday and the like) are refused: auto-apply manages those logins. When nothing is stored, `similar` lists saved domains that may be the same site: check, and use that domain instead of making a second account. Never invent a password yourself.",
+      "Get Chris's stored login (email and password) for any website, or with register:true get credentials to sign up with: they become the stored login once the site confirms the sign-up and you call password_reset_done with the returned candidate. One account per site unless you pass `account`, a label for a further account there: never invent a label to dodge an existing account, and reuse a label that already exists (`other_accounts` lists a site's labels when you leave `account` out). A labelled account is separate from the site's other logins and signs up with the mailbox's plus-address (local+label@domain, the returned email); its mail lands in the same inbox, and gmail_search `to:local+label@domain` finds its codes. For the domain, www. is dropped, and instagram.com, reddit.com, x.com (twitter.com = x.com) and facebook.com cover their subdomains. Job application portals (Greenhouse, Lever, Workday and the like) are refused: auto-apply manages those logins. When nothing is stored, `similar` lists saved domains that may be the same site: check, and use that domain instead of making a second account. Never invent a password yourself.",
     parameters: schema(
       {
         domain: S.str("The site's domain or a URL on it, e.g. canva.com"),
+        account: S.str("Label of a further account on this site (1-24 characters: a-z, 0-9, '-'); leave it out for the site's main login"),
         register: { type: "boolean", description: "Set true only if the site has no account for this email and you must sign up" },
         password_min: S.int("With register: the shortest password the sign-up form accepts, when it states one"),
         password_max: S.int("With register: the longest password the sign-up form accepts, when it states one"),
@@ -45,8 +62,11 @@ const tools: Record<string, HostTool> = {
       ["domain"],
     ),
     handler: args => {
-      const domain = tenantOf(args);
-      return withSimilar(domain, resolveAccount(domain, mailbox, args["register"] === true, ruleOf(args), store), store);
+      const { site, account, key } = accountOf(args);
+      const register = args["register"] === true;
+      const email = register ? accountMailbox(key, mailbox, store) : mailbox; // a lookup needs no address
+      const result = withSimilar(key, resolveAccount(site, email, register, ruleOf(args), store, account), store);
+      return account === undefined ? withOtherAccounts(site, result, store) : result;
     },
   },
   reset_password: {
@@ -55,6 +75,7 @@ const tools: Record<string, HostTool> = {
     parameters: schema(
       {
         domain: S.str("Site domain, exactly as for get_account"),
+        account: S.str("The account label, exactly as for get_account; leave it out for the site's main login"),
         password_min: S.int("The shortest password the reset form accepts, when it states one"),
         password_max: S.int("The longest password the reset form accepts, when it states one"),
         previous_rejected: { type: "boolean", description: "Set true only when the site rejected the previous pending password" },
@@ -64,27 +85,33 @@ const tools: Record<string, HostTool> = {
     ),
     handler: args => {
       const rejected = args["previous_rejected"] === true;
-      return resetPassword(tenantOf(args), mailbox, ruleOf(args), store, rejected, rejected ? arg.str(args, "rejected_candidate") : undefined);
+      const { key } = accountOf(args);
+      const email = accountMailbox(key, mailbox, store);
+      return resetPassword(key, email, ruleOf(args), store, rejected, rejected ? arg.str(args, "rejected_candidate") : undefined);
     },
   },
   password_reset_done: {
     description:
       "Save the pending password (from reset_password, or from get_account register:true) as the site's login, once the site confirms it. Pass the candidate that call returned: a password handed out later in another round is refused. Do not call it when the reset or sign-up failed.",
-    parameters: schema({
-      domain: S.str("Site domain, exactly as given to reset_password or get_account"),
-      candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
-    }),
+    parameters: schema(
+      {
+        domain: S.str("Site domain, exactly as given to reset_password or get_account"),
+        account: S.str("The account label, exactly as given to reset_password or get_account; leave it out for the site's main login"),
+        candidate: S.str("The `candidate` (or `pending_candidate`) returned with the password you used"),
+      },
+      ["domain", "candidate"],
+    ),
     handler: args => {
-      const domain = tenantOf(args);
+      const { account, key } = accountOf(args);
       return (
-        finishPasswordReset(domain, arg.str(args, "candidate"), mailbox, store) ??
-        "ERROR: no pending password for this domain: call reset_password first, and enter its password in the site's reset form."
+        finishPasswordReset(key, arg.str(args, "candidate"), accountMailbox(key, mailbox, store), store) ??
+        `ERROR: no pending password for this domain${account === undefined ? "" : " and account"}: call reset_password first, and enter its password in the site's reset form.`
       );
     },
   },
   gmail_search: {
     description:
-      "Search the RESEARCH mailbox (the one every login of these account tools uses) with Gmail query syntax (e.g. 'from:instagram newer_than:1h'). Returns message summaries, and `next_page` when more match: call again with that `page`.",
+      "Search the RESEARCH mailbox (the one every login of these account tools uses) with Gmail query syntax (e.g. 'from:instagram newer_than:1h'; 'to:local+label@domain' for a labelled account's mail). Returns message summaries, and `next_page` when more match: call again with that `page`.",
     parameters: schema(
       { query: S.str("Gmail search query"), max: S.int("Max results per page (default 10, limit 25)"), page: S.str("`next_page` from the previous call") },
       ["query"],
@@ -132,7 +159,8 @@ async function answer(rpc: Rpc) {
       } catch (err) {
         text = `ERROR: ${errorMessage(err)}`;
       }
-      return reply({ content: [{ type: "text", text }] });
+      // Thrown or returned, an ERROR text is a failed call to the client too.
+      return reply({ content: [{ type: "text", text }], ...(text.startsWith("ERROR:") ? { isError: true } : {}) });
     }
     default:
       return { jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: `method not found: ${rpc.method ?? "?"}` } };

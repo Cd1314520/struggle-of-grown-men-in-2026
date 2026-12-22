@@ -101,7 +101,7 @@ export function normalizeTenantDomain(urlOrDomain: string): string {
 }
 
 // Chris's own site logins (scripts/account-mcp.ts, scripts/show-account.ts) are keyed by site: one account
-// per site. Instagram, Reddit, X and Facebook keep one key for all their subdomains (twitter.com = x.com);
+// per site, plus any labelled ones (accountKey). Instagram, Reddit, X and Facebook keep one key for all their subdomains (twitter.com = x.com);
 // any other site is its normalizeTenantDomain host without a leading www. Job application portals are
 // refused: their logins are in data/app.db and auto-apply manages them, so one made here would be a second.
 const SITES: Record<string, string> = {
@@ -137,27 +137,78 @@ export function siteDomain(urlOrDomain: string): string {
   return normalizeTenantDomain(url.href).replace(/^www\./, "");
 }
 
-// The host of a key, without port, path or query.
-const hostOf = (key: string) => key.split(/[/?:]/)[0] ?? key;
+// The key of one login on a site: the site's own key, or "<site>#<label>" for a further account there. Each key
+// has its own rows, encryption context and candidates, so no account of a site ever touches another's.
+export function accountKey(site: string, account?: string): string {
+  if (account === undefined) return site;
+  if (!/^[a-z0-9-]{1,24}$/.test(account)) throw new Error("account must be a label of 1 to 24 characters: lowercase a-z, 0-9 and '-' only");
+  return `${site}#${account}`;
+}
+
+function keyParts(key: string): { domain: string; account?: string } {
+  const [, domain, account] = /^(.*)#([a-z0-9-]{1,24})$/.exec(key) ?? [];
+  return domain && account ? { domain, account } : { domain: key };
+}
+
+// A key as people and agents read it. Never the raw key: given back as a domain, its "#label" would be
+// dropped as a URL fragment and name the site's unlabelled login.
+export function accountName(key: string): string {
+  const { domain, account } = keyParts(key);
+  return account ? `${domain} (account: ${account})` : domain;
+}
+
+// The address a login is registered or reset with: the stored login's, else the mailbox, plus-addressed with
+// the label for a labelled one (sites like Instagram allow one account per email).
+export function accountMailbox(key: string, mailbox: string, store: Database): string {
+  const { account } = keyParts(key);
+  if (!account) return mailbox;
+  const stored = store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(key)?.email;
+  if (stored) return stored;
+  const [local, domain, ...rest] = mailbox.trim().split("@");
+  if (!local || !domain || rest.length || local.includes("+"))
+    throw new Error(
+      "the research mailbox cannot be plus-addressed (it has no '@' or already contains '+'), so there is no email for a labelled account. Nothing was made.",
+    );
+  return `${local}+${account}@${domain}`;
+}
+
+// The host of a key, without port, path, query or account label.
+const hostOf = (key: string) => key.split(/[/?:#]/)[0] ?? key;
 const lastTwo = (key: string) => hostOf(key).split(".").slice(-2).join(".");
 
-// Other keys in `store` (saved logins or pending passwords) under the same last two labels as `domain`:
-// maybe the same site under another name, maybe not (a.vercel.app and b.vercel.app are two sites).
+// Every key in `store` with a saved login or a pending password.
+const storedKeys = (store: Database) =>
+  store
+    .query<{ domain: string }, []>("SELECT domain FROM accounts UNION SELECT domain FROM password_resets ORDER BY domain")
+    .all()
+    .map(row => row.domain);
+
+// Keys of other sites in `store` under the same last two labels as `domain`: maybe the same site under another
+// name, maybe not (a.vercel.app and b.vercel.app are two sites). Other accounts of the same site are not here.
 export function similarDomains(domain: string, store: Database): string[] {
-  const rows = store.query<{ domain: string }, []>("SELECT domain FROM accounts UNION SELECT domain FROM password_resets ORDER BY domain").all();
-  return rows.map(row => row.domain).filter(other => other !== domain && lastTwo(other) === lastTwo(domain));
+  const site = keyParts(domain).domain;
+  return storedKeys(store).filter(other => keyParts(other).domain !== site && lastTwo(other) === lastTwo(site));
+}
+
+// An unlabelled site key's answer, plus the labels of the site's other accounts, when it has any.
+export function withOtherAccounts(site: string, result: string, store: Database): string {
+  const others = storedKeys(store).flatMap(key => {
+    const { domain, account } = keyParts(key);
+    return domain === site && account ? [account] : [];
+  });
+  return others.length ? JSON.stringify({ ...(JSON.parse(result) as Record<string, unknown>), other_accounts: others }) : result;
 }
 
 // resolveAccount's answer for a site key with no saved login, plus the similar keys (names only, never their
 // passwords) and a hint; any other answer is returned as it is.
 export function withSimilar(domain: string, result: string, store: Database): string {
   if (store.query("SELECT 1 FROM accounts WHERE domain = ?").get(domain)) return result;
-  const similar = similarDomains(domain, store);
+  const similar = similarDomains(domain, store).map(accountName);
   if (!similar.length) return result;
   return JSON.stringify({
     ...(JSON.parse(result) as Record<string, unknown>),
     similar,
-    similar_note: `No login is saved for ${domain}, but there is one (or a pending password) for ${similar.join(", ")}. First check whether that is the same website: if it is, use that domain and do not make a second account. Sites under a shared suffix (such as vercel.app) are different websites.`,
+    similar_note: `No login is saved for ${accountName(domain)}, but there is one (or a pending password) for ${similar.join(", ")}. First check whether that is the same website: if it is, use that domain and do not make a second account. Sites under a shared suffix (such as vercel.app) are different websites.`,
   });
 }
 
@@ -229,8 +280,9 @@ const breaksRule = (password: string, rule: PasswordRule) =>
 const keyFor = (store: Database) => accountsKey({ create: () => mayMakeKey(store) });
 const reveal = (stored: string, domain: string, store: Database) => (isEncrypted(stored) ? decryptPassword(stored, domain, keyFor(store)) : stored);
 
-// Every site with a saved login or a pending password, with its email and never a password, for show-account.
-export function savedSites(store: Database): { domain: string; email: string; saved: boolean; pending: boolean }[] {
+// Every login saved or pending, with its email and never a password, for show-account; `account` is the label
+// of a labelled one.
+export function savedSites(store: Database): { domain: string; account?: string; email: string; saved: boolean; pending: boolean }[] {
   const sites = new Map<string, { domain: string; email: string; saved: boolean; pending: boolean }>();
   for (const { domain, email } of store.query<{ domain: string; email: string }, []>("SELECT domain, email FROM accounts").all())
     sites.set(domain, { domain, email, saved: true, pending: false });
@@ -240,7 +292,9 @@ export function savedSites(store: Database): { domain: string; email: string; sa
     if (site) site.pending = true;
     else sites.set(row.domain, { domain: row.domain, email: row.email ?? "?", saved: false, pending: true });
   }
-  return [...sites.values()].sort((a, b) => a.domain.localeCompare(b.domain));
+  return [...sites.values()]
+    .map(site => ({ ...site, ...keyParts(site.domain) }))
+    .sort((a, b) => a.domain.localeCompare(b.domain) || (a.account ?? "").localeCompare(b.account ?? ""));
 }
 
 // A saved login's password, else a pending one's, for show-account; undefined when `domain` has neither.
@@ -267,7 +321,7 @@ function saveLogin(domain: string, mailbox: string, password: string, store: Dat
   store
     .query("INSERT INTO accounts (domain, email, password) VALUES (?, ?, ?) ON CONFLICT(domain) DO UPDATE SET password = excluded.password")
     .run(domain, email, encryptPassword(password, keyFor(store)));
-  return JSON.stringify({ saved: true, domain, email });
+  return JSON.stringify({ saved: true, ...keyParts(domain), email });
 }
 
 // A password handed out by reset_password or a registration is kept in `password_resets` until
@@ -413,10 +467,11 @@ export function resetPassword(
     .immediate();
 }
 
-export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule, store: Database): string {
+// `account`: the label of a further account on the site (accountKey), research logins only.
+export function resolveAccount(domain: string, mailbox: string, allowCreate: boolean, rule: PasswordRule, store: Database, account?: string): string {
   let key: string;
   try {
-    key = normalizeTenantDomain(domain);
+    key = accountKey(normalizeTenantDomain(domain), account);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Invalid domain or URL";
     return JSON.stringify({

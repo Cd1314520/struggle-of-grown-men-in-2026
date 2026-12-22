@@ -76,6 +76,22 @@ describe("account tools", () => {
   });
 });
 
+describe("account labels are for the research logins only", () => {
+  it("the job tools offer no account label and keep one login per site", () => {
+    scenario(`
+    const t = tools();
+    for (const tool of Object.values(t)) assert.equal(tool.parameters.properties.account, undefined);
+    const up = JSON.parse(await call(t.get_account, { domain: "https://acme.example/#apply", register: true }));
+    assert.equal(up.email, "apply@example.com");
+    const done = JSON.parse(await call(t.password_reset_done, { domain: "acme.example", candidate: up.candidate }));
+    assert.deepEqual(done, { saved: true, domain: "acme.example", email: "apply@example.com" });
+    const stored = JSON.parse(await call(t.get_account, { domain: "acme.example" }));
+    assert.deepEqual(stored, { email: "apply@example.com", password: up.password, existing: true });
+    assert.deepEqual(db.query("SELECT domain FROM accounts").all(), [{ domain: "acme.example" }]);
+    `);
+  });
+});
+
 describe("batch 12B: reset tools check the site and the worker like get_account", () => {
   it("reset_password with previous_rejected drops the pending password and hands out a new one (B6)", () => {
     scenario(`

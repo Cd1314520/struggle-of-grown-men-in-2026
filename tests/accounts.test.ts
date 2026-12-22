@@ -12,6 +12,7 @@ import {
   normalizeTenantDomain,
   researchAccountStore,
   resolveAccount,
+  savedSites,
   siteDomain,
   startPasswordReset,
 } from "../src/accounts";
@@ -277,15 +278,20 @@ function accountServer(dir: string) {
       stderr: "pipe",
     });
   // One server process per batch of calls: it exits when its input closes, as when Codex restarts it.
-  const session = async (calls: [string, Record<string, unknown>][]) => {
+  const session = async (calls: [string, Record<string, unknown>][], mailbox = "research@example.com") => {
     const input = calls.map(([name, args], i) => JSON.stringify({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name, arguments: args } }));
-    const child = spawn(input.join("\n") + "\n", { RESEARCH_ACCOUNT_EMAIL: "research@example.com" });
+    const child = spawn(input.join("\n") + "\n", { RESEARCH_ACCOUNT_EMAIL: mailbox });
     const out = await new Response(child.stdout).text();
     expect(await child.exited).toBe(0);
     return out
       .trim()
       .split("\n")
-      .map(line => (JSON.parse(line) as { result: { content: { text: string }[] } }).result.content[0]?.text ?? "");
+      .map(line => {
+        const { result } = JSON.parse(line) as { result: { content: { text: string }[]; isError?: boolean } };
+        const text = result.content[0]?.text ?? "";
+        expect(result.isError).toBe(text.startsWith("ERROR:") ? true : undefined); // a client sees every failure as one
+        return text;
+      });
   };
   return { appVersion, spawn, session };
 }
@@ -455,6 +461,138 @@ describe("password resets survive a restart", () => {
   });
 });
 
+describe("several accounts on one site through the MCP server", () => {
+  const site = "instagram.com";
+  const account = "reelish";
+  const parse = (text: string | undefined) => JSON.parse(text ?? "") as Login & Record<string, unknown>;
+  const withServer = async (body: (server: ReturnType<typeof accountServer>, dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-multi-account-"));
+    try {
+      await body(accountServer(dir), dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("keeps labelled and unlabelled logins apart from sign-up to reset, and lists the labels", () =>
+    withServer(async ({ session }) => {
+      const [mainUp, labelUp] = (
+        await session([
+          ["get_account", { domain: site, register: true }],
+          ["get_account", { domain: "https://www.instagram.com/accounts/login/", account, register: true }],
+        ])
+      ).map(parse);
+      expect(mainUp?.["email"]).toBe("research@example.com");
+      expect(labelUp?.["email"]).toBe("research+reelish@example.com");
+      expect(labelUp?.password).not.toBe(mainUp?.password);
+      expect(labelUp).not.toHaveProperty("similar");
+
+      // Neither round's candidate can save into the other account.
+      const [crossMain, crossLabel, labelDone, mainPending, labelSaved, mainDone] = (
+        await session([
+          ["password_reset_done", { domain: site, candidate: labelUp?.candidate }],
+          ["password_reset_done", { domain: site, account, candidate: mainUp?.candidate }],
+          ["password_reset_done", { domain: site, account, candidate: labelUp?.candidate }],
+          ["get_account", { domain: site }],
+          ["get_account", { domain: site, account }],
+          ["password_reset_done", { domain: site, candidate: mainUp?.candidate }],
+        ])
+      ).map(parse);
+      expect(crossMain).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(crossLabel).toMatchObject({ saved: false, error: "candidate_mismatch" });
+      expect(labelDone as unknown).toEqual({ saved: true, domain: site, account, email: "research+reelish@example.com" });
+      expect(mainPending).toMatchObject({ existing: false, pending_password: mainUp?.password, other_accounts: [account] });
+      expect(labelSaved as unknown).toEqual({ email: "research+reelish@example.com", password: labelUp?.password, existing: true });
+      expect(mainDone as unknown).toEqual({ saved: true, domain: site, email: "research@example.com" });
+
+      // A reset of one, confirmed, leaves the other as it was; then the other way round.
+      const [labelReset, mainDuring] = (
+        await session([
+          ["reset_password", { domain: site, account }],
+          ["get_account", { domain: site }],
+        ])
+      ).map(parse);
+      expect(labelReset?.["email"]).toBe("research+reelish@example.com");
+      const main = { email: "research@example.com", password: mainUp?.password, existing: true, other_accounts: [account] };
+      expect(mainDuring as unknown).toEqual(main);
+      const [, mainAfter, labelAfter, mainReset, labelDuring] = (
+        await session([
+          ["password_reset_done", { domain: site, account, candidate: labelReset?.candidate }],
+          ["get_account", { domain: site }],
+          ["get_account", { domain: site, account }],
+          ["reset_password", { domain: site }],
+          ["get_account", { domain: site, account }],
+        ])
+      ).map(parse);
+      expect(mainAfter as unknown).toEqual(main);
+      const label = { email: "research+reelish@example.com", password: labelReset?.password, existing: true };
+      expect(labelAfter as unknown).toEqual(label);
+      expect(mainReset).toMatchObject({ email: "research@example.com" });
+      expect(labelDuring as unknown).toEqual(label);
+
+      // Another host of the same site is told of both, by name; a label on it is still another site's account.
+      const [similar, unknown] = await session([
+        ["get_account", { domain: "canva.com", account: "team", register: true }],
+        ["get_account", { domain: "login.canva.com" }],
+      ]);
+      expect(parse(similar)["email"]).toBe("research+team@example.com");
+      expect(parse(unknown)["similar"]).toEqual(["canva.com (account: team)"]);
+      expect(unknown).not.toContain(parse(similar).password);
+    }));
+
+  it("refuses a bad label in every tool and stores nothing", () =>
+    withServer(async ({ session }, dir) => {
+      const bad = ["", "Reelish", "a b", "a#b", "a+b", "x".repeat(25), "é", 7, null];
+      const answers = await session(
+        bad.flatMap(label => [
+          ["get_account", { domain: site, account: label, register: true }] as [string, Record<string, unknown>],
+          ["reset_password", { domain: site, account: label }] as [string, Record<string, unknown>],
+          ["password_reset_done", { domain: site, account: label, candidate: "x" }] as [string, Record<string, unknown>],
+        ]),
+      );
+      expect(answers).toHaveLength(bad.length * 3);
+      for (const text of answers) expect(text).toMatch(/^ERROR: account must be a/);
+      const store = connectDatabase(join(dir, "research-accounts.db"), "readonly");
+      expect(savedSites(store)).toEqual([]);
+      store.close();
+    }));
+
+  it("a null label neither reads nor resets the site's main login", () =>
+    withServer(async ({ session }) => {
+      const [up] = (await session([["get_account", { domain: site, register: true }]])).map(parse);
+      await session([["password_reset_done", { domain: site, candidate: up?.candidate }]]);
+      const [read, reset, main] = await session([
+        ["get_account", { domain: site, account: null }],
+        ["reset_password", { domain: site, account: null }],
+        ["get_account", { domain: site }],
+      ]);
+      for (const text of [read, reset]) expect(text).toBe("ERROR: account must be a string");
+      expect(parse(main) as unknown).toEqual({ email: "research@example.com", password: up?.password, existing: true });
+    }));
+
+  it("refuses to sign up a labelled account when the mailbox cannot be plus-addressed, but still reads a stored one", () =>
+    withServer(async ({ session }) => {
+      const [up] = (await session([["get_account", { domain: site, account, register: true }]])).map(parse);
+      await session([["password_reset_done", { domain: site, account, candidate: up?.candidate }]]);
+      for (const mailbox of ["no-at-sign", "research+x@example.com"]) {
+        const [stored, storedReset, other, otherReset, main] = await session(
+          [
+            ["get_account", { domain: site, account }],
+            ["reset_password", { domain: site, account }],
+            ["get_account", { domain: site, account: "other", register: true }],
+            ["reset_password", { domain: site, account: "other" }],
+            ["get_account", { domain: "canva.com", register: true }],
+          ],
+          mailbox,
+        );
+        expect(parse(stored)).toMatchObject({ existing: true, password: up?.password });
+        expect(parse(storedReset)["email"]).toBe("research+reelish@example.com");
+        for (const text of [other, otherReset]) expect(text).toMatch(/^ERROR: .*cannot be plus-addressed/);
+        expect(parse(main)["email"]).toBe(mailbox);
+      }
+    }));
+});
+
 describe("show-account", () => {
   const setup = () => {
     const dir = mkdtempSync(join(tmpdir(), "auto-apply-show-account-"));
@@ -512,6 +650,33 @@ describe("show-account", () => {
       expect(s.lines.join("\n")).not.toContain(s.saved);
       expect(s.lines.join("\n")).not.toContain(s.pending);
       expect(s.lines[1]).toMatch(/^已复制 example\.org .*待确认/);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+
+  it("lists a labelled login by domain and label, and copies the one asked for", () => {
+    const s = setup();
+    const clip = fakeClip(s.dir);
+    try {
+      const store = researchAccountStore(s.path);
+      const up = JSON.parse(resolveAccount("canva.com", "research+team@example.com", true, {}, store, "team")) as Login;
+      store.close();
+      expect(showAccount([], s.options(["unused"]))).toBe(0);
+      expect(s.lines).toEqual([
+        "canva.com\tresearch@example.com\t已保存",
+        "canva.com (account: team)\tresearch+team@example.com\t待确认",
+        "example.org\tresearch@example.com\t待确认",
+      ]);
+      expect(showAccount(["canva.com", "team"], s.options(clip.command))).toBe(0);
+      expect(clip.copied()).toBe(up.password);
+      expect(showAccount(["canva.com"], s.options(clip.command))).toBe(0);
+      expect(clip.copied()).toBe(s.saved);
+      expect(showAccount(["canva.com", "nobody"], s.options(["unused"]))).toBe(1);
+      expect(showAccount(["canva.com", "Team"], s.options(["unused"]))).toBe(1);
+      expect(s.lines[5]).toMatch(/没有 canva\.com \(account: nobody\) 的登录/);
+      expect(s.lines.join("\n")).not.toContain(up.password);
+      expect(s.lines.join("\n")).not.toContain(s.saved);
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
     }
