@@ -13,7 +13,9 @@ Add-Type -Namespace W -Name T -MemberDefinition @'
 '@
 $GWL = -20; $TOOL = 0x80; $APP = 0x40000
 $idle = 0
-while ($true) {
+# Stopping the scheduled task kills only the conhost wrapper. Exit with it, or an old copy keeps fighting the new one.
+$parent = Get-Process -Id (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+while (-not $parent.HasExited) {
   $procs = Get-CimInstance Win32_Process
   $server = $procs | Where-Object { $_.Name -eq 'bun.exe' -and $_.CommandLine -like '*auto-apply*server.ts*' }
   $chromes = $procs | Where-Object { $_.Name -eq 'chrome.exe' -and $_.CommandLine -like '*auto-apply\data\chrome-profile*' -and $_.CommandLine -notlike '*--type=*' }
