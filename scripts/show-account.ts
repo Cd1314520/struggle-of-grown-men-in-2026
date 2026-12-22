@@ -5,11 +5,12 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { Database } from "bun:sqlite";
-import { siteDomain, storedPassword } from "../src/accounts";
+import { savedSites, siteDomain, storedPassword } from "../src/accounts";
 import { DATA } from "../src/config";
 import { errorMessage } from "../src/errors";
 import { connectDatabase } from "../src/schema";
+
+type Store = ReturnType<typeof connectDatabase>;
 
 export interface ShowOptions {
   path: string;
@@ -19,26 +20,15 @@ export interface ShowOptions {
   err: (line: string) => void;
 }
 
-function list(store: Database, out: (line: string) => void): number {
-  const withEmail = !!store.query("SELECT 1 FROM pragma_table_info('password_resets') WHERE name = 'email'").get();
-  const saved = store.query<{ domain: string; email: string }, []>("SELECT domain, email FROM accounts").all();
-  const pending = store
-    .query<{ domain: string; email: string | null }, []>(`SELECT domain, ${withEmail ? "email" : "NULL AS email"} FROM password_resets`)
-    .all();
-  const sites = new Map<string, { email: string; saved: boolean; pending: boolean }>();
-  for (const row of saved) sites.set(row.domain, { email: row.email, saved: true, pending: false });
-  for (const row of pending) {
-    const site = sites.get(row.domain);
-    if (site) site.pending = true;
-    else sites.set(row.domain, { email: row.email ?? "?", saved: false, pending: true });
-  }
-  if (!sites.size) {
+function list(store: Store, out: (line: string) => void): number {
+  const sites = savedSites(store);
+  if (!sites.length) {
     out("还没有保存任何登录。");
     return 0;
   }
-  for (const [domain, site] of [...sites].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const site of sites) {
     const state = site.saved ? (site.pending ? "已保存（另有待确认的新密码）" : "已保存") : "待确认";
-    out(`${domain}\t${site.email}\t${state}`);
+    out(`${site.domain}\t${site.email}\t${state}`);
   }
   return 0;
 }
@@ -53,7 +43,7 @@ export function showAccount(args: string[], { path, clipboard, out, err }: ShowO
     err(`还没有保存任何登录：${path} 不存在（account-mcp 第一次保存登录时才建立）。`);
     return 1;
   }
-  let store: Database;
+  let store: Store;
   try {
     store = connectDatabase(path, "readonly");
   } catch (error) {

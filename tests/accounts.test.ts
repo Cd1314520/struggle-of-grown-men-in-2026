@@ -487,6 +487,19 @@ describe("show-account", () => {
     }
   });
 
+  it("lists a database from before pending passwords kept their email", () => {
+    const s = setup();
+    try {
+      const old = researchAccountStore(s.path);
+      old.run("ALTER TABLE password_resets DROP COLUMN email");
+      old.close();
+      expect(showAccount([], s.options(["unused"]))).toBe(0);
+      expect(s.lines).toEqual(["canva.com\tresearch@example.com\t已保存", "example.org\t?\t待确认"]);
+    } finally {
+      rmSync(s.dir, { recursive: true, force: true });
+    }
+  });
+
   it("copies a site's password through the clipboard command's stdin and only says so", () => {
     const s = setup();
     const clip = fakeClip(s.dir);

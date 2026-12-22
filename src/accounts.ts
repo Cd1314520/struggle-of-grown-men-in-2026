@@ -229,6 +229,20 @@ const breaksRule = (password: string, rule: PasswordRule) =>
 const keyFor = (store: Database) => accountsKey({ create: () => mayMakeKey(store) });
 const reveal = (stored: string, domain: string, store: Database) => (isEncrypted(stored) ? decryptPassword(stored, domain, keyFor(store)) : stored);
 
+// Every site with a saved login or a pending password, with its email and never a password, for show-account.
+export function savedSites(store: Database): { domain: string; email: string; saved: boolean; pending: boolean }[] {
+  const sites = new Map<string, { domain: string; email: string; saved: boolean; pending: boolean }>();
+  for (const { domain, email } of store.query<{ domain: string; email: string }, []>("SELECT domain, email FROM accounts").all())
+    sites.set(domain, { domain, email, saved: true, pending: false });
+  // SELECT *: a database opened read-only before its upgrade has no password_resets.email column.
+  for (const row of store.query<{ domain: string; email?: string | null }, []>("SELECT * FROM password_resets").all()) {
+    const site = sites.get(row.domain);
+    if (site) site.pending = true;
+    else sites.set(row.domain, { domain: row.domain, email: row.email ?? "?", saved: false, pending: true });
+  }
+  return [...sites.values()].sort((a, b) => a.domain.localeCompare(b.domain));
+}
+
 // A saved login's password, else a pending one's, for show-account; undefined when `domain` has neither.
 export function storedPassword(domain: string, store: Database): { password: string; pending: boolean } | undefined {
   const saved = store.query<{ password: string }, [string]>("SELECT password FROM accounts WHERE domain = ?").get(domain);
