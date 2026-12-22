@@ -1025,6 +1025,19 @@ describe("durable questions", () => {
   `);
   });
 
+  it("checks the recorded requisition before closing an ambiguous submission without a title", () => {
+    scenario(`
+    job(1);
+    recordCheckpoint(1, { ...checkpoint, requisitionId: "R-101" });
+    authorizeSubmit(1); markAmbiguous(1); queueVerification(1); beginAttempt(1);
+    const evidence = { notes: "Posting is closed", requisitionId: "R-102", source: "portal", status: "closed", checkpoint };
+    assert.throws(() => resolveAmbiguityWithEvidence(1, "closed", evidence), /another posting/);
+    assert.equal(getJob(1).status, "filling");
+    resolveAmbiguityWithEvidence(1, "closed", { ...evidence, requisitionId: "r-101" });
+    assert.equal(getJob(1).status, "skipped");
+    `);
+  });
+
   it("never settles an unclear submission with evidence from another posting at the same company", () => {
     scenario(`
     job(1, "Acme, Inc.", "Software Engineer Intern");

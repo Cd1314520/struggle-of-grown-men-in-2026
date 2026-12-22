@@ -42,7 +42,7 @@ export const USER_OUTCOMES = ["interview", "offer", "rejected_by_company", "with
 
 export const TRANSITIONS: Readonly<Record<Status, readonly Status[]>> = {
   found: ["found", "locating", "triaged", "held", "skipped", "rejected", "submitted"],
-  locating: ["found", "triaged", "skipped", "held", "rejected", "submitted"],
+  locating: ["found", "triaged", "skipped", "failed", "held", "rejected", "submitted"],
   triaged: ["found", "prepping", "held", "rejected", "submitted"],
   prepping: ["triaged", "awaiting_approval", "approved", "held", "skipped", "rejected", "failed", "submitted"],
   awaiting_approval: ["found", "triaged", "approved", "held", "rejected", "submitted"],

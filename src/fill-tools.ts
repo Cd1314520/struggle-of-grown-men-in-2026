@@ -9,7 +9,7 @@ import { connectTab } from "./cdp-tab";
 import { companyWords, squash } from "./company-key";
 import type { JobBrowser, SubmitPostRecord } from "./chrome";
 import { db, logEvent, moveJob, notifyJobChange, type Job } from "./db";
-import { errorMessage } from "./errors";
+import { errorMessage, redactTokens } from "./errors";
 import { fillPhase, isAmbiguous, isSubmitting, refuseSubmit, rememberMail, resetFillPhase, takeMail } from "./fill-state";
 import {
   checkpointFrom,
@@ -90,8 +90,7 @@ async function verifyStatus(rt: FillRuntime, ctx: FillContext, args: ToolArgs): 
   const jobTitle = (arg.optStr(args, "job_title") ?? "").trim();
   if (!reqId) return "ERROR: exact non-empty requisition_id is required for verified resolution.";
   if (outcome !== "submitted" && outcome !== "not_submitted" && outcome !== "closed") return "ERROR: invalid outcome.";
-  const problem =
-    evidenceProblem(outcome, { source, status, messageId }) ?? (outcome === "closed" ? null : postingMismatch(job, { requisitionId: reqId, jobTitle }));
+  const problem = evidenceProblem(outcome, { source, status, messageId }) ?? postingMismatch(job, { requisitionId: reqId, jobTitle }, outcome === "closed");
   if (problem) return `ERROR: ${problem} Leave this application for a person (outcome unresolved) unless the evidence names this exact posting.`;
   const cp = await checkpointFrom(rt, session, args);
 
@@ -244,7 +243,7 @@ const SUBMIT_DOM_INSPECT = String.raw`(() => {
 function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
   if (!posts.length) return null;
   const succeeded = posts.some(p => p.status !== null && p.status >= 200 && p.status < 300 && !p.bodyError);
-  if (succeeded) return null;
+  if (succeeded || posts.some(p => p.status !== null && p.status >= 500)) return null;
   // A request that failed in the network (reset, timeout) with no response may still have reached the site: unknown, not refused.
   if (posts.some(p => p.status === null && p.errorText !== null)) return null;
   const failed = posts.find(p => (p.status !== null && p.status >= 400) || p.bodyError !== null);
@@ -253,10 +252,7 @@ function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
   return `${failed.method} ${failed.url} returned ${why}${failed.bodyError ? `: ${failed.bodyError}` : ""}`;
 }
 
-// A long run with a digit, or 24+ letters mixing case past the first letter with no hyphen, reads as a token; words and slugs do not.
-const tokenLike = (m: string) => /\d/.test(m) || (m.length >= 24 && !m.includes("-") && /[a-z]/.test(m) && /[A-Z]/.test(m.slice(1)));
-// Text with token-like strings replaced; short numbers stay, so a handoff keeps the reference numbers the candidate needs.
-export const redactTokens = (text: string) => text.replace(/[A-Za-z0-9_-]{20,}/g, m => (tokenLike(m) ? "[redacted]" : m));
+export { redactTokens } from "./errors";
 // Log text with verification codes and token-like strings (URL path segments, response messages) replaced.
 export const redactSecrets = (text: string) => redactTokens(text).replace(/\b\d{4,8}\b/g, "[redacted]");
 

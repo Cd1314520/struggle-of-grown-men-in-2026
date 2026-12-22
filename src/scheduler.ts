@@ -351,7 +351,7 @@ export class Scheduler {
   private readonly run: RunWorker;
   private readonly rt: FillRuntime;
   private readonly running = new Set<string>();
-  private prepActive = 0;
+  private preparing = new Set<number>();
   // One application per browser: filling[n] is the job in browser n. A browser rests between applications,
   // and no two applications start close together. Both times are kept across restarts.
   private readonly filling: (FillSession | null)[];
@@ -559,8 +559,8 @@ export class Scheduler {
     if (!this.isRunning("locate") && usedToday("locate") < locatePerDay() && jobsByStatus("locating", 1).length) void this.locate();
     if (profileProblems().length === 0) {
       pumpDeferredApprovals();
-      while (this.prepActive < config.concurrency.prep && usedToday("prep") < config.limits.prepPerDay) {
-        const job = nextToPrep();
+      while (this.preparing.size < config.concurrency.prep && usedToday("prep") < config.limits.prepPerDay) {
+        const job = nextToPrep(this.preparing);
         if (!job) break;
         this.startPrep(job);
       }
@@ -583,15 +583,15 @@ export class Scheduler {
   }
 
   private startPrep(job: Job) {
-    if (!moveJob(job.id, "triaged", to.prepping())) return;
-    this.prepActive++;
+    if (this.preparing.has(job.id) || !moveJob(job.id, "triaged", to.prepping())) return;
+    this.preparing.add(job.id);
     countOne("prep");
     void prep(job, this.run)
       .catch((err: unknown) => {
         moveJob(job.id, "prepping", to.failed(`prep: ${errorMessage(err)}`));
       })
       .finally(() => {
-        this.prepActive--;
+        this.preparing.delete(job.id);
         this.pump();
       });
   }

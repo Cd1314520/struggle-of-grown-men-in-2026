@@ -159,7 +159,12 @@ export async function locateEmployerPostings(run: RunWorker) {
           continue;
         }
       }
-      if (j.locate_tries + 1 >= 2 && moveJob(j.id, "locating", to.skipped("could not find a posting on the employer's own site"))) kvDelete(failedKey(j.id));
+      if (j.locate_tries + 1 < 2) continue;
+      // A run that failed never looked: the job is not "not found", and the owner can retry it.
+      const end = failed
+        ? to.failed("locate: the search runs kept failing before this job was reported; retry it")
+        : to.skipped("could not find a posting on the employer's own site");
+      if (moveJob(j.id, "locating", end)) kvDelete(failedKey(j.id));
     }
     if (failed) break;
   }

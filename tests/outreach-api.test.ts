@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { rejects } from "node:assert/strict";
 import { Database } from "bun:sqlite";
 import { outreachStore, type Person } from "../src/leads";
 import { changePerson, dropLead, outreachState, replyBumps, searchPages, syncOutreachMail } from "../src/outreach-leads-api";
@@ -334,5 +335,28 @@ describe("outreach page state", () => {
     const mail = mailbox({ [p.email]: [{ thread: "t1", subject: "Re: hi", receivedMs: after }] }, { [p.id]: "t1" }, () => s.setStage(p.id, "closed", DAY));
     expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 0 });
     expect(s.person(p.id)?.stage).toBe("closed");
+  });
+
+  it("never keeps a reply's id without the stage that came from it", async () => {
+    const s = store();
+    const { person } = seed(s);
+    s.setStage(person.id, "sent", DAY);
+    const kept = new Map<number, string>();
+    const box: { id: string; thread: string; subject: string; receivedMs: number }[] = [{ id: "m1", thread: "t", subject: "Re: Hi", receivedMs: after }];
+    const mail = {
+      ...mailbox({ [person.email]: box }),
+      sent: (id: number) => ({ threadId: "t", messageId: "<m@example.com>", at: id ? "2026-11-18T15:00:00Z" : "" }),
+      replies: { get: (id: number) => kept.get(id) ?? null, set: (id: number, m: string) => void kept.set(id, m) },
+    };
+    const stopped = {
+      ...s,
+      setStage: () => {
+        throw new Error("stopped");
+      },
+    };
+    await rejects(syncOutreachMail(stopped, mail), /stopped/);
+    expect(kept.size).toBe(0);
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 1, replied: 1 });
+    expect(kept.get(person.id)).toBe("m1");
   });
 });

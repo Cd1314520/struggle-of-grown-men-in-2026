@@ -1,6 +1,11 @@
 // What a caught value says, whatever was thrown.
 export const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+// A long run with a digit, or 24+ letters mixing case past the first letter with no hyphen, reads as a token; words and slugs do not.
+const tokenLike = (m: string) => /\d/.test(m) || (m.length >= 24 && !m.includes("-") && /[a-z]/.test(m) && /[A-Z]/.test(m.slice(1)));
+// Text with token-like strings replaced; short numbers stay, so a handoff keeps the reference numbers the candidate needs.
+export const redactTokens = (text: string) => text.replace(/[A-Za-z0-9_-]{20,}/g, m => (tokenLike(m) ? "[redacted]" : m));
+
 // Runs a write to a worker's stdin and ignores its failure, thrown or rejected. A worker that dies
 // while its prompt is going in fails on its own (its exit is reported); left unhandled, the broken
 // pipe would take the whole server down.

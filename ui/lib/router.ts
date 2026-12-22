@@ -37,7 +37,16 @@ const LEGACY: Record<string, (parts: string[]) => string> = {
 function parse(hash: string): Route {
   const raw = hash.replace(/^#\/?/, "");
   const [path = "", query = ""] = raw.split("?");
-  const [page, ...parts] = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const [page, ...parts] = path
+    .split("/")
+    .filter(Boolean)
+    .map(part => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
   if (page && !isPage(page) && LEGACY[page]) {
     history.replaceState(null, "", `#${LEGACY[page](parts)}`);
     return parse(location.hash);

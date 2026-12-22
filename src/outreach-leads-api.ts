@@ -83,6 +83,7 @@ export function changePerson(
     if (typeof claim === "string") return claim;
     if (b["unsure"] === "not_sent" && claim.delivery.startsWith("hand-")) unsure.notCopied(id);
     if (b["unsure"] === "sent") {
+      if (claim.delivery.startsWith("hand-")) unsure.release(id);
       store.setStage(id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(claim.at)));
       if (!claim.followUp) unsure.markSentByHand(id, claim.at);
       // Still a guess on its day if it was one when claimed, though the address was checked since.
@@ -193,6 +194,8 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
     const box = searched.get(p.email) ?? (await mail.search(`from:${p.email} newer_than:30d`, 100));
     searched.set(p.email, box);
   }
+  // Recorded after the stages, so a stop between the two never leaves a reply counted as read and unused.
+  const used: [number, string][] = [];
   for (const [email, box] of searched) {
     const all = people.filter(p => p.email === email);
     // A message already found to be someone's reply stays theirs. One marked replied before replies were
@@ -211,11 +214,12 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
         : all.filter(fits).sort((x, y) => (when(y) > when(x) ? 1 : when(y) < when(x) ? -1 : y.id - x.id))[0];
       if (!by) continue;
       free.delete(by.id);
-      if (m.id) mail.replies?.set(by.id, m.id);
+      if (m.id) used.push([by.id, m.id]);
       if (OPEN.has(by.stage)) wrote.add(by.id);
     }
   }
   const day = dayIn(tz);
   const ids = [...wrote].filter(id => store.setStage(id, "replied", day, [...OPEN]));
+  for (const [id, message] of used) mail.replies?.set(id, message);
   return { checked: open.length, replied: ids.length };
 }

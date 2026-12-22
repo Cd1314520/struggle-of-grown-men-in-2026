@@ -821,13 +821,14 @@ export function evidenceProblem(
 // Why this evidence may be about another posting, often at the same company, rather than this
 // application, or null when it names this one: the requisition id recorded before the final click
 // when there is one, and the role's title either way. Worded for the verification worker.
-export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "requisitionId" | "jobTitle">): string | null {
+export function postingMismatch(job: Job, evidence: Pick<AmbiguityEvidence, "requisitionId" | "jobTitle">, closed = false): string | null {
   const recorded = readCheckpoint(job.id)?.requisitionId?.trim();
   const reqId = evidence.requisitionId.trim();
   if (recorded && !reqId)
     return `the evidence names no requisition id, but this application is requisition '${recorded}'; only evidence naming it can settle this application.`;
   if (recorded && recorded.toLowerCase() !== reqId.toLowerCase())
     return `the evidence names requisition '${reqId}', but this application is requisition '${recorded}', so it is about another posting.`;
+  if (closed) return null;
   const title = evidence.jobTitle.trim();
   if (!title) return "job_title, the role as the page or email names it, is required.";
   if (!sameRole(title, job.title)) return `the evidence names the role '${title}', but this application is '${job.title}', so it is about another posting.`;
@@ -915,7 +916,7 @@ export function resolveAmbiguityWithEvidence(jobId: number, outcome: "submitted"
     const problem = evidenceProblem(outcome, evidence);
     if (problem) throw new Error(problem);
     // A closed posting may no longer show its title; closing needs the portal and the requisition id instead.
-    const mismatch = outcome === "closed" ? null : postingMismatch(job, evidence);
+    const mismatch = postingMismatch(job, evidence, outcome === "closed");
     if (mismatch) throw new Error(mismatch);
 
     const durableNote = [

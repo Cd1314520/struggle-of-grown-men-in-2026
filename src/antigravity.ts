@@ -127,8 +127,10 @@ export const killAgyWorkers = () => {
   for (const p of active) p.kill();
 };
 
+// Named for the app, so a .bak the owner made by hand is never taken for one of its own.
+const backupOf = (configFile: string) => `${configFile}.auto-apply.bak`;
 function putBackMcpConfig(configFile: string) {
-  const backup = `${configFile}.bak`;
+  const backup = backupOf(configFile);
   if (!existsSync(backup)) return;
   if (readFileSync(backup, "utf8") === "") {
     rmSync(configFile, { force: true });
@@ -186,8 +188,8 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
     // The config that was there waits on disk beside it, so a run killed before restore() leaves it
     // recoverable; the next run puts it back before writing its own. An empty backup: there was none.
     putBackMcpConfig(configFile);
-    if (existsSync(configFile)) copyFileSync(configFile, `${configFile}.bak`);
-    else writeFileSync(`${configFile}.bak`, "");
+    if (existsSync(configFile)) copyFileSync(configFile, backupOf(configFile));
+    else writeFileSync(backupOf(configFile), "");
     writeFileSync(configFile, JSON.stringify({ mcpServers: servers }, null, 2));
     const restore = () => {
       try {

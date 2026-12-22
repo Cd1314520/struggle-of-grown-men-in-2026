@@ -146,7 +146,11 @@ export const api = {
     return request<{ ok: true }>("/api/resume/import", { method: "POST", body: form, raw: true });
   },
   reviseImport: (feedback: string) => post("/api/resume/import/revise", { feedback }),
-  acceptImport: (notes: boolean) => post("/api/resume/import/accept", { notes }),
+  acceptImport: async (notes: boolean) => {
+    const result = await post("/api/resume/import/accept", { notes });
+    await queryClient.invalidateQueries({ queryKey: ["profile"] });
+    return result;
+  },
   discardImport: () => post("/api/resume/import/discard", {}),
   cancelImport: () => post("/api/resume/import/cancel", {}),
   exampleResume: () => post("/api/resume/example", {}),

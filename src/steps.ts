@@ -71,21 +71,25 @@ export function addStep(job: Pick<Job, "id" | "status">, step: NewStep): { id: n
       // The caller's copy may be stale (the candidate withdrew it meanwhile): check the status as it is now.
       const status = getJob(job.id)?.status;
       if (!status || !IN_PROCESS.includes(status)) throw new Error(`steps can only be added while an application is in process, not ${status ?? "deleted"}`);
+      const link = step.link?.trim() || null;
+      // One message may ask twice: only two different links tell its requests apart.
+      const same = step.message_id
+        ? db
+            .query<{ id: number }, [number, string, string, string | null, string | null]>(
+              "SELECT id FROM application_steps WHERE job_id = ? AND message_id = ? AND kind = ? AND (? IS NULL OR link IS NULL OR link = ?) ORDER BY id",
+            )
+            .get(job.id, step.message_id, step.kind, link, link)
+        : null;
+      if (same) return { id: same.id, added: false };
       const inserted = db
         .query<{ id: number }, [number, string, string, string | null, string | null, string | null, string, string | null]>(
           `
           INSERT INTO application_steps (job_id, kind, title, due_at, link, detail, source, message_id)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (job_id, message_id, kind) WHERE message_id IS NOT NULL DO NOTHING
           RETURNING id`,
         )
-        .get(job.id, step.kind, title, due, step.link?.trim() || null, step.detail?.trim() || null, step.source, step.message_id ?? null);
-      if (!inserted) {
-        const existing = db
-          .query<{ id: number }, [number, string, string]>("SELECT id FROM application_steps WHERE job_id = ? AND message_id = ? AND kind = ?")
-          .get(job.id, step.message_id ?? "", step.kind);
-        return { id: existing?.id ?? 0, added: false };
-      }
+        .get(job.id, step.kind, title, due, link, step.detail?.trim() || null, step.source, step.message_id ?? null);
+      if (!inserted) throw new Error("the step could not be saved");
       // A reminder the owner adds for themselves is not the employer moving the application on.
       const ownNote = step.source === "user" && step.kind === "other";
       if (status === "submitted" && !ownNote && !moveJob(job.id, "submitted", to.outcome("interview", title), { quiet: true }))
@@ -170,7 +174,7 @@ export function removeStep(id: number) {
   notifyJobChange(step.job_id);
 }
 
-const CLOSED_OUTCOMES: readonly Status[] = ["offer", "rejected_by_company", "withdrawn"];
+export const CLOSED_OUTCOMES: readonly Status[] = ["offer", "rejected_by_company", "withdrawn"];
 
 export function recordOutcome(jobId: number, outcome: "reopen" | "offer" | "rejected_by_company" | "withdrawn", note: string): boolean {
   const moved = db

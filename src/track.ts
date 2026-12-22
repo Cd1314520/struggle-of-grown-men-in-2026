@@ -1,12 +1,12 @@
 // Track: read the application mailbox and record what it says about applications already sent: each
 // new request from an employer becomes a step (steps.ts), and later mail moves those steps on.
 import { config } from "./config";
-import { applicationsAwaitingOutcome, kvGet, kvSet, logEvent, type Job } from "./db";
+import { applicationsAwaitingOutcome, getJob, kvGet, kvSet, logEvent, type Job } from "./db";
 import { takeMail } from "./fill-state";
 import * as gmail from "./gmail";
 import { confirmSubmittedByMail, readCheckpoint, unconfirmedSubmissions } from "./questions";
 import { arg, S, schema, type RunWorker } from "./worker";
-import { addStep, changeStep, getStep, openSteps, recordOutcome, STEP_KINDS, stepMs, type Step } from "./steps";
+import { addStep, changeStep, CLOSED_OUTCOMES, getStep, openSteps, recordOutcome, STEP_KINDS, stepMs, type Step } from "./steps";
 import { archiveMail, gmailTools, render, workDir } from "./worker-tools";
 
 const MAIL_STEP_STATES = ["done", "scheduled", "closed", "expired", "cancelled"] as const;
@@ -196,9 +196,12 @@ export async function trackMailbox(run: RunWorker) {
           attempt(() => {
             const id = arg.int(args, "step_id");
             const step = shownSteps.has(id) ? getStep(id) : null;
-            const job = step && listed(step.job_id);
+            const job = step && listed(step.job_id) && getJob(step.job_id);
             if (!step || !job) return "ERROR: unknown step id: use an open step listed for an application.";
-            if (job.status === "rejected_by_company") return "ERROR: that application was rejected, which closed its steps.";
+            if (CLOSED_OUTCOMES.includes(job.status))
+              return job.status === "rejected_by_company"
+                ? "ERROR: that application was rejected, which closed its steps."
+                : "ERROR: that application's outcome closed its steps.";
             const state = arg.oneOf(args, "state", MAIL_STEP_STATES),
               note = arg.str(args, "note");
             const scheduledAt = arg.optStr(args, "scheduled_at");

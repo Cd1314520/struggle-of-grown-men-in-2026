@@ -28,6 +28,7 @@ export interface SentRecord {
   threadId: string;
   messageId: string;
   at?: string; // when the app sent it; records from before this was kept have none
+  startedAt?: string; // when the send began: a bounce may arrive before the send call answers
 }
 // A send handed to Gmail whose outcome is not in the database yet, and the run of the app that made it.
 export interface SendClaim {
@@ -73,7 +74,7 @@ export interface SendDeps {
     // The day a first email the owner confirmed sent counts as a guess on, from its claim (outreach.guessOn.<id>).
     guessOn?(id: number): string | null;
     // When the owner first copied this person's email to send by hand (outreach.copied.<id>), or null.
-    copiedAt?(id: number): string | null;
+    copiedAt?(id: number, followUp?: boolean): string | null;
   };
   // Whether the owner copied this person's email to send by hand, and the hold has not ended (outreach.hand.<id>).
   held?(id: number, at: Date): boolean;
@@ -105,6 +106,8 @@ const inFlight = new Set<string>();
 // delivery token, with when the send ended: settleClaims only closes them, so the email is tried again.
 const unsentOpen = new Map<string, Date>();
 
+const copiedKey = (id: number, followUp: boolean) => (followUp ? `outreach.copiedFollowUp.${id}` : `outreach.copied.${id}`);
+
 const kvOf = (database: Database) => {
   const kv = kvOn(database);
   return { ...kv, json: (key: string): unknown => JSON.parse(kv.get(key) ?? "null") };
@@ -128,7 +131,7 @@ const claimsOn = (database: Database): SendDeps["claims"] => {
           const last = get("outreach.lastSend");
           if (last && Date.parse(c.at) - Date.parse(last) < SEND_GAP_MS) return false;
           if (!database.query("SELECT 1 FROM outreach_people WHERE id = ? AND lead_id = ? AND email = ?").get(c.person, c.lead, c.to)) return false;
-          if ((get(`outreach.hand.${c.person}`) ?? "") > c.at) return false;
+          if ((get(`outreach.hand.${c.person}`) ?? "") > c.at || get(copiedKey(c.person, c.followUp))) return false;
           set(`outreach.sending.${c.delivery}`, JSON.stringify(c));
           set("outreach.lastSend", c.at);
           return true;
@@ -161,6 +164,11 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
   const key = (id: number) => `outreach.unsure.${id}`;
   const get = (id: number) => kv.json(key(id)) as SendClaim | null;
   const openFor = (p: Person) => claims.open().find(c => claimOf(c, p)) ?? null;
+  const release = (id: number) => {
+    kv.drop(`outreach.hand.${id}`);
+    kv.drop(copiedKey(id, false));
+    kv.drop(copiedKey(id, true));
+  };
   return {
     get,
     add: (id: number, c: SendClaim) => kv.set(key(id), JSON.stringify(c)),
@@ -187,24 +195,21 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
             .get(p.id, p.lead_id, p.email);
           if (row?.stage !== from) return "this email changed since the page showed it; refresh the page";
           kv.set(`outreach.hand.${p.id}`, new Date(now.getTime() + HAND_HOLD_MS).toISOString());
-          if (!kv.get(`outreach.copied.${p.id}`)) kv.set(`outreach.copied.${p.id}`, now.toISOString());
+          const copied = copiedKey(p.id, from === "sent");
+          if (!kv.get(copied)) kv.set(copied, now.toISOString());
           return null;
         })
         .immediate(),
     // When the owner first copied this person's email to send by hand, or null.
-    copiedAt: (id: number) => kv.get(`outreach.copied.${id}`),
-    release: (id: number) => {
-      kv.drop(`outreach.hand.${id}`);
-      kv.drop(`outreach.copied.${id}`);
-    },
+    copiedAt: (id: number, followUp = false) => kv.get(copiedKey(id, followUp)),
+    release,
     // Whether this person's unsure email is one the owner copied to send by hand (copiedDrafts), not a send of the app's.
     copied: (p: Person) => get(p.id)?.delivery.startsWith("hand-") ?? false,
     // A copied email the owner says did not go out: no longer refused or copied, so the app sends it again.
     notCopied: (id: number) => {
       database.transaction(() => {
         kv.drop(`outreach.refused.${id}`);
-        kv.drop(`outreach.hand.${id}`);
-        kv.drop(`outreach.copied.${id}`);
+        release(id);
       })();
     },
     // When an email to this person was claimed whose outcome is not known, or null.
@@ -305,7 +310,8 @@ export async function checkBounces(store: OutreachStore, now: Date, deps: SendDe
   const found: string[] = [];
   for (const person of recent) {
     try {
-      const at = deps.sent.get(person.id)?.at;
+      const record = deps.sent.get(person.id);
+      const at = record?.startedAt ?? record?.at;
       if (!(await deps.findBounce(person.email, at ? new Date(at) : undefined))) continue;
     } catch {
       return { found, complete: false };
@@ -345,7 +351,9 @@ export function nextToSend(
   // A draft the owner copied may have gone out by hand, held or not: sendNext asks the owner (copiedDrafts).
   const claimed = new Set([
     ...deps.claims.open().map(c => c.person),
-    ...people.filter(p => deps.held?.(p.id, now) === true || (p.stage === "drafted" && !!deps.unsure.copiedAt?.(p.id))).map(p => p.id),
+    ...people
+      .filter(p => deps.held?.(p.id, now) === true || ((p.stage === "drafted" || p.stage === "sent") && deps.unsure.copiedAt?.(p.id, p.stage === "sent")))
+      .map(p => p.id),
   ]);
   const unchecked = (p: Person) => !guessing && p.email_source === "guess" && p.promoted !== 1;
   const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(
@@ -426,7 +434,7 @@ async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): 
       // Recorded and, found, no longer unsure or refused, all at once: should a write fail, none stands, so
       // no follow-up goes out while the owner is still asked, and a later call does it all again.
       const record = () => {
-        if (!claim.followUp) deps.sent.set(person.id, { ...sent, at });
+        if (!claim.followUp) deps.sent.set(person.id, { startedAt: claim.at, ...sent, at });
         store.setStage(person.id, claim.followUp ? "followed_up" : "sent", dayIn(outreachTimeZone(), new Date(at)));
         if (marked) {
           deps.refused.drop(person.id);
@@ -467,18 +475,20 @@ async function settle(store: OutreachStore, deps: SendDeps, clock: () => Date): 
 function copiedDrafts(store: OutreachStore, now: Date, deps: SendDeps): string[] {
   const done: string[] = [];
   for (const p of store.people()) {
-    const copied = p.stage === "drafted" ? deps.unsure.copiedAt?.(p.id) : null;
-    if (!copied || deps.held?.(p.id, now) || deps.refused.has(p.id) || deps.unsure.get(p.id) || deps.claims.open().some(c => claimOf(c, p))) continue;
+    const followUp = p.stage === "sent";
+    const copied = followUp || p.stage === "drafted" ? deps.unsure.copiedAt?.(p.id, followUp) : null;
+    if (!copied || deps.held?.(p.id, now) || (!followUp && deps.refused.has(p.id)) || deps.unsure.get(p.id) || deps.claims.open().some(c => claimOf(c, p)))
+      continue;
     const claim: SendClaim = {
       run: deps.run,
       at: copied,
       person: p.id,
       lead: p.lead_id,
       to: p.email,
-      subject: p.subject,
-      followUp: false,
+      subject: followUp ? `Re: ${p.subject}` : p.subject,
+      followUp,
       delivery: `hand-${crypto.randomUUID()}`,
-      guess: p.email_source === "guess" && p.promoted !== 1,
+      guess: !followUp && p.email_source === "guess" && p.promoted !== 1,
     };
     const mark = () => {
       deps.refused.add(p.id);
@@ -486,7 +496,7 @@ function copiedDrafts(store: OutreachStore, now: Date, deps: SendDeps): string[]
     };
     if (deps.atomic) deps.atomic(mark);
     else mark();
-    const line = `Outreach: you copied the first email to ${p.name} at ${store.lead(p.lead_id)?.company ?? "?"} (${p.email}) to send by hand and did not mark it sent; the app does not send it: check Gmail's Sent folder and confirm on the page`;
+    const line = `Outreach: you copied the ${followUp ? "follow-up" : "first email"} to ${p.name} at ${store.lead(p.lead_id)?.company ?? "?"} (${p.email}) to send by hand and did not mark it sent; the app does not send it: check Gmail's Sent folder and confirm on the page`;
     logEvent("system", line);
     done.push(line);
   }
@@ -509,6 +519,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   // Bounces are looked for only when there is something to send.
   if (!nextToSend(store, now, deps)) return null;
   const { complete } = await checkBounces(store, now, deps);
+  if (!outreachSettings().autoSend) return null;
   const next = nextToSend(store, now, deps, { guesses: complete });
   if (!next) return null;
   const { person, followUp } = next;
@@ -551,7 +562,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       ...(thread ? { thread } : {}),
       delivery: claim.delivery,
     });
-    record = { threadId: sent.threadId, messageId: sent.messageId, at: clock().toISOString() };
+    record = { threadId: sent.threadId, messageId: sent.messageId, at: clock().toISOString(), startedAt: claim.at };
     // Whether the stage moved to sent or followed_up: not when the owner changed it while Gmail had the email.
     let moved: boolean;
     try {

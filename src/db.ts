@@ -382,7 +382,7 @@ function shingles(text: string) {
   return out;
 }
 
-type Twinnable = Pick<Job, "company" | "title" | "description"> & { url?: string | null };
+type Twinnable = Pick<Job, "company" | "title" | "description"> & { url?: string | null; location?: string | null };
 interface Prepared {
   title: string;
   description: string | null;
@@ -453,6 +453,37 @@ export function requisitionOf(j: { title: string; url?: string | null }): Requis
   return tag ? { family: "title", value: tag.replace(/\D/g, "") } : null;
 }
 
+// Boards whose posting address carries the posting's id in its path: the board (host and employer), then the id.
+const PATH_IDS = [
+  /^(jobs\.(?:lever\.co|ashbyhq\.com)\/[^/]+)\/([0-9a-f]{8}-[0-9a-f-]{27,})/i,
+  /^((?:job-)?boards\.greenhouse\.io\/[^/]+)\/jobs\/(\d+)/i,
+  /^(jobs\.smartrecruiters\.com\/[^/]+)\/(\d+)/i,
+  /^([^/]+\.oraclecloud\.com\/hcmUI\/CandidateExperience\/[^/]+\/sites\/[^/]+)\/job\/(\d+)/i,
+  /^([^/]+\.bamboohr\.com)\/careers\/(\d+)/i,
+  /^([^/]+\.myworkdayjobs\.com)\/.*\/job\/.*_([a-z]*-?\d+(?:-\d+)?)$/i,
+];
+function pathId(url: string | null | undefined) {
+  const parsed = url ? URL.parse(url) : null;
+  if (!parsed) return null;
+  for (const shape of PATH_IDS) {
+    const [, board, id] = shape.exec(parsed.host + parsed.pathname) ?? [];
+    if (board && id) return { board: board.toLowerCase(), id: id.toLowerCase() };
+  }
+  return null;
+}
+// Whether two same-titled rows are two openings: one board numbers them differently and lists both at one
+// place (a role listed once per office is one job). A new posting is still folded into an application that
+// has been started or sent, or that was set aside, since it may be that posting listed again; two rows
+// already saved stay two.
+function separateOpenings(j: Twinnable, c: Job) {
+  const [ours, theirs] = [pathId(j.url), pathId(c.url)];
+  if (!ours || ours.board !== theirs?.board || ours.id === theirs.id) return false;
+  const place = (location: string | null | undefined) => location?.split(" | ")[0]?.trim().toLowerCase();
+  const here = place(j.location);
+  if (!here || here !== place(c.location)) return false;
+  return "id" in j || (!applicationStarted(c) && (UNASSESSED.includes(c.status) || ["prepping", "awaiting_approval", "approved"].includes(c.status)));
+}
+
 // An employer's jobs without their descriptions, which are most of a row's bytes and which matching only
 // reads for the few titles close enough to compare bodies (descriptionOf). An employer with thousands of
 // postings made every new posting, and every duplicate sweep, read hundreds of megabytes.
@@ -500,6 +531,7 @@ export function findTwin(j: Twinnable, candidates?: Job[]): Job | null {
       // The same title under two different ids of the same kind is two openings, even on one template.
       const [ours, their] = [requisitionOf(j), requisitionOf(c)];
       if (ours && ours.family === their?.family && ours.value !== their.value) continue;
+      if (separateOpenings(j, c)) continue;
       return found(c);
     }
     const overlap = jaccard(tokens, theirs);
@@ -574,7 +606,11 @@ export function betterListing(job: Pick<Job, "source" | "location">, listing: { 
 
 function fold(into: Job, url: string, source: string, location: string | null, description: string | null) {
   // Only a job no application was ever started for changes where it applies here; see preferUsListings.
-  const switched = NOT_STARTED.includes(into.status) && !applicationStarted(into) && betterListing(into, { source, location });
+  const switched =
+    NOT_STARTED.includes(into.status) &&
+    !(into.status === "held" && into.hold_reason === "user") &&
+    !applicationStarted(into) &&
+    betterListing(into, { source, location });
   if (switched) {
     const cameHome = AGGREGATORS.has(into.source) === AGGREGATORS.has(source);
     applyThrough(into, url, source, location);

@@ -1,7 +1,7 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`schema migrations produces exactly the recorded schema 1`] = `
-"version 24
+"version 25
 
 CREATE TRIGGER jobs_blockers_forgotten AFTER DELETE ON jobs
 BEGIN
@@ -333,7 +333,7 @@ consumed_at TEXT
 
 CREATE INDEX application_steps_job ON application_steps(job_id, id);
 
-CREATE UNIQUE INDEX application_steps_message ON application_steps(job_id, message_id, kind) WHERE message_id IS NOT NULL;
+CREATE UNIQUE INDEX application_steps_message ON application_steps(job_id, message_id, kind, COALESCE(link, '')) WHERE message_id IS NOT NULL;
 
 CREATE INDEX blockers_job ON blockers(job_id, id);
 

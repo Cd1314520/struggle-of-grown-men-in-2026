@@ -112,28 +112,39 @@ describe("an agy worker", () => {
     mkdirSync(join(own, ".agents"));
     writeFileSync(file, '{"mcpServers":{"mine":{}}}');
     let during = null as string | null;
-    const peek = { report_result: tool(() => ((during = readFileSync(`${file}.bak`, "utf8")), "ok")) };
+    const peek = { report_result: tool(() => ((during = readFileSync(`${file}.auto-apply.bak`, "utf8")), "ok")) };
     await run({ tool: "report_result", args: {} }, { tools: peek, cwd: own }).done;
     expect(during).toBe('{"mcpServers":{"mine":{}}}');
     expect(readFileSync(file, "utf8")).toBe('{"mcpServers":{"mine":{}}}');
-    expect(existsSync(`${file}.bak`)).toBe(false);
+    expect(existsSync(`${file}.auto-apply.bak`)).toBe(false);
 
     // What a run killed mid-way leaves: its own config in place, the owner's in the backup.
-    writeFileSync(`${file}.bak`, '{"mcpServers":{"mine":{}}}');
+    writeFileSync(`${file}.auto-apply.bak`, '{"mcpServers":{"mine":{}}}');
     writeFileSync(file, '{"mcpServers":{"host":{"serverUrl":"http://127.0.0.1:1/mcp"}}}');
     await run({ tool: "report_result", args: {} }, { tools: report, cwd: own }).done;
     expect(readFileSync(file, "utf8")).toBe('{"mcpServers":{"mine":{}}}');
-    expect(existsSync(`${file}.bak`)).toBe(false);
+    expect(existsSync(`${file}.auto-apply.bak`)).toBe(false);
 
     // Killed where there was no config before: the empty backup says so, and nothing is left.
     const none = mkdtempSync(join(dir, "killed-none-"));
     const left = join(none, ".agents", "mcp_config.json");
     mkdirSync(join(none, ".agents"));
-    writeFileSync(`${left}.bak`, "");
+    writeFileSync(`${left}.auto-apply.bak`, "");
     writeFileSync(left, '{"mcpServers":{"host":{"serverUrl":"http://127.0.0.1:1/mcp"}}}');
     await run({ tool: "report_result", args: {} }, { tools: report, cwd: none }).done;
     expect(existsSync(left)).toBe(false);
-    expect(existsSync(`${left}.bak`)).toBe(false);
+    expect(existsSync(`${left}.auto-apply.bak`)).toBe(false);
+  });
+
+  it("never restores a backup the owner made by hand", async () => {
+    const own = mkdtempSync(join(dir, "by-hand-"));
+    const file = join(own, ".agents", "mcp_config.json");
+    mkdirSync(join(own, ".agents"));
+    writeFileSync(file, '{"mcpServers":{"now":{}}}');
+    writeFileSync(`${file}.bak`, '{"mcpServers":{"old":{}}}');
+    await run({ tool: "report_result", args: {} }, { tools: report, cwd: own }).done;
+    expect(readFileSync(file, "utf8")).toBe('{"mcpServers":{"now":{}}}');
+    expect(readFileSync(`${file}.bak`, "utf8")).toBe('{"mcpServers":{"old":{}}}');
   });
 
   it("starts workers that share a directory one after the other", async () => {

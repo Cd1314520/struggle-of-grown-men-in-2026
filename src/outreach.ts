@@ -286,7 +286,7 @@ export function importLinkedInExport(name: string, bytes: Uint8Array, modified: 
     const keptNewer = !!ex.connections && newerNetworkThan(at);
     const connections = ex.connections && !keptNewer ? store.replaceConnections(ex.connections) : null;
     let updates = 0;
-    for (const b of exportBumps(ex, store.contacts())) if (store.bump(b.contactId, b.stage, b.day, b.withNote)) updates++;
+    for (const b of exportBumps(ex, store.contacts(), timeZone())) if (store.bump(b.contactId, b.stage, b.day, b.withNote)) updates++;
     store.recordImport({
       kind: "export",
       file: name,
@@ -328,7 +328,7 @@ export async function syncReferralMail(): Promise<{ checked: number; updates: nu
       bumps.push(...linkedInMailBumps(c.name, mails.map(header), tz));
     }
     if (c.email && /^[^\s@"]+@[^\s@"]+$/.test(c.email)) {
-      const sent = await gmail.search(`to:${c.email} -from:${c.email}`, PER_SEARCH);
+      const sent = await gmail.search(`in:sent to:${c.email} -from:${c.email}`, PER_SEARCH);
       const got = await gmail.search(`from:${c.email}`, PER_SEARCH);
       bumps.push(...emailBumps(c.added_on, sent.map(header), got.map(header), tz, c.messaged_on ?? c.followed_up_on));
     }

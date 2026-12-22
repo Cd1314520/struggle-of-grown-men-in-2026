@@ -26,5 +26,6 @@ describe("locating the employer's posting", () => {
 
   it("keeps jobs a failed run did not report, without spending their tries", () => runFixture("locate-failed.ts"));
 
-  it("counts a job's failed runs from the fourth on and runs it alone, so it is skipped and blocks no other job", () => runFixture("locate-failed-cap.ts"));
+  it("counts a job's failed runs from the fourth on and runs it alone, so it is set aside as failed and blocks no other job", () =>
+    runFixture("locate-failed-cap.ts"));
 });

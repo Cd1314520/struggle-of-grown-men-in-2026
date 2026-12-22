@@ -135,7 +135,7 @@ describe("schema migrations", () => {
     old.run("ALTER TABLE application_steps ADD COLUMN fill_tries INTEGER NOT NULL DEFAULT 0");
     old.run("ALTER TABLE application_steps ADD COLUMN fill_at TEXT");
     old.run("PRAGMA user_version = 23");
-    expect(migrate(old).map(m => m.name)).toEqual(["questionnaire tries"]);
+    expect(migrate(old).map(m => m.name)).toEqual(["questionnaire tries", "step links"]);
     expect(schemaVersion(old)).toBe(SCHEMA_VERSION);
   });
 
@@ -161,6 +161,7 @@ describe("schema migrations", () => {
       "referral network time",
       "referral empty network time",
       "questionnaire tries",
+      "step links",
     ]);
     expect(schemaVersion(fork)).toBe(SCHEMA_VERSION);
     const fresh = memory();

@@ -522,6 +522,14 @@ function interviewBriefs(db: Database) {
   ]);
 }
 
+// One message may ask twice (two assessments, two links): the link is part of what makes a request one.
+const stepLinks = (db: Database) => {
+  runEach(db, [
+    "DROP INDEX application_steps_message",
+    "CREATE UNIQUE INDEX application_steps_message ON application_steps(job_id, message_id, kind, COALESCE(link, '')) WHERE message_id IS NOT NULL",
+  ]);
+};
+
 // A database that ran this as version 23 (before "referral empty network time" took that number) has the columns
 // already: it skips the ALTER and makes up the referral step it never ran.
 function questionnaireTries(db: Database) {
@@ -891,6 +899,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 22, name: "referral network time", up: referralNetworkTime },
   { version: 23, name: "referral empty network time", up: referralEmptyNetworkTime },
   { version: 24, name: "questionnaire tries", up: questionnaireTries },
+  { version: 25, name: "step links", up: stepLinks },
 ];
 
 // The research accounts database (accounts.ts researchAccountStore). Version 0 databases made before these

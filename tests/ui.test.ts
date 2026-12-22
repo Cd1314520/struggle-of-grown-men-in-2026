@@ -5,6 +5,24 @@ import { join } from "node:path";
 import { serveUi } from "../src/ui";
 
 describe("the web UI", () => {
+  it("loads a route with malformed percent escapes and still decodes valid parts", () => {
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "--eval",
+        `
+        import assert from "node:assert/strict";
+        globalThis.location = { hash: "#profile/bad%ZZ/valid%20part" };
+        const { route } = await import(${JSON.stringify(join(import.meta.dir, "../ui/lib/router.ts"))});
+        assert.equal(route().page, "profile");
+        assert.deepEqual(route().parts, ["bad%ZZ", "valid part"]);
+        `,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    if (child.exitCode !== 0) throw new Error(child.stderr.toString());
+  });
+
   it("serves the page, which loads the bundle and the stylesheet", async () => {
     const page = await serveUi("/");
     expect(page?.headers.get("content-type")).toStartWith("text/html");

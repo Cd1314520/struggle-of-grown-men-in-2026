@@ -9,6 +9,7 @@
 //                     (followed_up), and theirs back (replied)
 // Pure: tested on fixtures without a database.
 import { inflateRawSync } from "node:zlib";
+import { dayIn } from "./referral-plan";
 import { personKey, profileId, type Contact, type Stage } from "./referrals";
 
 // ---- zip: the central directory, stored and deflated entries. Enough for LinkedIn's exports.
@@ -124,6 +125,12 @@ export function parseDay(raw: string): string {
   return "";
 }
 
+// The moment a "2026-10-24 15:15:00 UTC" date names, or null for a date that says no zone.
+function utcTime(raw: string): string | null {
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}(?::\d{2})?) UTC$/.exec(raw.trim());
+  return m ? `${m[1]}T${m[2]}Z` : null;
+}
+
 export interface ExportConnection {
   name: string;
   url: string | null;
@@ -144,6 +151,7 @@ export interface ExportMessage {
   to: string;
   toUrls: string[];
   on: string;
+  at?: string | null; // the moment, when the date says it is UTC
 }
 export interface LinkedInExport {
   connections: ExportConnection[] | null; // null: the upload had no Connections.csv
@@ -216,6 +224,7 @@ export function readExport(name: string, bytes: Uint8Array): LinkedInExport {
           to: r["to"] ?? "",
           toUrls: (r["recipient profile urls"] ?? "").split(/[,\s]+/).filter(Boolean),
           on: parseDay(r["date"] ?? ""),
+          at: utcTime(r["date"] ?? ""),
         }))
       : [],
   };
@@ -230,12 +239,12 @@ export interface Bump {
 
 // How the export moves the owner's contacts on. A contact is found by profile URL, else by name: not by a
 // name two contacts share, and not by name when the row's profile differs from the one stored for that
-// contact. Messages count from the day before a contact was added on: added_on is a day in the app's time
-// zone and a message's day is LinkedIn's UTC one, a day apart at most. A message whose sender may be a contact
+// contact. added_on is a day in the app's time zone: a message that says its time counts from that day in
+// `timeZone`; one with only a day counts from the day before, since LinkedIn's days are UTC ones. A message whose sender may be a contact
 // (a name contacts share, or a contact's name with another profile) is skipped, not taken for the owner's.
 // The store applies each bump forward only,
 // so what the export says never undoes what the owner recorded.
-export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact, "id" | "name" | "profile_url" | "added_on">[]): Bump[] {
+export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact, "id" | "name" | "profile_url" | "added_on">[], timeZone?: string): Bump[] {
   const byUrl = new Map<string, number>(),
     byName = new Map<string, { id: number; pid: string } | null>(),
     added = new Map<number, string>();
@@ -254,7 +263,8 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
     const named = byName.get(personKey(name));
     return named && !(pid && named.pid) ? named.id : undefined;
   };
-  const since = (id: number, day: string) => day >= (added.get(id) ?? "");
+  const addedOn = new Map(contacts.map(c => [c.id, c.added_on]));
+  const since = (id: number, day: string, exact: boolean) => day >= ((exact ? addedOn : added).get(id) ?? "");
   const bumps: Bump[] = [];
   for (const inv of ex.invitations) {
     if (!inv.outgoing) continue;
@@ -270,9 +280,11 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
   const sent = new Map<number, number>();
   for (const m of [...ex.messages].sort((a, b) => a.on.localeCompare(b.on))) {
     if (!m.on) continue;
+    const exact = !!(timeZone && m.at);
+    const on = timeZone && m.at ? dayIn(timeZone, new Date(m.at)) : m.on;
     const from = who(m.fromUrl, m.from);
     if (from !== undefined) {
-      if (since(from, m.on)) bumps.push({ contactId: from, stage: "replied", day: m.on });
+      if (since(from, on, exact)) bumps.push({ contactId: from, stage: "replied", day: on });
       continue;
     }
     if (m.from.trim() && byName.has(personKey(m.from))) continue;
@@ -288,10 +300,10 @@ export function exportBumps(ex: LinkedInExport, contacts: readonly Pick<Contact,
         if (id !== undefined) ids.add(id);
       }
     for (const id of ids) {
-      if (!since(id, m.on)) continue;
+      if (!since(id, on, exact)) continue;
       const n = (sent.get(id) ?? 0) + 1;
       sent.set(id, n);
-      bumps.push({ contactId: id, stage: n === 1 ? "messaged" : "followed_up", day: m.on });
+      bumps.push({ contactId: id, stage: n === 1 ? "messaged" : "followed_up", day: on });
     }
   }
   return bumps;

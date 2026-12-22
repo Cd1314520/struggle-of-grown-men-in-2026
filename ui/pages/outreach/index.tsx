@@ -90,8 +90,8 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
         <Callout tone="warning" title="This email may have gone out already">
           {item.copied ? (
             <>
-              You copied this email to send by hand ({new Date(item.unsure).toLocaleString()}). Did you send it? Look for it in Gmail&apos;s Sent folder; if it
-              was not sent, the app sends it again.
+              You copied this email to send by hand ({new Date(item.unsure).toLocaleString()}). Did you send it? Look for it in Gmail&apos;s Sent folder.
+              {p.stage === "drafted" ? " If it was not sent, the app sends it again." : " If it was not sent, the app may send it."}
             </>
           ) : (
             <>

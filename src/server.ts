@@ -635,12 +635,14 @@ export function createHandler(scheduler: Scheduler) {
     if (path === "/api/jobs" && req.method === "POST") {
       const { url: jobUrl, company, title } = await body();
       if (typeof jobUrl !== "string" || !/^https?:\/\//.test(jobUrl)) return fail("a posting URL is required");
+      const posting = URL.parse(jobUrl);
+      if (!posting) return fail("a valid posting URL is required");
       const text = (value: unknown) => (typeof value === "string" ? value : "");
       const id = insertJob(
         {
           url: jobUrl,
           source: "manual",
-          company: text(company) || new URL(jobUrl).hostname,
+          company: text(company) || posting.hostname,
           title: text(title) || UNTITLED,
           location: null,
           description: null,
@@ -699,7 +701,8 @@ export function createHandler(scheduler: Scheduler) {
       const { path: key, value, reset } = await body();
       if (!Array.isArray(key) || !key.length || !key.every(k => typeof k === "string" && /^\w+$/.test(k))) return fail("path must name a setting");
       if (reset !== true && value === undefined) return fail("send a value, or reset: true for config.yml's");
-      if (key.join(".") === "publicUrl") {
+      const setting = key.join(".");
+      if (setting === "publicUrl") {
         const host = new URL(req.url).hostname;
         const next = reset === true ? (readBase() as Record<string, unknown>)["publicUrl"] : value;
         const nextHost = typeof next === "string" && URL.canParse(next) ? new URL(next).hostname : null;
@@ -715,10 +718,10 @@ export function createHandler(scheduler: Scheduler) {
       } catch (err) {
         return fail(errorMessage(err), 409);
       }
-      logEvent(
-        "user",
-        `setting ${key.join(".")} ${reset === true ? "reset to config.yml's" : `set to ${JSON.stringify(value)}`}${saved.restart ? " (from the next restart)" : ""}`,
-      );
+      const secret =
+        setting === "outreach.hunterKey" || (setting === "outreach" && value !== null && typeof value === "object" && Object.hasOwn(value, "hunterKey"));
+      const change = reset === true ? "reset to config.yml's" : secret ? "set" : `set to ${JSON.stringify(value)}`;
+      logEvent("user", `setting ${setting} ${change}${saved.restart ? " (from the next restart)" : ""}`);
       return json({ ok: true, ...saved });
     }
 

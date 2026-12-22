@@ -160,7 +160,7 @@ function current() {
   return (cache = { key, rules, lists, scores: new Map<string, number>() });
 }
 
-export function nextToPrep(): Job | null {
+export function nextToPrep(exclude?: ReadonlySet<number>): Job | null {
   const { rules, lists, scores } = current();
   // Kept by id and description length: a description filled in later scores the job again.
   const score = (id: number, described: number | null) => {
@@ -175,6 +175,7 @@ export function nextToPrep(): Job | null {
     return s;
   };
   const best = triagedJobs()
+    .filter(j => !exclude?.has(j.id))
     .map(j => ({ id: j.id, score: score(j.id, j.described), opened: openedAt(j) }))
     .sort((a, b) => b.score - a.score || b.opened - a.opened)[0];
   return best ? getJob(best.id) : null;

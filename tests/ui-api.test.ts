@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
+import { rejects } from "node:assert/strict";
 
 const errors: string[] = [];
 void mock.module("sonner", () => ({ toast: { error: (m: string) => errors.push(m), success: () => {} } }));
-const { api } = await import("../ui/lib/api");
+const { api, queryClient } = await import("../ui/lib/api");
 const realFetch = globalThis.fetch;
 
 describe("the page's requests", () => {
@@ -22,6 +23,21 @@ describe("the page's requests", () => {
     expect(errors.length).toBe(1);
     expect(errors[0]).not.toContain("Nothing was changed");
     expect(errors[0]).toContain("Reload");
+  });
+
+  it("invalidates cached profile files only after a successful resume import accept", async () => {
+    const key = ["profile", "answers.md"];
+    queryClient.setQueryData(key, "Fictional old notes");
+    try {
+      globalThis.fetch = (() => Promise.resolve(new Response('{"error":"not ready"}', { status: 409 }))) as unknown as typeof fetch;
+      await rejects(api.acceptImport(true));
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(false);
+      globalThis.fetch = (() => Promise.resolve(Response.json({ ok: true }))) as unknown as typeof fetch;
+      await api.acceptImport(true);
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    } finally {
+      queryClient.removeQueries({ queryKey: key });
+    }
   });
 
   it("says to reload when the answer's body is lost after its headers came", async () => {

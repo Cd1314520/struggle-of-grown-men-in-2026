@@ -140,7 +140,7 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
-  it("refuses need_manual(no_form), auto-refuses submit marker on host-observed HTTP 500, and retries transient browser/site_down failures", () => {
+  it("refuses need_manual(no_form), auto-refuses submit marker on host-observed HTTP 422, and retries transient browser/site_down failures", () => {
     runScenario(`
       const { tools: t1 } = makeContext(1);
       const noFormReply = await t1.need_manual.handler({
@@ -151,7 +151,7 @@ describe("fill resilience tools and guards", () => {
       assert.equal(getJob(1).status, "filling");
 
       const { tools: t2 } = makeContext(2, {
-        posts: [{ method: "POST", url: "https://ats.example/api/apply", status: 500, errorText: null, bodyError: "Internal server error", at: new Date().toISOString() }],
+        posts: [{ method: "POST", url: "https://ats.example/api/apply", status: 422, errorText: null, bodyError: "Invalid form", at: new Date().toISOString() }],
       });
       authorizeSubmit(2);
       assert.equal(isSubmitting(2), true);
@@ -159,13 +159,29 @@ describe("fill resilience tools and guards", () => {
         cause: "site_down", reason: "Form returned without confirmation",
         tab_id: "tab-2", url: "https://ats.example/jobs/2", step: "Submit", notes: "No confirmation",
       });
-      assert.equal(isSubmitting(2), false, "host-observed HTTP 500 automatically clears submit ambiguity");
+      assert.equal(isSubmitting(2), false, "host-observed HTTP 422 automatically clears submit ambiguity");
       assert.equal(getOpenGate(2).kind, "manual", "parked as retryable manual site_down instead of submission_ambiguous");
 
       const { tools: t3 } = makeContext(3);
       await t3.report_result.handler({ outcome: "failed", cause: "browser", note: "Clicking Apply closed the assigned tab" });
       assert.equal(getJob(3).status, "needs_manual", "first transient browser failure parks for automatic retry");
       assert.equal(jobBlockers(3).at(-1).cause, "browser");
+    `);
+  });
+
+  it("keeps submission ambiguous after a server error on a submit request", () => {
+    runScenario(`
+      for (const [id, status] of [[6, 500], [7, 503]]) {
+        const { tools } = makeContext(id, {
+          posts: [{ method: "POST", url: "https://ats.example/api/apply", status, errorText: null, bodyError: "Server error", at: new Date().toISOString() }],
+        });
+        authorizeSubmit(id);
+        await tools.need_manual.handler({
+          cause: "site_down", reason: "Form returned without confirmation",
+          tab_id: "tab-" + id, url: "https://ats.example/jobs/" + id, step: "Submit", notes: "No confirmation",
+        });
+        assert.equal(getOpenGate(id).kind, "submission_ambiguous", "HTTP " + status);
+      }
     `);
   });
 
@@ -316,6 +332,23 @@ describe("fill resilience tools and guards", () => {
       assert.deepEqual(archived.sort(), ["code-1", "link-1"], "the other employer's mail stays in the inbox; the earlier round's code is archived");
     `);
   }, 30_000);
+
+  it("verifies a closed posting only with the matching recorded requisition, without a title", () => {
+    runScenario(`
+      const { session, verifyRound } = makeContext(1);
+      recordCheckpoint(1, { ...session.checkpoint, requisitionId: "R-101" });
+      authorizeSubmit(1); markAmbiguous(1); queueVerification(1); beginAttempt(1);
+      const verify = verifyRound().verify_status.handler;
+      const args = {
+        outcome: "closed", evidence: "Portal shows this posting is closed", source: "portal", status: "closed",
+        tab_id: "tab-1", url: "https://ats.example/jobs/1", step: "Posting", notes: "Closed",
+      };
+      assert.match(await verify({ ...args, requisition_id: "R-102" }), /^ERROR: .*another posting/);
+      assert.equal(getJob(1).status, "filling");
+      assert.match(await verify({ ...args, requisition_id: "r-101" }), /verified closed/);
+      assert.equal(getJob(1).status, "skipped");
+    `);
+  });
 
   it("archives the application's mail when the verification worker finds an unclear submit was sent", () => {
     runScenario(`

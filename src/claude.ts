@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { config, DATA, PROMPTS } from "./config";
 import { logEvent, logUsage, type TokenUse } from "./db";
-import { errorMessage, settled } from "./errors";
+import { errorMessage, redactTokens, settled } from "./errors";
 import type { CatalogModel } from "./models";
 import {
   CLAUDE_PREFIX,
@@ -186,7 +186,11 @@ export function claudeUsage(total: Pick<Event, "usage" | "total_cost_usd"> | nul
 // What a built-in or browser tool call is doing, for the activity log. Never the text it types.
 export function stepOf(name: string, input: Record<string, unknown> = {}): string {
   const s = (key: string) => (typeof input[key] === "string" ? input[key] : "");
-  const what = s("description") || s("element") || s("url") || s("query") || s("file_path") || s("pattern") || s("command");
+  const rawUrl = s("url").split(/[?#]/, 1)[0] ?? "";
+  const url = URL.parse(rawUrl);
+  const path = url?.pathname === "/" && !rawUrl.endsWith("/") ? "" : (url?.pathname ?? rawUrl);
+  const safeUrl = (url ? (url.origin === "null" ? url.protocol : url.origin) : "") + redactTokens(path);
+  const what = s("description") || s("element") || safeUrl || s("query") || s("file_path") || s("pattern") || s("command");
   const tool = name.replace(/^mcp__browser__browser_/, "browser ").replace(/^mcp__\w+?__/, "");
   return (what ? `${tool}: ${what}` : tool).slice(0, 300);
 }

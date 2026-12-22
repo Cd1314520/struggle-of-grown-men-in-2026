@@ -1,6 +1,6 @@
 // A job that makes every locate run fail before reporting it does not stay at the head of the queue
-// forever: its first three failed runs cost no try, from the fourth on each counts, so it is skipped
-// like any job left unreported twice. Once a job has failed three runs, jobs that have not go first,
+// forever: its first three failed runs cost no try, from the fourth on each counts, so it is set
+// aside as failed, where the owner can retry it. Once a job has failed three runs, jobs that have not go first,
 // and it is run alone, so the jobs batched with it are not lost with it.
 import assert from "node:assert/strict";
 import { mock } from "bun:test";
@@ -68,8 +68,8 @@ assert.equal(getJob(poison)?.locate_tries, 1, "the fourth failed run counts");
 batches.length = 0;
 await locateEmployerPostings(worker);
 assert.deepEqual(batches, [[poison]]);
-assert.equal(getJob(poison)?.status, "skipped");
-assert.match(getJob(poison)?.note ?? "", /could not find a posting/);
+assert.equal(getJob(poison)?.status, "failed", "no run ever reported it, so it was not looked for and not found");
+assert.match(getJob(poison)?.note ?? "", /search runs kept failing/);
 batches.length = 0;
 await locateEmployerPostings(worker);
 assert.deepEqual(batches, [[mates[0]], [mates[1]]]);

@@ -119,6 +119,11 @@ describe("a Claude Code worker", () => {
     expect(isCapacityError(result.error)).toBe(true);
   });
 
+  it("logs only the origin and redacted path of a browser URL", () => {
+    const url = "https://ats.example/reset/Ab3dEf9GhJkLmNoPqRsT12345/confirm?code=fictional#private";
+    expect(stepOf("mcp__browser__browser_navigate", { url })).toBe("browser navigate: https://ats.example/reset/[redacted]/confirm");
+  });
+
   it("logs what a tool acts on, never what it types", () => {
     expect(stepOf("Bash", { command: "typst compile main.typ", description: "Compile the resume" })).toBe("Bash: Compile the resume");
     expect(stepOf("mcp__browser__browser_type", { element: "First name", text: "Ada" })).toBe("browser type: First name");

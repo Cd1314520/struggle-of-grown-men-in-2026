@@ -118,7 +118,12 @@ describe("outreach auto-send", () => {
     expect(calls).toEqual([{ to: found.email, subject: found.subject, text: found.body, delivery: expect.stringMatching(/^outreach-[0-9a-f-]+$/) as string }]);
     expect(s.person(found.id)?.stage).toBe("sent");
     expect(s.person(found.id)?.sent_on).toBe(DAY);
-    expect(sent.get(found.id)).toEqual({ threadId: "t1", messageId: "<abc@mail.gmail.com>", at: expect.any(String) as string });
+    expect(sent.get(found.id)).toEqual({
+      threadId: "t1",
+      messageId: "<abc@mail.gmail.com>",
+      at: expect.any(String) as string,
+      startedAt: expect.any(String) as string,
+    });
     expect(s.person(guess.id)?.stage).toBe("drafted");
     expect(await sendNext(s, at(1), d)).toBeNull();
   });
@@ -140,6 +145,28 @@ describe("outreach auto-send", () => {
     config.outreach = { ...config.outreach, autoSend: false };
     expect(await sendNext(s, NOW, d)).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  it("stops before claiming if auto-send is disabled during the bounce search", async () => {
+    const s = store();
+    const previous = seed(s);
+    seed(s);
+    const { d, calls, sent } = deps(s, ok);
+    s.setStage(previous.id, "sent", DAY);
+    sent.set(previous.id, { threadId: "t1", messageId: "<m1@example.com>", at: NOW.toISOString() });
+    const searching = Promise.withResolvers<boolean>();
+    const bounce = Promise.withResolvers<boolean>();
+    d.findBounce = () => {
+      searching.resolve(true);
+      return bounce.promise;
+    };
+    const sending = sendNext(s, NOW, d);
+    await searching.promise;
+    config.outreach = { ...config.outreach, autoSend: false };
+    bounce.resolve(false);
+    expect(await sending).toBeNull();
+    expect(calls).toEqual([]);
+    expect(d.claims.last()).toBeNull();
   });
 
   it("follows up in the same thread only for an email the app sent itself", async () => {
@@ -1163,6 +1190,56 @@ describe("outreach auto-send: batch 13A", () => {
     expect(calls).toEqual([]);
   });
 
+  it.each(["sent", "not_sent"] as const)("asks about a copied follow-up and honors %s", async answer => {
+    const s = store();
+    const p = seed(s);
+    const { d, calls, sent } = deps(s, ok);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(p.id, { hold: true, from: "drafted" }, s, new Date("2026-11-10T18:00:00Z"), unsure)).toBeNull();
+    s.setStage(p.id, "sent", "2026-11-10");
+    s.setFollowUp(p.id, "Following up, Sam.");
+    sent.set(p.id, { threadId: "t1", messageId: "<m1@example.com>", at: "2026-11-10T18:01:00Z" });
+    expect(nextToSend(s, NOW, d)?.followUp).toBe(true);
+    expect(changePerson(p.id, { hold: true, from: "sent" }, s, NOW, unsure)).toBeNull();
+    expect(nextToSend(s, NOW, d)).toBeNull();
+    const later = at(1);
+    expect(nextToSend(s, later, d)).toBeNull();
+    expect(await sendNext(s, later, d)).toContain("copied the follow-up");
+    expect(calls).toEqual([]);
+    expect(d.unsure.get(p.id)).toMatchObject({ at: NOW.toISOString(), followUp: true });
+    expect(outreachState(s, later, unsure).followUps.find(i => i.person.id === p.id)).toMatchObject({ copied: true, unsure: NOW.toISOString() });
+    expect(changePerson(p.id, { unsure: answer }, s, later, unsure)).toBeNull();
+    expect(d.unsure.get(p.id)).toBeNull();
+    expect(unsure.copiedAt(p.id, true)).toBeNull();
+    if (answer === "not_sent") {
+      expect(s.person(p.id)?.stage).toBe("sent");
+      expect(await sendNext(s, at(2), d)).toContain("sent the follow-up");
+    }
+    expect(s.person(p.id)?.stage).toBe("followed_up");
+    expect(calls).toHaveLength(answer === "sent" ? 0 : 1);
+  });
+
+  it("asks about a copied follow-up after the owner confirmed sending the first email by hand", async () => {
+    const s = store();
+    const p = seed(s);
+    const { d, calls } = deps(s, ok);
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(p.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toBeNull();
+    expect(await sendNext(s, at(1), d)).toContain("copied the first email");
+    expect(changePerson(p.id, { unsure: "sent" }, s, at(1), unsure)).toBeNull();
+    expect(d.refused.has(p.id)).toBe(true);
+
+    const copy = new Date("2026-11-25T18:00:00Z");
+    const later = new Date("2026-11-25T18:16:00Z");
+    s.setFollowUp(p.id, "Following up, Sam.");
+    expect(changePerson(p.id, { hold: true, from: "sent" }, s, copy, unsure)).toBeNull();
+    expect(await sendNext(s, later, d)).toContain("copied the follow-up");
+    expect(outreachState(s, later, unsure).followUps[0]).toMatchObject({ copied: true, unsure: copy.toISOString() });
+    expect(changePerson(p.id, { unsure: "sent" }, s, later, unsure)).toBeNull();
+    expect(s.person(p.id)?.stage).toBe("followed_up");
+    expect(calls).toEqual([]);
+  });
+
   it("keeps the stage the owner set while a follow-up was on its way", async () => {
     const s = store();
     const p = seed(s);
@@ -1298,5 +1375,24 @@ describe("outreach auto-send: batch 13 round 2", () => {
     expect(await findBounceWith(box(sentAt.getTime() + 30_000), "sam@example.com", sentAt)).toBe(true);
     expect(await findBounceWith(box(sentAt.getTime() - 30_000), "sam@example.com", new Date("nope"))).toBe(true);
     expect(bounceQuery("sam@example.com", new Date("nope"))).toBe(`from:(mailer-daemon OR postmaster) newer_than:7d "sam@example.com"`);
+  });
+});
+
+describe("a bounce that beats the send call's answer", () => {
+  it("is looked for from when the send started", async () => {
+    const s = store();
+    const person = seed(s);
+    const { d, sent } = deps(s, async message => {
+      await Bun.sleep(40);
+      return ok(message);
+    });
+    await sendNext(s, NOW, d);
+    let since: Date | undefined;
+    d.findBounce = (_email, from) => {
+      since = from;
+      return Promise.resolve(false);
+    };
+    await checkBounces(s, NOW, d);
+    expect(since?.getTime()).toBeLessThanOrEqual(Date.parse(sent.get(person.id)?.at ?? "") - 30);
   });
 });

@@ -778,6 +778,35 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("keeps a user-held job on its listing when a better source is folded in", () => {
+    scenario(`
+    const role = { source: "lever", company: "Acme", title: "Data Engineer", description: null };
+    const abroad = "https://jobs.example/acme/london";
+    const home = "https://jobs.example/acme/boston";
+    const id = store.insertJob({ ...role, url: abroad, location: "London, United Kingdom" });
+    store.moveJob(id, "found", { status: "held", hold_reason: "user", note: "Decide later" });
+    assert.equal(store.insertJob({ ...role, url: home, location: "Boston, MA" }), null);
+    const row = store.getJob(id);
+    assert.equal(row.url, abroad);
+    assert.equal(row.status, "held");
+    assert.equal(row.hold_reason, "user");
+    assert.equal(row.note, "Decide later");
+    assert.deepEqual(store.jobSources(id), [{ url: home, source: "lever", location: "Boston, MA" }]);
+    `);
+  });
+
+  it("keeps an existing user-held job on its listing at startup", () => {
+    scenario(`
+    const { preferUsListings } = await import(${JSON.stringify(join(import.meta.dir, "../src/listings.ts"))});
+    job(1, { status: "held", hold_reason: "user", location: "London, United Kingdom" });
+    db.query("INSERT INTO job_sources (job_id, url, source, location) VALUES (1, 'https://jobs.example/home', 'test', 'Boston, MA')").run();
+    const url = store.getJob(1).url;
+    assert.equal(preferUsListings(), 0);
+    assert.equal(store.getJob(1).url, url);
+    assert.equal(store.getJob(1).status, "held");
+    `);
+  });
+
   it("moves existing jobs off a listing abroad at start, except ones that cannot move", () => {
     scenario(`
     const { preferUsListings } = await import(${JSON.stringify(join(import.meta.dir, "../src/listings.ts"))});
@@ -1247,5 +1276,29 @@ describe("where SQL lives", () => {
     refuseLiveDataUnderTest({ NODE_ENV: "production" });
     refuseLiveDataUnderTest({});
     expect(process.env.NODE_ENV).toBe("test");
+  });
+});
+
+describe("openings told apart by the id in their address", () => {
+  it("keeps two ids at one place apart, and folds other offices, reposts of a sent one and unknown links", () => {
+    scenario(`
+    const post = (url, location = "Austin, TX") => store.insertJob({ url, source: "lever", company: "Acme", title: "Firmware Intern", location, description: null });
+    const lever = n => "https://jobs.lever.co/acme/" + String(n).repeat(8) + "-1111-2222-3333-444444444444";
+    const first = post(lever(1));
+    const second = post(lever(2));
+    assert.ok(first && second && first !== second, "two openings in one office are two jobs");
+    assert.equal(post(lever(3), "Boston, MA"), null, "another office of the role is folded");
+    assert.equal(post("https://careers.example/acme/firmware"), null, "a link with no id it knows is folded");
+    db.query("UPDATE jobs SET status = 'submitted', submitted_at = '2026-10-01T00:00:00Z'").run();
+    assert.equal(post(lever(4)), null, "a new id after the application was sent is not applied to again");
+
+    // The start-up sweep leaves two saved openings apart, though the first has been applied to since.
+    db.query("UPDATE jobs SET status = 'found', submitted_at = NULL WHERE id = ?").run(second);
+    store.dedupeExisting();
+    assert.equal(db.query("SELECT count(*) AS n FROM jobs").get().n, 2);
+
+    const oracle = id => store.insertJob({ url: "https://egay.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/" + id, source: "oracle", company: "Globex", title: "Test Engineer", location: "Austin, TX", description: null });
+    assert.ok(oracle(101) && oracle(102), "Oracle's path ids count too");
+  `);
   });
 });

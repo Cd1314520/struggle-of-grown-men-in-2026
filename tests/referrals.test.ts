@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { deflateRawSync } from "node:zlib";
 import { readFileSync } from "node:fs";
@@ -17,8 +17,25 @@ import {
 } from "../src/referral-plan";
 import { referralStore, type Contact } from "../src/referrals";
 import { db as appDb } from "../src/db";
-import { importLinkedInExport } from "../src/outreach";
+import { importLinkedInExport, syncReferralMail } from "../src/outreach";
+import * as gmail from "../src/gmail";
 import { migrate } from "../src/schema";
+
+it("counts outgoing referral mail only from Gmail Sent", async () => {
+  const store = referralStore(appDb);
+  const email = "contact@example.com";
+  const id = store.addContact({ name: "Taylor Example", company: "Fictional Labs", email, relation: "connection", added_on: "2026-11-01" });
+  const status = spyOn(gmail, "gmailStatus").mockReturnValue({ ...gmail.gmailStatus(), connected: true });
+  const search = spyOn(gmail, "search").mockResolvedValue([]);
+  try {
+    await syncReferralMail();
+    expect(search).toHaveBeenCalledWith(`in:sent to:${email} -from:${email}`, expect.any(Number));
+  } finally {
+    search.mockRestore();
+    status.mockRestore();
+    store.removeContact(id);
+  }
+});
 
 const open: Database[] = [];
 const memory = () => {
@@ -698,5 +715,19 @@ describe("the owner's mail, read for contacts", () => {
     ]);
     // Marked as written to (on LinkedIn, say) on the 20th: mail from then on is a reply.
     expect(emailBumps("2026-10-10", [], [early, late], tz, "2026-10-20")).toEqual([{ stage: "replied", day: "2026-10-21" }]);
+  });
+});
+
+describe("the LinkedIn export's message times", () => {
+  it("compares a message's day in the app's time zone with the day the contact was added", () => {
+    const rows = `CONVERSATION ID,CONVERSATION TITLE,FROM,SENDER PROFILE URL,TO,RECIPIENT PROFILE URLS,DATE,SUBJECT,CONTENT,FOLDER
+1,,Ana Diaz,https://www.linkedin.com/in/ana-diaz,Sam Lee,https://www.linkedin.com/in/samlee,2026-12-03 02:00:00 UTC,,old reply,INBOX
+2,,Ana Diaz,https://www.linkedin.com/in/ana-diaz,Sam Lee,https://www.linkedin.com/in/samlee,2026-12-05 18:00:00 UTC,,new reply,INBOX
+`;
+    const ex = readExport("export.zip", zip({ "messages.csv": rows }));
+    const ana = (added_on: string) => [{ id: 1, name: "Ana Diaz", profile_url: "https://www.linkedin.com/in/ana-diaz/", added_on }];
+    // 02:00 UTC on the 3rd is the evening of the 2nd in Chicago: before the contact was added.
+    expect(exportBumps(ex, ana("2026-12-03"), "America/Chicago").map(b => b.day)).toEqual(["2026-12-05"]);
+    expect(exportBumps(ex, ana("2026-12-02"), "America/Chicago").map(b => b.day)).toEqual(["2026-12-02", "2026-12-05"]);
   });
 });

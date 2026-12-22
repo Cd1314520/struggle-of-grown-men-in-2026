@@ -60,6 +60,21 @@ describe("application steps", () => {
   `);
   });
 
+  it("keeps two requests of one message with different links apart", () => {
+    scenario(`
+    job(1);
+    const oa = link => steps.addStep(getJob(1), { kind: "assessment", title: "OA", ...(link ? { link } : {}), source: "mail", message_id: "m1" });
+    const first = oa("https://codility.example/t/1");
+    const second = oa("https://hackerrank.example/t/2");
+    assert.equal(second.added, true);
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual(oa("https://codility.example/t/1"), { id: first.id, added: false });
+    assert.deepEqual(oa("https://hackerrank.example/t/2"), { id: second.id, added: false });
+    assert.equal(oa(null).added, false, "a repeat without a link is no new request");
+    assert.equal(steps.jobSteps(1).length, 2);
+  `);
+  });
+
   it("says whose move it is from the steps' states", () => {
     scenario(`
     job(1);
@@ -273,6 +288,29 @@ describe("the mailbox agent's brief", () => {
   `);
   });
 
+  it("refuses mail updates to steps of applications closed during tracking", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    const endings = ["withdrawn", "rejected_by_company", "offer"];
+    const ids = endings.map((_, i) => {
+      job(i + 1);
+      return steps.addStep(getJob(i + 1), { kind: "interview", title: "Screen", source: "mail" }).id;
+    });
+    const replies = [];
+    await trackMailbox(opts => {
+      for (const [i, status] of endings.entries()) {
+        assert.equal(steps.recordOutcome(i + 1, status, "owner update"), true);
+        replies.push(opts.tools.update_step.handler({ step_id: ids[i], state: "scheduled", note: "Later invitation", scheduled_at: "2026-12-20T15:00:00Z" }));
+      }
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    for (const reply of replies) assert.match(reply, /^ERROR:/);
+    assert.deepEqual(ids.map(id => steps.getStep(id).state), ["cancelled", "closed", "closed"]);
+    `);
+  });
+
   it("updates only the open steps the tracker listed, and keeps the mail's note on a step marked done", () => {
     scenario(`
     const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
@@ -407,6 +445,28 @@ describe("the mailbox agent's brief", () => {
     await Bun.sleep(50);
     assert.deepEqual(archived, ["code-1"], "mail read before the submit timed out is archived once the receipt settles it");
   `);
+  });
+});
+
+describe("the step links migration", () => {
+  it("keeps the steps there were and then allows one message two links", () => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-steps-"));
+    const db = new Database(join(dir, "app.db"), { create: true });
+    const insert = (link: string) =>
+      db.run("INSERT INTO application_steps (job_id, kind, title, link, source, message_id) VALUES (1, 'assessment', 'OA', ?, 'mail', 'm1')", [link]);
+    try {
+      migrate(db, MIGRATIONS.slice(0, 24));
+      db.run("INSERT INTO jobs (id, url, source, company, title, status) VALUES (1, 'https://a/1', 't', 'Acme', 'Eng', 'interview')");
+      insert("https://codility.example/1");
+      expect(() => insert("https://codility.example/2")).toThrow(/UNIQUE/);
+      migrate(db);
+      insert("https://codility.example/2");
+      expect(() => insert("https://codility.example/2")).toThrow(/UNIQUE/);
+      expect(db.query("SELECT count(*) AS n FROM application_steps").get()).toEqual({ n: 2 });
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

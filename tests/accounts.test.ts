@@ -724,6 +724,7 @@ describe("passwords are encrypted at rest", () => {
         "referral network time",
         "referral empty network time",
         "questionnaire tries",
+        "step links",
       ]);
       const rows = () => old.query<{ password: string }, []>("SELECT password FROM accounts UNION ALL SELECT password FROM password_resets").all();
       const first = rows().map(r => r.password);
@@ -1219,6 +1220,7 @@ describe("upgrade backups", () => {
         "referral network time",
         "referral empty network time",
         "questionnaire tries",
+        "step links",
       ]);
       const backup = connectDatabase(backupPath(path, 15), "readonly");
       expect(backup.query("SELECT password FROM accounts").get()).toEqual({ password: "plain-login-1" });
