@@ -540,6 +540,17 @@ describe("several accounts on one site through the MCP server", () => {
       expect(unknown).not.toContain(parse(similar).password);
     }));
 
+  it("a lookup of an unconfirmed sign-up names the email it was handed out for", () =>
+    withServer(async ({ session }) => {
+      const [up, lookup] = (
+        await session([
+          ["get_account", { domain: site, account, register: true }],
+          ["get_account", { domain: site, account }],
+        ])
+      ).map(parse);
+      expect(lookup).toMatchObject({ existing: false, pending_email: "research+reelish@example.com", pending_password: up?.password });
+    }));
+
   it("refuses a bad label in every tool and stores nothing", () =>
     withServer(async ({ session }, dir) => {
       const bad = ["", "Reelish", "a b", "a#b", "a+b", "x".repeat(25), "é", 7, null];

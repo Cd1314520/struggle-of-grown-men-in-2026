@@ -411,8 +411,9 @@ const withPending = (domain: string, store: Database, result: Record<string, unk
     pending_password: pending.password,
     pending_candidate: pending.candidate,
     pending_since: pending.started_at,
+    ...(pending.email ? { pending_email: pending.email } : {}), // a labelled sign-up's plus-address is nowhere else
     pending_note:
-      "A new password (from reset_password, or from a registration) was handed out but never confirmed with password_reset_done. It may have taken effect: if the stored password is refused, or there is none, sign in with pending_password, and once that works call password_reset_done with pending_candidate.",
+      "A new password (from reset_password, or from a registration) was handed out but never confirmed with password_reset_done. It may have taken effect: if the stored password is refused, or there is none, sign in with pending_password (and pending_email, the address it was handed out for), and once that works call password_reset_done with pending_candidate.",
   });
 };
 
