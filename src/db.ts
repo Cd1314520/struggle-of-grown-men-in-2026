@@ -246,6 +246,8 @@ export const employerApplications = (job: Pick<Job, "id" | "company_key">) =>
         .get(job.id, job.company_key, JSON.stringify(OPEN_APPLICATIONS), JSON.stringify(CLOSED_APPLICATIONS))?.n ?? 0)
     : 0;
 
+// An interview, a booked call or an offer. A test or a form moves an application to interview too, so that
+// status alone counts only when no step says what it was.
 // Pinned to the per-job index: the (to_status, at) index the Overview uses would otherwise tempt SQLite
 // to walk every rejection in the table for each job.
 export const employerRejectionAfterInterview = (job: Pick<Job, "id" | "company_key">, days: number): string | null =>
@@ -260,8 +262,15 @@ export const employerRejectionAfterInterview = (job: Pick<Job, "id" | "company_k
             FROM jobs j
             WHERE j.id != ? AND j.company_key = ? AND j.status = 'rejected_by_company'
             AND (
-              EXISTS (SELECT 1 FROM status_changes c INDEXED BY status_changes_job WHERE c.job_id = j.id AND c.to_status IN ('interview', 'offer'))
-              OR EXISTS (SELECT 1 FROM application_steps s WHERE s.job_id = j.id AND s.kind = 'interview')
+              EXISTS (SELECT 1 FROM status_changes c INDEXED BY status_changes_job WHERE c.job_id = j.id AND c.to_status = 'offer')
+              OR EXISTS (
+                SELECT 1 FROM application_steps s
+                WHERE s.job_id = j.id AND s.state != 'cancelled' AND (s.kind = 'interview' OR (s.kind = 'schedule' AND s.scheduled_at IS NOT NULL))
+              )
+              OR (
+                EXISTS (SELECT 1 FROM status_changes c INDEXED BY status_changes_job WHERE c.job_id = j.id AND c.to_status = 'interview')
+                AND NOT EXISTS (SELECT 1 FROM application_steps s WHERE s.job_id = j.id AND s.kind != 'other')
+              )
             )
           ) WHERE closed >= datetime('now', '-' || ? || ' days')`,
         )

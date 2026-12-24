@@ -49,10 +49,21 @@ describe("questionnaire steps", () => {
     step(1, { kind: "interview" });
     step(1, { state: "done" });
     step(1, { fill_tries: 3 });
-    step(1, { due_at: day(Date.now() - DAY) });
+    step(1, { due_at: day(Date.now() - 2 * DAY) });
     const today = step(1, { due_at: day(Date.now()) });
     assert.deepEqual(ids(), [a, b, test, today]);
     assert.deepEqual(steps.questionnairesDue(1).map(s => s.id), [a]);
+    `);
+  });
+
+  it("keeps a step due on a day until that day ends where the app runs, not in UTC", () => {
+    scenario(`
+    process.env.TZ = "America/Chicago";
+    job(1);
+    const due = step(1, { due_at: "2026-12-24" });
+    const on = t => steps.questionnairesDue(20, Date.parse(t)).map(s => s.id);
+    assert.deepEqual(on("2026-12-24T23:30:00-06:00"), [due]);
+    assert.deepEqual(on("2026-12-25T00:30:00-06:00"), []);
     `);
   });
 

@@ -308,6 +308,21 @@ describe("job queries", () => {
     assert.equal(store.employerRejectionAfterInterview(store.getJob(7), 0), null, "0 days turns the wait off");
     assert.equal(store.employerRejectionAfterInterview(store.getJob(6), 180), null, "a job does not wait on itself");
 
+    // A test or a form moves an application to interview too, but nobody interviewed the candidate.
+    const turnedDown = (id, company, steps) => {
+      job(id, { status: "rejected_by_company", company_key: company });
+      db.run("INSERT INTO status_changes (job_id, from_status, to_status) VALUES (?, 'submitted', 'interview'), (?, 'interview', 'rejected_by_company')", [id, id]);
+      for (const [kind, scheduled_at, state] of steps)
+        db.run("INSERT INTO application_steps (job_id, kind, title, source, scheduled_at, state) VALUES (?, ?, 'Step', 'mail', ?, ?)", [id, kind, scheduled_at, state]);
+      job(id + 1, { status: "triaged", company_key: company });
+      return store.employerRejectionAfterInterview(store.getJob(id + 1), 180) !== null;
+    };
+    assert.equal(turnedDown(20, "tested", [["assessment", null, "closed"], ["questionnaire", null, "closed"]]), false, "an online test is no interview");
+    assert.equal(turnedDown(30, "unbooked", [["schedule", null, "closed"]]), false, "a call never booked is no interview");
+    assert.equal(turnedDown(40, "calledoff", [["schedule", "2026-10-01T15:00:00Z", "cancelled"]]), false, "a call called off is no interview");
+    assert.equal(turnedDown(50, "called", [["assessment", null, "closed"], ["schedule", "2026-10-01T15:00:00Z", "closed"]]), true, "a booked call is one");
+    assert.equal(turnedDown(60, "noted", [["other", null, "closed"]]), true, "a step that does not say what it was still counts");
+
     job(8, { status: "rejected_by_company", company_key: "gamma", updated_at: "2020-01-01 00:00:00" });
     db.run("INSERT INTO status_changes (job_id, from_status, to_status, at) VALUES (8, 'submitted', 'interview', '2019-12-01 00:00:00'), (8, 'interview', 'rejected_by_company', '2020-01-01 00:00:00')");
     job(9, { status: "triaged", company_key: "gamma" });

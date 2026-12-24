@@ -59,6 +59,16 @@ describe("interview briefs", () => {
     `);
   });
 
+  it("picks a booked call the mail recorded as something to schedule, but not one still to book", () => {
+    scenario(`
+    job(1);
+    step(1, { kind: "schedule" });
+    const call = step(1, { kind: "schedule", state: "scheduled", scheduled_at: at(Date.now() + DAY) });
+    step(1, { kind: "schedule", state: "scheduled", scheduled_at: at(Date.now() - DAY) });
+    assert.deepEqual(ids(), [call]);
+    `);
+  });
+
   it("saves the brief a worker submits, and leaves a run that never submits one with its try counted", () => {
     scenario(`
     job(1);

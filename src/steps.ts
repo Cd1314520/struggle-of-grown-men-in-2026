@@ -34,7 +34,8 @@ export interface Step {
   fill_at: string | null;
 }
 
-export const stepMs = (s: string) => (s.length === 10 ? Date.parse(`${s}T23:59:59Z`) : Date.parse(s.includes("T") ? s : `${s.replace(" ", "T")}Z`));
+// A day alone lasts until it ends where the app runs, as the page reads it (ui/pages/job/model.ts), not in UTC.
+export const stepMs = (s: string) => (s.length === 10 ? Date.parse(`${s}T23:59:59`) : Date.parse(s.includes("T") ? s : `${s.replace(" ", "T")}Z`));
 export function normalizeWhen(value: string): string {
   const v = value.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v))) return v;
@@ -298,18 +299,22 @@ export function quietApplications(now = Date.now()): QuietApplication[] {
 export const BRIEF_TRIES = 2;
 
 export type BriefStep = Step & { company: string; title_of_job: string };
-/** Open interview steps with no brief yet, oldest first. A booked time that has passed no longer needs one. */
+// An interview, or a booked call: the mailbox agent records a request to pick a time as `schedule`, and it stays one once booked.
+export const takesBrief = (s: Pick<Step, "kind" | "scheduled_at">) => s.kind === "interview" || (s.kind === "schedule" && s.scheduled_at !== null);
+
+/** Open interview steps and booked calls with no brief yet, oldest first. A booked time that has passed no longer needs one. */
 export function stepsNeedingBrief(limit: number, now = Date.now()): BriefStep[] {
   return db
     .query<BriefStep, [number]>(
       `
       SELECT s.*, j.company, j.title AS title_of_job
       FROM application_steps s JOIN jobs j ON j.id = s.job_id
-      WHERE s.kind = 'interview' AND s.state IN ('todo', 'scheduled') AND s.brief IS NULL AND s.brief_tries < ?
+      WHERE s.kind IN ('interview', 'schedule') AND s.state IN ('todo', 'scheduled') AND s.brief IS NULL AND s.brief_tries < ?
         AND j.status IN ('submitted', 'interview')
       ORDER BY s.id`,
     )
     .all(BRIEF_TRIES)
+    .filter(takesBrief)
     .filter(s => s.state === "todo" || !s.scheduled_at || stepMs(s.scheduled_at) > now)
     .slice(0, limit);
 }

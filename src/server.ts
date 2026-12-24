@@ -65,6 +65,7 @@ import {
   removeStep,
   STEP_KINDS,
   stepOf,
+  takesBrief,
 } from "./steps";
 import { serveUi } from "./ui";
 import { isListView, listJobs } from "./listing";
@@ -532,7 +533,7 @@ export function createHandler(scheduler: Scheduler) {
       const briefMatch = /^\/steps\/(\d+)\/brief$/.exec(sub);
       if (briefMatch && req.method === "POST") {
         const step = stepOf(job.id, Number(briefMatch[1]));
-        if (step?.kind !== "interview") return fail("no such interview step on this application", 404);
+        if (!step || !takesBrief(step)) return fail("no such interview step on this application", 404);
         if (!wasSent(job)) return fail("this application was not sent", 409);
         clearBrief(step.id);
         void scheduler.interviewPrep();

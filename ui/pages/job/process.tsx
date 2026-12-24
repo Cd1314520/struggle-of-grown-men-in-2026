@@ -146,6 +146,8 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
   const [removing, setRemoving] = useState(false);
   const state = stepStateOf(step);
   const open = isOpenStep(step);
+  // As the server's takesBrief (src/steps.ts): an interview, or a booked call.
+  const briefed = step.kind === "interview" || (step.kind === "schedule" && !!step.scheduled_at);
   const bookable = step.kind === "schedule" || step.kind === "interview";
   const title = withoutCompany(step.title, company);
   const kind = step.kind !== "other" && STEP_KIND[step.kind].toLowerCase() !== title.trim().toLowerCase() ? STEP_KIND[step.kind] : null;
@@ -189,7 +191,7 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
             op("cancel");
           },
         },
-        ...(step.kind === "interview"
+        ...(briefed
           ? [
               {
                 label: "Refresh prep",
@@ -311,15 +313,15 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
           <Linkified text={step.done_note} />
         </p>
       )}
-      {step.kind === "interview" && step.brief && (
+      {briefed && step.brief && (
         <Disclosure id={`interview-prep-${step.id}`} summary="Round brief">
           <Markdown text={step.brief} className={cn("pt-2", PREP)} />
         </Disclosure>
       )}
-      {step.kind === "interview" && !step.brief && step.brief_tries < 2 && (step.state === "todo" || state.label === "Booked") && (
+      {briefed && !step.brief && step.brief_tries < 2 && (step.state === "todo" || state.label === "Booked") && (
         <p className="pane-caption text-fg-subtle">Interview prep is being written</p>
       )}
-      {step.kind === "interview" && !step.brief && step.brief_tries >= 2 && open && (
+      {briefed && !step.brief && step.brief_tries >= 2 && open && (
         <div className="flex flex-wrap items-center gap-2 pane-caption text-fg-muted">
           Interview prep could not be written
           <Button
