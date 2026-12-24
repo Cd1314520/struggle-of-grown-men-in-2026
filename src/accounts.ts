@@ -157,13 +157,24 @@ export function accountName(key: string): string {
   return account ? `${domain} (account: ${account})` : domain;
 }
 
-// The address a login is registered or reset with: the stored login's, else the mailbox, plus-addressed with
-// the label for a labelled one (sites like Instagram allow one account per email).
-export function accountMailbox(key: string, mailbox: string, store: Database): string {
+// The address a login is registered or reset with: the stored login's, else the one its pending password was
+// handed out for, else `custom` (an address the caller signs up with instead of the mailbox), else the mailbox,
+// plus-addressed with the label for a labelled one (sites like Instagram allow one account per email). Throws
+// when `custom` is not the address the login already has. Research logins only: the job tools never call this.
+export function accountMailbox(key: string, mailbox: string, store: Database, custom?: string): string {
+  if (custom !== undefined && !/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/.test(custom))
+    throw new Error("email must be one plain address (name@example.com): one '@', no spaces and no display name. Nothing was made.");
+  const known =
+    store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(key)?.email ||
+    store.query<{ email: string | null }, [string]>("SELECT email FROM password_resets WHERE domain = ?").get(key)?.email;
+  if (known && custom !== undefined && known.toLowerCase() !== custom.toLowerCase())
+    throw new Error(
+      `email_mismatch: ${accountName(key)} already has a login or an unconfirmed sign-up under ${known}, not the email you gave. Nothing was changed. Leave email out to go on with that one; a separate account on this site needs its own account label.`,
+    );
+  if (known) return known;
+  if (custom !== undefined) return custom;
   const { account } = keyParts(key);
   if (!account) return mailbox;
-  const stored = store.query<{ email: string }, [string]>("SELECT email FROM accounts WHERE domain = ?").get(key)?.email;
-  if (stored) return stored;
   const [local, domain, ...rest] = mailbox.trim().split("@");
   if (!local || !domain || rest.length || local.includes("+"))
     throw new Error(

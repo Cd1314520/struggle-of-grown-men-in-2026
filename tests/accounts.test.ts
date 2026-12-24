@@ -289,7 +289,9 @@ function accountServer(dir: string) {
       .map(line => {
         const { result } = JSON.parse(line) as { result: { content: { text: string }[]; isError?: boolean } };
         const text = result.content[0]?.text ?? "";
-        expect(result.isError).toBe(text.startsWith("ERROR:") ? true : undefined); // a client sees every failure as one
+        // A client sees every failure as one; a lookup that finds nothing is not a failure.
+        const failed = text.startsWith("ERROR:") || /"error":"(?!no_account_found")/.test(text);
+        expect(result.isError).toBe(failed ? true : undefined);
         return text;
       });
   };
@@ -585,14 +587,17 @@ describe("several accounts on one site through the MCP server", () => {
     withServer(async ({ session }) => {
       const [up] = (await session([["get_account", { domain: site, account, register: true }]])).map(parse);
       await session([["password_reset_done", { domain: site, account, candidate: up?.candidate }]]);
-      for (const mailbox of ["no-at-sign", "research+x@example.com"]) {
+      for (const [mailbox, fresh] of [
+        ["no-at-sign", "canva.com"],
+        ["research+x@example.com", "figma.com"],
+      ] as const) {
         const [stored, storedReset, other, otherReset, main] = await session(
           [
             ["get_account", { domain: site, account }],
             ["reset_password", { domain: site, account }],
             ["get_account", { domain: site, account: "other", register: true }],
             ["reset_password", { domain: site, account: "other" }],
-            ["get_account", { domain: "canva.com", register: true }],
+            ["get_account", { domain: fresh, register: true }],
           ],
           mailbox,
         );
@@ -601,6 +606,107 @@ describe("several accounts on one site through the MCP server", () => {
         for (const text of [other, otherReset]) expect(text).toMatch(/^ERROR: .*cannot be plus-addressed/);
         expect(parse(main)["email"]).toBe(mailbox);
       }
+    }));
+
+  const brand = "brand@example.com";
+  for (const label of [undefined, account])
+    it(`signs up with a custom email and keeps it through save, lookup and reset (${label ?? "main login"})`, () =>
+      withServer(async ({ session }) => {
+        const who = { domain: "facebook.com", ...(label ? { account: label } : {}) };
+        const [up, again, lookup, longer] = (
+          await session([
+            ["get_account", { ...who, register: true, email: brand }],
+            ["get_account", { ...who, register: true }],
+            ["get_account", who],
+            ["get_account", { ...who, register: true, email: "Brand@example.com", password_min: 20 }],
+          ])
+        ).map(parse);
+        expect(up).toMatchObject({ email: brand, existing: false, saved: false });
+        expect(again).toMatchObject({ email: brand, password: up?.password, candidate: up?.candidate });
+        expect(lookup).toMatchObject({ existing: false, pending_email: brand, pending_password: up?.password });
+        expect(longer?.["email"]).toBe(brand);
+        expect(longer?.password).toHaveLength(20);
+
+        const [done, stored, same, reset] = (
+          await session([
+            ["password_reset_done", { ...who, candidate: longer?.candidate }],
+            ["get_account", who],
+            ["get_account", { ...who, register: true, email: brand }],
+            ["reset_password", who],
+          ])
+        ).map(parse);
+        expect(done as unknown).toEqual({ saved: true, ...who, email: brand });
+        expect(stored as unknown).toEqual({ email: brand, password: longer?.password, existing: true });
+        expect(same as unknown).toEqual(stored as unknown);
+        expect(reset?.["email"]).toBe(brand);
+        const [resetDone] = (await session([["password_reset_done", { ...who, candidate: reset?.candidate }]])).map(parse);
+        expect(resetDone).toMatchObject({ saved: true, email: brand });
+      }));
+
+  it("marks a sign-up no password can fit and a save with a stale candidate as failed calls", () =>
+    withServer(async ({ spawn }) => {
+      const call = async (name: string, args: Record<string, unknown>) => {
+        const input = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+        const child = spawn(input + "\n", { RESEARCH_ACCOUNT_EMAIL: "research@example.com" });
+        const { result } = JSON.parse(await new Response(child.stdout).text()) as { result: { content: { text: string }[]; isError?: boolean } };
+        return { isError: result.isError, ...parse(result.content[0]?.text) };
+      };
+      const signUp = { domain: site, register: true, email: brand };
+      expect(await call("get_account", { ...signUp, password_max: 3 })).toMatchObject({ isError: true, error: "password_rule_unsatisfiable" });
+      expect((await call("get_account", { domain: site })).isError).toBeUndefined();
+      expect((await call("get_account", signUp)).isError).toBeUndefined();
+      const stale = await call("password_reset_done", { domain: site, candidate: "0123456789abcdef" });
+      expect(stale).toMatchObject({ isError: true, saved: false, error: "candidate_mismatch" });
+    }));
+
+  it("reset_password keeps the custom email another server registers while it waits for the database", () =>
+    withServer(async ({ session }, dir) => {
+      const [up] = (await session([["get_account", { domain: site, register: true, email: brand }]])).map(parse);
+      const store = connectDatabase(join(dir, "research-accounts.db"), "create");
+      try {
+        // Put the sign-up back inside a write transaction that is still open when reset_password starts.
+        store.run("CREATE TEMP TABLE sign_up AS SELECT * FROM password_resets");
+        store.run("DELETE FROM password_resets");
+        store.run("BEGIN IMMEDIATE");
+        store.run("INSERT INTO password_resets SELECT * FROM sign_up");
+        const waiting = session([["reset_password", { domain: site }]]);
+        await Bun.sleep(3000); // long enough for the server to start and reach the lock, within its busy timeout
+        store.run("COMMIT");
+        const [reset] = (await waiting).map(parse);
+        expect(reset).toMatchObject({ email: brand, password: up?.password, candidate: up?.candidate });
+      } finally {
+        store.close();
+      }
+      const [done] = (await session([["password_reset_done", { domain: site, candidate: up?.candidate }]])).map(parse);
+      expect(done).toMatchObject({ saved: true, email: brand });
+    }));
+
+  it("refuses another email for a pending or stored login, and a bad or misplaced one, and changes nothing", () =>
+    withServer(async ({ session }, dir) => {
+      const rows = () => {
+        const store = connectDatabase(join(dir, "research-accounts.db"), "readonly");
+        const all = [store.query("SELECT * FROM accounts").all(), store.query("SELECT * FROM password_resets").all()];
+        store.close();
+        return all;
+      };
+      const register = (email: unknown, domain = site): [string, Record<string, unknown>] => ["get_account", { domain, register: true, email }];
+      const [up] = (await session([["get_account", { domain: site, register: true }]])).map(parse);
+      const pending = rows();
+      const [whilePending] = await session([register(brand)]);
+      expect(whilePending).toMatch(/^ERROR: email_mismatch: .*research@example\.com/);
+      expect(rows()).toEqual(pending);
+
+      await session([["password_reset_done", { domain: site, candidate: up?.candidate }]]);
+      const saved = rows();
+      const [whileStored, breaksRule] = await session([register(brand), ["get_account", { domain: site, register: true, email: brand, password_min: 30 }]]);
+      for (const text of [whileStored, breaksRule]) expect(text).toMatch(/^ERROR: email_mismatch: /);
+
+      const bad = ["", "brand", "a@b@example.com", "br and@example.com", " brand@example.com", "Brand <brand@example.com>", "@example.com", "brand@", null, 7];
+      for (const text of await session(bad.map(email => register(email, "canva.com")))) expect(text).toMatch(/^ERROR: .*email must be/);
+      const [lookup, portal] = await session([["get_account", { domain: "canva.com", email: brand }], register(brand, "jobs.lever.co/acme")]);
+      expect(lookup).toMatch(/^ERROR: email is only for register:true/);
+      expect(portal).toMatch(/^ERROR: .*job application portal/);
+      expect(rows()).toEqual(saved);
     }));
 });
 

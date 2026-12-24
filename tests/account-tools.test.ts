@@ -92,6 +92,20 @@ describe("account labels are for the research logins only", () => {
   });
 });
 
+describe("a custom sign-up email is for the research logins only", () => {
+  it("the job tools offer no email and sign up with the application mailbox even when given one", () => {
+    scenario(`
+    const t = tools();
+    for (const tool of Object.values(t)) assert.equal(tool.parameters.properties.email, undefined);
+    const up = JSON.parse(await call(t.get_account, { domain: "acme.example", register: true, email: "brand@example.com" }));
+    assert.equal(up.email, "apply@example.com");
+    assert.equal(db.query("SELECT email FROM password_resets").get().email, "apply@example.com");
+    const done = JSON.parse(await call(t.password_reset_done, { domain: "acme.example", candidate: up.candidate, email: "brand@example.com" }));
+    assert.equal(done.email, "apply@example.com");
+    `);
+  });
+});
+
 describe("batch 12B: reset tools check the site and the worker like get_account", () => {
   it("reset_password with previous_rejected drops the pending password and hands out a new one (B6)", () => {
     scenario(`
