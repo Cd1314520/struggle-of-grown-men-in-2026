@@ -180,7 +180,8 @@ describe("fill resilience tools and guards", () => {
         ["the site's message with no request seen", [], said, "manual"],
         ["the submit still unanswered beside a refused request", [post("autosave", 422), post("apply", null)], said, "submission_ambiguous"],
         ["a dropped submit beside a refused request", [post("autosave", 422), post("apply", null, { errorText: "net::ERR_CONNECTION_RESET" })], said, "submission_ambiguous"],
-        ["a line of the network log", [post("autosave", 422)], "POST https://ats.example/api/autosave returned HTTP 422", "submission_ambiguous"],
+        ["a gateway error on a request", [post("apply", 502)], said, "submission_ambiguous"],
+        ["a line of the network log",[post("autosave", 422)], "POST https://ats.example/api/autosave returned HTTP 422", "submission_ambiguous"],
         ["nothing said", [post("autosave", 403)], undefined, "submission_ambiguous"],
       ];
       for (const [i, [name, posts, not_submitted, kind]] of cases.entries()) {

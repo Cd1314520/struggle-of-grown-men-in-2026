@@ -252,10 +252,11 @@ function observedRejection(posts: SubmitPostRecord[]): string | null {
 }
 
 // The site's own words that the application was not sent, or null when they do not settle it: a request
-// still unanswered may be the submit going through, and a quoted request is what the network log says, not the site.
+// still unanswered, or answered by a server error (a gateway timeout), may be the submit going through, and a
+// quoted request is what the network log says, not the site.
 function siteRefusal(said: string | undefined, posts: SubmitPostRecord[]): string | null {
   if (!said || said.length < 5) return null;
-  return posts.some(p => p.status === null || said.includes(p.url)) ? null : said;
+  return posts.some(p => p.status === null || p.status >= 500 || said.includes(p.url)) ? null : said;
 }
 
 export { redactTokens } from "./errors";
