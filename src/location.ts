@@ -13,16 +13,23 @@ const US = new RegExp(`\\b(United States|${STATES}|${US_CITIES})\\b`, "i");
 const US_SHORT = /\b(USA|US|U\.S\.A?\.?)(?![a-z])|D\.C\./;
 const ABROAD = new RegExp(`\\b(${COUNTRIES}|${ABROAD_PLACES})\\b`, "i");
 const CITY_STATE = new RegExp(`, (${STATE_CODES})\\b`);
-// A state code after the name of a city abroad ("Paris, TX", "London, OH") makes it a US town, except
-// the codes that are also those cities' country codes ("Bangalore, IN", "Berlin, DE", "Toronto, CA", "Tel Aviv, IL").
+// A state code after the name of a city abroad ("Paris, TX", "London, OH", "Dublin, CA") makes it a US town,
+// except a code that is also that city's country code ("Bangalore, IN", "Berlin, DE", "Toronto, CA", "Tel
+// Aviv, IL"). "Ontario, CA" is the city in California; after a city ("Kitchener, Ontario, CA") it is the province.
 const COUNTRY = new RegExp(`\\b(${COUNTRIES})\\b`, "i");
-const US_TOWN = new RegExp(`, (?!(?:CA|DE|IL|IN)\\b)(${STATE_CODES})\\b`);
+const COUNTRY_CODE: Record<string, RegExp> = {
+  CA: /\b(Toronto|Vancouver|Montreal|Ottawa|London|Quebec|British Columbia|Alberta|Ontario(?!, CA\b)|(?<=,\s*)Ontario)\b/i,
+  DE: /\b(Berlin|Munich|Hamburg)\b/i,
+  IL: /\bTel Aviv\b/i,
+  IN: /\b(Bengaluru|Bangalore|Hyderabad|Pune|Mumbai|Delhi|Gurgaon|Chennai)\b/i,
+};
+const usTown = (location: string) => [...location.matchAll(new RegExp(CITY_STATE.source, "g"))].some(([, code = ""]) => !COUNTRY_CODE[code]?.test(location));
 
 export type Place = "us" | "abroad" | "unknown";
 export function placeOf(location: string | null | undefined): Place {
   if (!location?.trim()) return "unknown";
   if (US.test(location) || US_SHORT.test(location)) return "us";
-  if (US_TOWN.test(location) && !COUNTRY.test(location)) return "us";
+  if (usTown(location) && !COUNTRY.test(location)) return "us";
   if (ABROAD.test(location)) return "abroad";
   return CITY_STATE.test(location) ? "us" : "unknown";
 }

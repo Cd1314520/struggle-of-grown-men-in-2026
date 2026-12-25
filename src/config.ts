@@ -207,6 +207,17 @@ export const jobDir = (id: number) => {
   return dir;
 };
 
+// A YAML file in profile/, parsed: null when there is none or it holds nothing. One that is there but cannot
+// be read or parsed throws, so that nothing takes it for an empty one. `text` checks a new version of it.
+export function profileYaml(name: string, text?: string): unknown {
+  const file = join(PROFILE, name);
+  try {
+    if (text === undefined && !existsSync(file)) return null;
+    return YAML.parse(text ?? readFileSync(file, "utf8")) as unknown;
+  } catch (err) {
+    throw new Error(`profile/${name} is broken: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
+}
 export const readProfile = (name: string) => {
   try {
     return readFileSync(join(PROFILE, name), "utf8");

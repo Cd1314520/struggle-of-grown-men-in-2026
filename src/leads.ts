@@ -182,12 +182,13 @@ export function outreachStore(db: Database) {
     },
 
     // Drafts that were never sent and whose lead went stale, except those whose email may have gone out:
-    // an open send claim or an unsure send in the kv table (src/outreach-send.ts) keeps its person.
+    // an open send claim, an unsure send, or the owner's copy to send by hand, in the kv table
+    // (src/outreach-send.ts), keeps its person.
     deleteExpiredDrafts(ids: readonly number[]) {
       if (!ids.length) return;
       db.query(
         `DELETE FROM outreach_people WHERE stage = 'drafted' AND id IN (SELECT value FROM json_each(?))
-        AND NOT EXISTS (SELECT 1 FROM kv WHERE key = 'outreach.unsure.' || outreach_people.id)
+        AND NOT EXISTS (SELECT 1 FROM kv WHERE key IN ('outreach.unsure.' || outreach_people.id, 'outreach.copied.' || outreach_people.id))
         AND id NOT IN (SELECT json_extract(value, '$.person') FROM kv WHERE key GLOB 'outreach.sending.*')`,
       ).run(JSON.stringify(ids));
     },

@@ -2,6 +2,7 @@ import { addCompany, fetchDescription, watchBoardOf } from "./ats";
 import { isBoardUrl, linkedinDescription, probeEmployer } from "./boards";
 import { config } from "./config";
 import { findTwin, jobsByStatus, kvDelete, kvGet, kvSet, lastEventId, logEvent, moveJob, relocateJob, updateJob, workerStepsSince } from "./db";
+import { errorMessage } from "./errors";
 import { countOne, usedToday } from "./limits";
 import { arg, S, schema, type RunWorker } from "./worker";
 import { to } from "./status";
@@ -35,7 +36,11 @@ export async function locateEmployerPostings(run: RunWorker) {
       logEvent("system", ignoredPosting(hit.posting.url), job.id, "locate");
       continue;
     }
-    addCompany(hit.company);
+    try {
+      addCompany(hit.company);
+    } catch (err) {
+      logEvent("error", `Not watching ${hit.company.ats}/${hit.company.slug}: ${errorMessage(err)}`, job.id, "locate");
+    }
     logEvent("system", `Found on the employer's board: ${hit.company.ats}/${hit.company.slug}`, job.id, "locate");
   }
   const cap = locatePerDay();

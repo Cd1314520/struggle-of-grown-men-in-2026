@@ -1,6 +1,7 @@
 import { fetchCompany, htmlToText, posted, type Ats, type Company, type Posting } from "./ats";
 import { config } from "./config";
-import { companyKey, findTwin, knownUrl, kvGet, kvSet, type Job } from "./db";
+import { companyKey, findTwin, knownUrl, kvGet, kvSet, sameText, type Job } from "./db";
+import { placeOf } from "./location";
 
 export interface Boards {
   location: string;
@@ -200,8 +201,37 @@ export async function fetchBoard(name: Board): Promise<Posting[]> {
 
 const PROBE: Ats[] = ["greenhouse", "lever", "ashby"];
 const MISS_DAYS = 14;
-const words = (s: string | null) => new Set((s ?? "").toLowerCase().match(/[a-z]{3,}/g) ?? []);
+const words = (s: string | null | undefined): string[] => (s ?? "").toLowerCase().match(/[a-z]{3,}/g) ?? [];
+// Words of a location that name no one place.
+const NO_PLACE = new Set([
+  "united",
+  "states",
+  "usa",
+  "remote",
+  "hybrid",
+  "onsite",
+  "office",
+  "greater",
+  "metropolitan",
+  "metro",
+  "area",
+  "bay",
+  "new",
+  "san",
+  "city",
+]);
+// Whether a posting is in the job's city, when the job names one.
+const sameCity = (job: string | null, posting: string | null) => {
+  const city = words(job?.split(/[,|]/)[0]).filter(w => !NO_PLACE.has(w));
+  const there = new Set(words(posting));
+  return city.length > 0 && city.every(w => there.has(w));
+};
 
+// Looks for a job's posting on the boards its employer's name suggests. Another company may own that name
+// there, so the title alone does not settle it: the texts must be one posting's, or, when they cannot be
+// compared, the posting must be in the job's city. Offices often share one text, so among those the job's city
+// comes first, then the US, and one abroad only for a job in that same city abroad: the job keeps its own
+// location, so nothing later would notice the move. Anything less is left to the locate agent.
 export async function probeEmployer(job: Job): Promise<{ company: Company; posting: Posting } | null> {
   const key = companyKey(job.company);
   if (Date.now() - Date.parse(kvGet(`locate.miss.${key}`) ?? "1970-01-01") < MISS_DAYS * 86400_000) return null;
@@ -218,9 +248,16 @@ export async function probeEmployer(job: Job): Promise<{ company: Company; posti
       if (!postings.length) continue;
       boardFound = true;
       const same = postings.filter(p => p.url && findTwin({ company: job.company, title: p.title, description: p.description }, [job]));
-      const here = words(job.location);
-      const posting =
-        same.find(p => [...words(p.location)].some(w => here.has(w))) ?? same.find(p => /\b(US|USA|United States)\b/.test(p.location ?? "")) ?? same[0];
+      const text = same.length ? (job.description ?? (await linkedinDescription(job.url))) : null;
+      const matches = same
+        .map(p => ({ p, text: sameText(p.description, text), city: sameCity(job.location, p.location), place: placeOf(p.location) }))
+        .filter(m => m.place !== "abroad" || (m.city && placeOf(job.location) === "abroad"));
+      const posting = (
+        matches.find(m => m.text && m.city) ??
+        matches.find(m => m.text && m.place === "us") ??
+        matches.find(m => m.text) ??
+        matches.find(m => m.text === null && m.city)
+      )?.p;
       if (posting) return { company, posting };
     }
   }

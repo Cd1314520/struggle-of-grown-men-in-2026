@@ -6,7 +6,18 @@ import { join } from "node:path";
 import { decryptPassword, encryptPassword, isEncrypted } from "../src/account-crypto";
 import { config, PROFILE } from "../src/config";
 import { kvDelete, kvGet, kvSet } from "../src/db";
-import { applicationMailbox, authUrl, checkOAuthState, exchangeCode, GmailSendError, gmailStatus, search, searchPage, sendOutreach } from "../src/gmail";
+import {
+  applicationMailbox,
+  authUrl,
+  checkOAuthState,
+  exchangeCode,
+  GmailSendError,
+  gmailStatus,
+  search,
+  searchPage,
+  sendOutreach,
+  threadMail,
+} from "../src/gmail";
 
 // A stored Gmail token as it reads once decrypted (tokens saved before encryption are plain).
 const token = (key: string) => {
@@ -455,6 +466,75 @@ describe("reconnecting Gmail", () => {
     tokenFails = false;
     expect(await outcome()).toEqual({ ambiguous: false, retry: false });
     expect(posted.length).toBe(1);
+  });
+
+  // Gmail answering `profile` to the mailbox check and `send` to the send; what the outreach send then says.
+  const sending = async (profile: () => Response | Promise<Response>, send: () => Response) => {
+    connected();
+    kvSet("gmail.access", JSON.stringify({ token: "good-access", exp: Date.now() + 3_600_000 }));
+    let sends = 0;
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        const url = input instanceof Request ? input.url : input.toString();
+        if (url.endsWith("/profile")) return Promise.resolve().then(profile);
+        sends++;
+        return Promise.resolve(send());
+      },
+      { preconnect: real.preconnect },
+    );
+    try {
+      await sendOutreach({ to: "sam@example.com", subject: "Hi", text: "Hello" });
+      return null;
+    } catch (error) {
+      return error instanceof GmailSendError ? { ambiguous: error.ambiguous, retry: error.retry, sends } : String(error);
+    }
+  };
+  const owner = () => Response.json({ emailAddress: "owner@example.com" });
+  const refusal = (status: number, reason: string) => () => Response.json({ error: { message: reason, errors: [{ reason }] } }, { status });
+
+  it("tries an outreach send again later when the mailbox check failed", async () => {
+    const never = refusal(400, "unused");
+    for (const profile of [
+      refusal(503, "backendError"),
+      refusal(429, "rateLimitExceeded"),
+      () => new Response("<html>Bad gateway</html>", { status: 502 }),
+      () => Promise.reject(new Error("connection reset")),
+    ])
+      expect(await sending(profile, never)).toEqual({ ambiguous: false, retry: true, sends: 0 });
+  });
+
+  it("tries an outreach send again later when Gmail is over its limit, and never one it refused for good", async () => {
+    for (const send of [refusal(429, "rateLimitExceeded"), refusal(403, "userRateLimitExceeded"), refusal(401, "authError")])
+      expect(await sending(owner, send)).toEqual({ ambiguous: false, retry: true, sends: 1 });
+    for (const send of [refusal(400, "invalidArgument"), refusal(403, "forbidden")])
+      expect(await sending(owner, send)).toEqual({ ambiguous: false, retry: false, sends: 1 });
+    expect(await sending(owner, refusal(503, "backendError"))).toEqual({ ambiguous: true, retry: false, sends: 1 });
+  });
+
+  it("reads what others wrote in a thread: not the mailbox's own mail or delivery notices, and none in one that is gone", async () => {
+    connected();
+    kvSet("gmail.access", JSON.stringify({ token: "good-access", exp: Date.now() + 3_600_000 }));
+    const message = (id: string, from: string, labelIds: string[] = ["INBOX"]) => ({
+      id,
+      threadId: "t1",
+      labelIds,
+      internalDate: "1795000000000",
+      payload: { headers: [{ name: "From", value: from }] },
+    });
+    google(() =>
+      Response.json({
+        messages: [
+          message("m1", "Owner <owner@example.com>", ["SENT"]),
+          message("m2", "Mail Delivery Subsystem <mailer-daemon@googlemail.com>"),
+          message("m3", "Sam <sam@personal.example.com>"),
+        ],
+      }),
+    );
+    expect((await threadMail("t1")).map(m => [m.id, m.thread, m.receivedMs, m.autoReply])).toEqual([["m3", "t1", 1_795_000_000_000, false]]);
+    google(refusal(404, "notFound"));
+    expect(await threadMail("t1")).toEqual([]);
+    google(refusal(503, "backendError"));
+    await rejects(threadMail("t1"), /503/);
   });
 
   // A cached access token the key cannot open, beside a plain refresh token: Gmail shows connected, and the

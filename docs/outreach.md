@@ -14,12 +14,13 @@ mailbox (`src/outreach-send.ts`): one email every 15 minutes, on weekdays from 8
 time zone, within the day's `perDay`. A first email goes to an address found on a public page or by
 Hunter.io, or one the owner checked on the page, and to at most `outreach.guessedPerDay` guessed addresses a
 day (default 0: a guess waits for the owner). The follow-up goes out as a reply in the same thread, and only
-to someone whose first email the app sent. A send whose outcome is unknown counts as sent, so nobody gets an
+to someone whose first email the app sent and who has not answered: the mailbox is searched for their reply
+right before it goes, and while that search fails no follow-up does. A send whose outcome is unknown counts as sent, so nobody gets an
 email twice; an address Gmail refuses is left on the page and not tried again.
 
 Bounces are what get a sender's mail marked as spam, so before each send the app searches the mailbox for
 bounces (from mailer-daemon or postmaster) of the emails it sent in the last week. A bounced address is
-closed, and once 2 guessed addresses bounce within 30 days no more guesses go out; found and checked ones
+closed (a notice that an email is only delayed does not count), and once 2 guessed addresses bounce within 30 days no more guesses go out; found and checked ones
 still do. To need fewer guesses, the scout uses an address the company's own site shows (careers@, jobs@
 or hiring@ first, then founders@, hello@, team@ or info@) whenever no page shows a person's own address,
 greeting "Hi <Company> team,", and guesses only when the site shows none. The emails stay plain text with no links, attachments or tracking, one every 15 minutes at most.
@@ -74,12 +75,13 @@ common patterns marked low confidence. Each email is five lines or fewer, writte
   puts it on the list.
 - **Waiting**, **Replied**, **Done**: everyone else, by stage.
 
-An unsent draft goes away once its lead is no longer fresh. **Drop** removes a company's drafts.
+An unsent draft goes away once its lead is no longer fresh, except one you copied: it may have gone out by
+hand, so it stays until you mark it sent or closed. **Drop** removes a company's drafts.
 
 ## Replies
 
 With Gmail connected, the app searches the mailbox, read only, every two hours for mail from each person
-written to, and marks them Replied. It sees only that mailbox: replies to another address (a school
+written to, and for what anyone else wrote in the thread the app sent the email in, and marks them Replied. It sees only that mailbox: replies to another address (a school
 account, say) are marked by hand, unless the owner forwards them there with his own mail rule.
 
 ## Settings

@@ -74,6 +74,38 @@ describe("screening postings before triage", () => {
     expect(screenOut("Product Manager", "Austin, TX")).toMatch(/senior-level/);
     expect(screenOut("Internal Tools Manager", "Austin, TX")).toMatch(/senior-level/);
   });
+  it("keeps internships whose title names a senior-sounding group or work, but not senior ones", () => {
+    for (const title of [
+      "Member of Technical Staff Intern",
+      "Member of Technical Staff, Intern",
+      "Intern, Member of Technical Staff (Summer 2027)",
+      "Chief of Staff Intern",
+      "Lead Generation Intern",
+    ])
+      expect(screenOut(title, "Austin, TX", undefined, null, OCT_2026)).toBeNull();
+    for (const title of ["Senior Member of Technical Staff Intern", "Staff Engineer Intern", "Chief of Staff", "Member of Technical Staff", "Lead Intern"])
+      expect(screenOut(title, "Austin, TX")).toMatch(/senior-level/);
+  });
+  it("does not read a length as a term's year", () => {
+    const saved = config.screen;
+    config.screen = { terms: ["Summer 2027"] };
+    try {
+      for (const title of [
+        "Engineering Intern, Summer 12 Weeks",
+        "Engineering Intern - Summer 10-12 week program",
+        "Engineering Intern (Summer, 12-Week)",
+        "Fall 20 hours/week Intern",
+        "Engineering Intern Summer 2027 - 12 Weeks",
+        "Engineering Intern Summer '27 - 12 Weeks",
+      ])
+        expect(screenOut(title, "Austin, TX", undefined, null, OCT_2026)).toBeNull();
+      expect(screenOut("Engineering Intern Summer 2026 - 12 Weeks", "Austin, TX", undefined, null, OCT_2026)).toMatch(/term is over/);
+      expect(screenOut("Engineering Intern Summer '26 12 Weeks", "Austin, TX", undefined, null, OCT_2026)).toMatch(/term is over/);
+    } finally {
+      if (saved) config.screen = saved;
+      else delete config.screen;
+    }
+  });
   it("keeps titles at the candidate's level, including numbered levels", () => {
     for (const title of [
       "Software Engineer",

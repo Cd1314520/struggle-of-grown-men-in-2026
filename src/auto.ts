@@ -1,6 +1,6 @@
 import { config, describing } from "./config";
 import { employerApplications, employerRejectionAfterInterview, type Job } from "./db";
-import { employerListing } from "./employers";
+import { employerListing, employersProblem } from "./employers";
 import { needsJudgment, parsePracticeAssessment, practiceReason, practiceRefusal } from "./practice";
 import { evaluate, type Verdict } from "./rubric";
 
@@ -181,7 +181,8 @@ export function reconsiderAutoApproval(job: ReconsiderJob, facts: ReconsiderFact
 
 export function confirmsSubmit(job: { approved_by: string | null; company?: string; practice_assessment?: string | null }): boolean {
   if (config.approval !== "auto") return true;
-  if (job.approved_by === "auto" && config.targets.holdBack && !practiceReason(storedAssessment(job), describing())) return true;
+  if (job.approved_by === "auto" && config.targets.holdBack && (employersProblem() !== null || !practiceReason(storedAssessment(job), describing())))
+    return true;
   return false;
 }
 

@@ -320,6 +320,18 @@ describe("outreach page state", () => {
     expect(s.person(p.id)?.stage).toBe("replied");
   });
 
+  it("takes an answer from another address in the thread the app sent, but not an automatic one", async () => {
+    const s = store();
+    const [a, b] = [seed(s).person, seed(s).person];
+    for (const p of [a, b]) s.setStage(p.id, "sent", DAY);
+    const mail = {
+      ...mailbox({}, { [a.id]: "ta", [b.id]: "tb" }),
+      thread: (id: string) => Promise.resolve([{ id: `m-${id}`, thread: id, subject: "Re: Hi", receivedMs: after, autoReply: id === "tb" }]),
+    };
+    expect(await syncOutreachMail(s, mail)).toEqual({ checked: 2, replied: 1 });
+    expect([a, b].map(p => s.person(p.id)?.stage)).toEqual(["replied", "sent"]);
+  });
+
   it("takes an AW: reply to an email sent by hand", async () => {
     const s = store();
     const p = seed(s).person;

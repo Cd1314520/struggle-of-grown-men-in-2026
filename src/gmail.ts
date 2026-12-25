@@ -35,6 +35,15 @@ interface Message {
   internalDate?: string;
   payload?: Part;
 }
+// A request Gmail answered with an error status.
+class GmailApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 interface MessageList {
   messages?: { id: string }[];
   nextPageToken?: string;
@@ -205,7 +214,7 @@ async function call(path: string, init?: RequestInit, token?: string): Promise<u
     headers: { authorization: `Bearer ${token ?? (await accessToken())}`, "content-type": "application/json" },
   });
   const body = (await res.json()) as { error?: { message?: string } };
-  if (!res.ok) throw new Error(`Gmail API ${res.status}: ${body.error?.message ?? "unknown error"}`);
+  if (!res.ok) throw new GmailApiError(res.status, `Gmail API ${res.status}: ${body.error?.message ?? "unknown error"}`);
   return body;
 }
 
@@ -228,27 +237,46 @@ const autoReply = (msg: Message) => {
   );
 };
 
+const META_HEADERS = ["From", "Subject", "Date", ...AUTO_HEADERS].map(h => `metadataHeaders=${h}`).join("&");
+const summary = (msg: Message) => {
+  const receivedMs = Number(msg.internalDate ?? 0) || 0;
+  return {
+    id: msg.id,
+    thread: msg.threadId,
+    from: header(msg, "from"),
+    subject: header(msg, "subject"),
+    date: header(msg, "date"),
+    ...(receivedMs > 0 ? { receivedMs, receivedAt: new Date(receivedMs).toISOString() } : {}),
+    unread: (msg.labelIds ?? []).includes("UNREAD"),
+    autoReply: autoReply(msg),
+    snippet: msg.snippet,
+  };
+};
+
 export async function searchPage(query: string, max = 10, page?: string) {
   const params = new URLSearchParams({ q: query, maxResults: String(Math.min(max, 25)), ...(page ? { pageToken: page } : {}) });
   const list = (await call(`/messages?${params.toString()}`)) as MessageList;
   const messages = [];
   for (const m of list.messages ?? []) {
-    const headers = ["From", "Subject", "Date", ...AUTO_HEADERS].map(h => `metadataHeaders=${h}`).join("&");
-    const msg = (await call(`/messages/${m.id}?format=metadata&${headers}`)) as Message;
-    const receivedMs = Number(msg.internalDate ?? 0) || 0;
-    messages.push({
-      id: m.id,
-      thread: msg.threadId,
-      from: header(msg, "from"),
-      subject: header(msg, "subject"),
-      date: header(msg, "date"),
-      ...(receivedMs > 0 ? { receivedMs, receivedAt: new Date(receivedMs).toISOString() } : {}),
-      unread: (msg.labelIds ?? []).includes("UNREAD"),
-      autoReply: autoReply(msg),
-      snippet: msg.snippet,
-    });
+    const msg = (await call(`/messages/${m.id}?format=metadata&${META_HEADERS}`)) as Message;
+    messages.push({ ...summary(msg), id: m.id });
   }
   return { messages, next: list.nextPageToken ?? null };
+}
+
+// What other people wrote in a thread, whatever address they wrote from: not the mailbox's own messages, nor
+// the mail system's notices. None when the thread is gone.
+export async function threadMail(id: string) {
+  let thread: { messages?: Message[] };
+  try {
+    thread = (await call(`/threads/${encodeURIComponent(id)}?format=metadata&${META_HEADERS}`, { signal: AbortSignal.timeout(30_000) })) as typeof thread;
+  } catch (error) {
+    if (error instanceof GmailApiError && error.status === 404) return [];
+    throw error;
+  }
+  return (thread.messages ?? [])
+    .filter(m => !(m.labelIds ?? []).some(l => l === "SENT" || l === "DRAFT") && !/\b(mailer-daemon|postmaster)@/i.test(header(m, "from")))
+    .map(summary);
 }
 
 export async function read(id: string) {
@@ -276,8 +304,8 @@ export async function archive(id: string) {
 }
 
 // Digest-only sending: recipient is resolved from the OAuth identity, never from worker input.
-// `retry`: the email was never handed to Gmail, because no access token could be had (Google's token
-// endpoint failed or timed out), so it may be tried again later.
+// `retry`: nothing went out, for a reason that is not the email's: no access token could be had, the check of
+// whose mailbox it is failed, or Gmail is taking no more requests just now. It may be tried again later.
 export class GmailSendError extends Error {
   constructor(
     message: string,
@@ -287,8 +315,19 @@ export class GmailSendError extends Error {
     super(message);
   }
 }
-// Getting an access token failed: thrown before any request that uses it.
-class AccessTokenError extends Error {}
+// Getting an access token, or asking Gmail whose mailbox it opens, failed: thrown before the email is handed over.
+class NotHandedOverError extends Error {}
+const notHandedOver = (error: unknown) => {
+  throw new NotHandedOverError(error instanceof Error ? error.message : String(error));
+};
+// Whether Gmail refused a send for the mailbox's sake (its token expired, or too many requests), not the
+// email's. Gmail answers a rate limit with 429, or with 403 and a reason that names the limit.
+async function refusedForNow(res: Response): Promise<boolean> {
+  if (res.status === 401 || res.status === 429) return true;
+  if (res.status !== 403) return false;
+  const body = (await res.json().catch(() => null)) as { error?: { errors?: { reason?: string }[] } } | null;
+  return (body?.error?.errors ?? []).some(e => (e.reason ?? "").endsWith("LimitExceeded"));
+}
 
 const mailboxAddress = (value: string) => {
   const address = value.trim().toLowerCase();
@@ -304,10 +343,8 @@ async function verifiedSelfIdentity(): Promise<{ recipient: string; token: strin
   if (connected !== expected) throw new Error("Connected Gmail identity does not match the configured mailbox");
   // Keep this credential snapshot through all subsequent requests. OAuth callbacks can replace
   // the cache while profile verification is pending; rereading it would authorize another mailbox.
-  const token = await accessToken().catch((error: unknown) => {
-    throw new AccessTokenError(error instanceof Error ? error.message : String(error));
-  });
-  const profile = (await call("/profile", { signal: AbortSignal.timeout(30_000) }, token)) as { emailAddress?: unknown };
+  const token = await accessToken().catch(notHandedOver);
+  const profile = (await call("/profile", { signal: AbortSignal.timeout(30_000) }, token).catch(notHandedOver)) as { emailAddress?: unknown };
   if (typeof profile.emailAddress !== "string" || mailboxAddress(profile.emailAddress) !== expected)
     throw new Error("Authenticated Gmail identity does not match the digest mailbox");
   return { recipient: expected, token };
@@ -413,7 +450,7 @@ export async function sendOutreach(m: {
       "utf8",
     ).toString("base64url");
   } catch (error) {
-    throw new GmailSendError(error instanceof Error ? error.message : "Gmail send preflight failed", false, error instanceof AccessTokenError);
+    throw new GmailSendError(error instanceof Error ? error.message : "Gmail send preflight failed", false, error instanceof NotHandedOverError);
   }
   let sent: { id: string; threadId: string };
   try {
@@ -423,7 +460,7 @@ export async function sendOutreach(m: {
       body: JSON.stringify({ raw, ...(m.thread ? { threadId: m.thread.threadId } : {}) }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw new GmailSendError(`Gmail send rejected (${res.status})`, res.status >= 500 || res.status === 408);
+    if (!res.ok) throw new GmailSendError(`Gmail send rejected (${res.status})`, res.status >= 500 || res.status === 408, await refusedForNow(res));
     const body = (await res.json()) as { id?: string; threadId?: string };
     if (!body.id || !body.threadId) throw new GmailSendError("Gmail send returned no message identifier", true);
     sent = { id: body.id, threadId: body.threadId };

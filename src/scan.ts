@@ -73,7 +73,13 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
   };
   // Boards on different hosts are read side by side; boards that share a host, one after another.
   const byHost = new Map<string, Company[]>();
-  for (const company of loadCompanies()) byHost.set(boardHost(company), [...(byHost.get(boardHost(company)) ?? []), company]);
+  let watched: Company[] = [];
+  try {
+    watched = loadCompanies();
+  } catch (err) {
+    feedError("companies.yml", err); // the feeds and job boards are read all the same
+  }
+  for (const company of watched) byHost.set(boardHost(company), [...(byHost.get(boardHost(company)) ?? []), company]);
   const queue = [...byHost.values()].sort((a, b) => b.length - a.length);
   await Promise.all(
     Array.from({ length: SCAN_LANES }, async () => {

@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { config } from "../src/config";
 import { GmailSendError } from "../src/gmail";
 import { outreachStore, type Person } from "../src/leads";
-import { changePerson, outreachState, syncOutreachMail } from "../src/outreach-leads-api";
+import { changePerson, outreachState, syncOutreachMail, type MailCheck } from "../src/outreach-leads-api";
 import {
   bounceQuery,
   checkBounces,
@@ -310,7 +310,10 @@ describe("outreach auto-send", () => {
     const unsure = unsureSends(s.db, "first");
     expect(changePerson(person.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toContain("refresh");
     expect(d.held?.(person.id, NOW)).toBe(false);
-    // Copying the follow-up the page now shows still works.
+    // Copying the follow-up works once there is one: until then there is only the first email to copy.
+    expect(changePerson(person.id, { hold: true, from: "sent" }, s, NOW, unsure)).toContain("not drafted yet");
+    expect(unsure.copiedAt(person.id, true)).toBeNull();
+    s.setFollowUp(person.id, "Following up.");
     expect(changePerson(person.id, { hold: true, from: "sent" }, s, NOW, unsure)).toBeNull();
     expect(changePerson(person.id, { hold: true }, s, NOW, unsure)).toContain("from");
   });
@@ -1394,5 +1397,99 @@ describe("a bounce that beats the send call's answer", () => {
     };
     await checkBounces(s, NOW, d);
     expect(since?.getTime()).toBeLessThanOrEqual(Date.parse(sent.get(person.id)?.at ?? "") - 30);
+  });
+});
+
+describe("a follow-up to someone who answered since the last mail check", () => {
+  // Someone the app wrote to on the 10th, whose follow-up is due and drafted, in thread t<id>.
+  const due = (s: ReturnType<typeof store>, d: SendDeps) => {
+    const p = seed(s);
+    s.setStage(p.id, "sent", "2026-11-10");
+    s.setFollowUp(p.id, "Following up.");
+    d.sent.set(p.id, { threadId: `t${p.id}`, messageId: "<first@mail.gmail.com>", at: "2026-11-10T18:00:00Z" });
+    return p;
+  };
+  // A mailbox where each of `threads` holds an answer from another address.
+  const box = (d: SendDeps, threads: ReadonlySet<string>): MailCheck => ({
+    connected: () => true,
+    search: () => Promise.resolve([]),
+    thread: id => Promise.resolve(threads.has(id) ? [{ id: `m-${id}`, thread: id, subject: "Re: hi", receivedMs: NOW.getTime() - 60_000 }] : []),
+    sent: id => d.sent.get(id),
+  });
+
+  it("goes to nobody who answered, from any address, and to the next one due", async () => {
+    const s = store();
+    const { d, calls } = deps(s, ok);
+    const [answered, quiet] = [due(s, d), due(s, d)];
+    const mail = box(d, new Set([`t${answered.id}`]));
+    d.checkReplies = (st, p) => syncOutreachMail(st, mail, p);
+    expect(await sendNext(s, NOW, d)).toContain("sent the follow-up");
+    expect(calls.map(c => c.to)).toEqual([quiet.email]);
+    expect(s.person(answered.id)?.stage).toBe("replied");
+    expect(s.person(quiet.id)?.stage).toBe("followed_up");
+  });
+
+  it("does not go out while the mailbox cannot be searched, and a first email goes instead", async () => {
+    const s = store();
+    const { d, calls } = deps(s, ok);
+    const waiting = due(s, d);
+    d.checkReplies = () => Promise.reject(new Error("Gmail API 503"));
+    expect(await sendNext(s, NOW, d)).toBeNull();
+    expect(calls).toEqual([]);
+    const draft = seed(s);
+    expect(await sendNext(s, NOW, d)).toContain("sent the first email");
+    expect(calls.map(c => c.to)).toEqual([draft.email]);
+    expect(s.person(waiting.id)?.stage).toBe("sent");
+    expect(d.refused.has(waiting.id)).toBe(false);
+  });
+});
+
+describe("a notice that an email is delayed", () => {
+  it("is not a bounce, and the failure that may follow it is", async () => {
+    const box =
+      (...mail: { subject: string; snippet?: string }[]) =>
+      () =>
+        Promise.resolve(mail);
+    for (const subject of [
+      "Delivery Status Notification (Delay)",
+      "Delivery delayed: Summer 2027 internship",
+      "Delayed Mail (still being retried)",
+      "Warning: could not send message for past 4 hours",
+    ]) {
+      expect(await findBounceWith(box({ subject }), "sam@example.com")).toBe(false);
+      expect(await findBounceWith(box({ subject: "Delivery Status Notification (Failure)" }, { subject }), "sam@example.com")).toBe(true);
+    }
+    expect(await findBounceWith(box({ subject: "Mail notice", snippet: "Gmail will retry for 46 more hours." }), "sam@example.com")).toBe(false);
+    // A bounce that quotes the email's own subject is one, whatever that subject says.
+    expect(await findBounceWith(box({ subject: "Undeliverable: Delivery delayed: a question" }), "sam@example.com")).toBe(true);
+  });
+});
+
+describe("a draft the owner copied to send by hand", () => {
+  it("is kept, and stays on the page, when its lead goes stale before he marks it sent", () => {
+    const s = store();
+    const [copied, untouched] = [seed(s), seed(s)];
+    const unsure = unsureSends(s.db, "first");
+    expect(changePerson(copied.id, { hold: true, from: "drafted" }, s, NOW, unsure)).toBeNull();
+    s.deleteExpiredDrafts([copied.id, untouched.id]);
+    expect(s.people().map(p => p.id)).toEqual([copied.id]);
+    const later = new Date("2026-12-18T18:00:00Z");
+    expect(outreachState(s, later, unsure).waiting.map(i => i.person.id)).toEqual([copied.id]);
+    // Marked sent, it counts from when he copied it.
+    expect(changePerson(copied.id, { stage: "sent" }, s, later, unsure)).toBeNull();
+    expect(unsure.sentByHand(copied.id)).toBe(NOW.toISOString());
+    // One he put back to drafted goes with its lead like any other.
+    s.setStage(copied.id, "drafted", DAY);
+    s.deleteExpiredDrafts([copied.id]);
+    expect(s.people()).toEqual([]);
+  });
+
+  it("leaves the page when he drops the company", () => {
+    const s = store();
+    const p = seed(s);
+    const unsure = unsureSends(s.db, "first");
+    changePerson(p.id, { hold: true, from: "drafted" }, s, NOW, unsure);
+    s.setLeadStatus(p.lead_id, "dropped");
+    expect(outreachState(s, NOW, unsure).waiting).toEqual([]);
   });
 });

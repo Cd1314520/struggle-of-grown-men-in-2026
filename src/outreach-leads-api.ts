@@ -42,8 +42,10 @@ export function outreachState(store: OutreachStore = leadsStore, now = new Date(
     const lead = byId.get(p.lead_id);
     return !!lead && lead.status !== "dropped" && isFresh(lead, now);
   };
-  // A draft whose email may have gone out stays on the page, stale or not, until the owner answers for it.
-  const drafted = people.filter(p => p.stage === "drafted" && !todayIds.has(p.id) && (live(p) || unsure.pending(p)));
+  // A draft whose email may have gone out stays on the page, stale or not, until the owner answers for it;
+  // so does one he copied to send by hand, until he marks it, unless he dropped the company.
+  const copied = (p: Person) => !!unsure.copiedAt(p.id) && byId.get(p.lead_id)?.status !== "dropped";
+  const drafted = people.filter(p => p.stage === "drafted" && !todayIds.has(p.id) && (live(p) || unsure.pending(p) || copied(p)));
   return {
     day,
     sentToday: people.filter(p => p.sent_on === day).length,
@@ -124,6 +126,8 @@ export interface MailCheck {
   connected(): boolean;
   // autoReply: an automatic answer (out of office), which is not a reply.
   search(query: string, max: number): Promise<{ id?: string; thread?: string; subject: string; receivedMs?: number; autoReply?: boolean }[]>;
+  // What others wrote in a thread, from any address.
+  thread?(id: string): ReturnType<MailCheck["search"]>;
   // The first email the app sent this person, when it sent it (outreach.sent.<id>).
   sent(id: number): SentRecord | null;
   // When the owner said the first email went out by hand, or null.
@@ -146,12 +150,13 @@ export const searchPages = async <M>(
   } while (page && out.length < max);
   return out;
 };
-const mailbox = (): MailCheck => ({
+export const mailbox = (database: typeof db = db): MailCheck => ({
   connected: () => gmail.gmailStatus().connected,
   search: (query, max) => searchPages(query, max, gmail.searchPage),
-  sent: id => storedDeps().sent.get(id),
-  sentByHand: id => unsureSends().sentByHand(id),
-  replies: { get: id => kvOn(db).get(`outreach.reply.${id}`), set: (id, message) => kvOn(db).set(`outreach.reply.${id}`, message) },
+  thread: gmail.threadMail,
+  sent: id => storedDeps(database).sent.get(id),
+  sentByHand: id => unsureSends(database).sentByHand(id),
+  replies: { get: id => kvOn(database).get(`outreach.reply.${id}`), set: (id, message) => kvOn(database).set(`outreach.reply.${id}`, message) },
 });
 
 // Whether mail from a person answers the email written to them: it came on or after the day that email
@@ -174,14 +179,19 @@ const answers =
     return /^\s*(re|aw)\s*:/i.test(m.subject) && !!bare(p.subject) && bare(m.subject) === bare(p.subject);
   };
 
-// Searches the connected mailbox, read only, for replies from each person written to. Replies to another
-// address (the owner's school mail) are found only when he forwards them there; otherwise he marks them.
+// Searches the connected mailbox, read only, for replies from each person written to (or with `only`, that
+// person): mail from their address, and whatever others wrote in the thread the app sent the email in, since
+// people answer from another address too. Replies to another address (the owner's school mail) are found only when he forwards them there; otherwise he marks them.
 // A person the owner moved on meanwhile (closed, say) stays where the owner put them.
-export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: MailCheck = mailbox()): Promise<{ checked: number; replied: number }> {
+export async function syncOutreachMail(
+  store: OutreachStore = leadsStore,
+  mail: MailCheck = mailbox(),
+  only?: Person,
+): Promise<{ checked: number; replied: number }> {
   if (!mail.connected()) return { checked: 0, replied: 0 };
   const tz = outreachTimeZone();
   const people = store.people();
-  const open = people.filter(p => OPEN.has(p.stage));
+  const open = people.filter(p => OPEN.has(p.stage) && (!only || p.email === only.email));
   // Each person answered on their own: two outreach records to one address are not both replied to. A
   // message answers one record: the one whose thread it is in, else the one sent last before it.
   const wrote = new Set<number>();
@@ -192,7 +202,9 @@ export async function syncOutreachMail(store: OutreachStore = leadsStore, mail: 
   const searched = new Map<string, Awaited<ReturnType<MailCheck["search"]>>>();
   for (const p of open) {
     const box = searched.get(p.email) ?? (await mail.search(`from:${p.email} newer_than:30d`, 100));
-    searched.set(p.email, box);
+    const thread = mail.sent(p.id)?.threadId;
+    const inThread = thread && mail.thread ? await mail.thread(thread) : [];
+    searched.set(p.email, [...box, ...inThread.filter(m => !box.some(b => b.id === m.id))]);
   }
   // Recorded after the stages, so a stop between the two never leaves a reply counted as read and unused.
   const used: [number, string][] = [];

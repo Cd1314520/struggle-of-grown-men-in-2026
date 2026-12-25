@@ -41,6 +41,14 @@ export function copyRefusal(now: OutreachState, p: OutreachItem["person"]): stri
   return null;
 }
 
+// What Copy email copies, and whether the app then holds that email from its own sending: only the one the
+// app may send next, the draft or the follow-up due. Copying an email that went out already holds nothing.
+// Null while the follow-up is not drafted.
+export function emailToCopy(p: OutreachItem["person"], followUp: boolean): { text: string; hold: boolean } | null {
+  if (followUp) return p.followup_body?.trim() ? { text: p.followup_body, hold: true } : null;
+  return { text: `${p.subject}\n\n${p.body}`, hold: p.stage === "drafted" };
+}
+
 const age = (iso: string) => {
   const hours = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 3_600_000));
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
@@ -54,9 +62,10 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
     await api.changeOutreachPerson(p.id, body);
     void refreshAll();
   };
-  const text = followUp && p.followup_body ? p.followup_body : `Subject: ${p.subject}\n\n${p.body}`;
+  const email = emailToCopy(p, followUp);
   // The page may have been opened before the app claimed this email: ask the app first.
   const copyEmail = async () => {
+    if (!email) return;
     let why: string | null;
     try {
       why = copyRefusal(await api.outreach(), p);
@@ -71,13 +80,14 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
     // The app holds the email from its own sending while the owner sends it by hand; it refuses when it
     // claimed the email, or sent it, since the check above (it checks the stage the page shows), and the
     // page then shows its error and refreshes.
-    try {
-      await api.changeOutreachPerson(p.id, { hold: true, from: p.stage });
-    } catch {
-      void refreshAll();
-      return;
-    }
-    await copy(followUp && p.followup_body ? p.followup_body : `${p.subject}\n\n${p.body}`, "Email");
+    if (email.hold)
+      try {
+        await api.changeOutreachPerson(p.id, { hold: true, from: p.stage });
+      } catch {
+        void refreshAll();
+        return;
+      }
+    await copy(email.text, "Email");
   };
   return (
     <div className="space-y-3 pb-4">
@@ -120,12 +130,12 @@ export function Panel({ item, followUp }: { item: OutreachItem; followUp: boolea
           <Button size="sm" icon={<Copy />} onClick={() => void copy(p.email, "Address")}>
             Copy address
           </Button>
-          <Button size="sm" icon={<Copy />} disabled={!!item.unsure} onClick={() => void copyEmail()}>
+          <Button size="sm" icon={<Copy />} disabled={!!item.unsure || !email} onClick={() => void copyEmail()}>
             Copy email
           </Button>
         </div>
         <pre className="rounded-md border border-border bg-subtle p-3 font-sans text-sm whitespace-pre-wrap text-fg">
-          {followUp && !p.followup_body ? "The follow-up is drafted once a day; it will appear here." : text}
+          {!email ? "The follow-up is drafted once a day; it will appear here." : followUp ? email.text : `Subject: ${email.text}`}
         </pre>
       </div>
       <div className="flex flex-wrap items-center gap-2">

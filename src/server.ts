@@ -48,6 +48,7 @@ import { isExample, PLACEHOLDER, profileProblems, seedProfile } from "./profile"
 import { answerGate, getOpenGate, listQuestionGroups, readCheckpoint, resolveAmbiguous, respond } from "./questions";
 import { Scheduler } from "./scheduler";
 import { digestStatus, sendQuestionDigest } from "./digest";
+import { loadEmployers } from "./employers";
 import { errorMessage } from "./errors";
 import { fillPhase, isAmbiguous, recoveryMode } from "./fill-state";
 import { RETRYABLE, to, wasSent, type Status } from "./status";
@@ -82,6 +83,8 @@ process.on("unhandledRejection", survive("unhandled rejection"));
 process.on("uncaughtException", survive("uncaught exception"));
 
 const PROFILE_FILES = ["targets.md", "rubric.yml", MAIN, "resume-notes.md", "answers.md", "personal.yml", "companies.yml", "employers.yml", "referral.yml"];
+// Files that must parse before they are saved.
+const PROFILE_CHECKS: Record<string, (text: string) => unknown> = { "companies.yml": loadCompanies, "employers.yml": loadEmployers };
 const safeThresholds = () => {
   try {
     return thresholds();
@@ -127,11 +130,18 @@ function resumeDiff(job: Job) {
   return out.stdout.toString().split("\n").slice(4).join("\n");
 }
 
+const countBoards = () => {
+  try {
+    return loadCompanies().length;
+  } catch {
+    return 0; // a broken file: the scans and the setup page say what is wrong with it
+  }
+};
 let companies: { stamp: string; count: number } | null = null;
 function boardCount() {
   const file = statSync(profilePath("companies.yml"), { throwIfNoEntry: false });
   const stamp = file ? `${file.mtimeMs}:${file.size}` : "";
-  if (companies?.stamp !== stamp) companies = { stamp, count: loadCompanies().length };
+  if (companies?.stamp !== stamp) companies = { stamp, count: countBoards() };
   return companies.count + feedNames().length;
 }
 
@@ -832,7 +842,13 @@ export function createHandler(scheduler: Scheduler) {
       if (!PROFILE_FILES.includes(name)) return fail("unknown profile file", 404);
       const file = profilePath(name);
       if (req.method === "PUT") {
-        writeFileSync(file, await req.text());
+        const text = await req.text();
+        try {
+          PROFILE_CHECKS[name]?.(text);
+        } catch (err) {
+          return fail(`Not saved: ${errorMessage(err)}`);
+        }
+        writeFileSync(file, text);
         logEvent("user", `edited profile/${name}`);
         scheduler.pump();
         return json({ ok: true });

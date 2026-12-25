@@ -1,10 +1,10 @@
 // Public job-board feeds. No browser: these are the public endpoints the boards' own career pages
 // call, mostly JSON. iCIMS, JazzHR, Avature, Radancy and older Taleo sections are read from their
 // public sitemap or listing pages, Paycor and SuccessFactors from their Atom and RSS feeds.
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
-import { config, PROFILE } from "./config";
+import { config, PROFILE, profileYaml } from "./config";
 
 export const ATS = [
   "greenhouse",
@@ -54,12 +54,20 @@ export interface Posting {
 
 const companiesPath = join(PROFILE, "companies.yml");
 
-export function loadCompanies(): Company[] {
-  try {
-    return (YAML.parse(readFileSync(companiesPath, "utf8")) as { companies?: Company[] } | null)?.companies ?? [];
-  } catch {
-    return [];
-  }
+// A broken file throws rather than reading as no boards, which addCompany would then write over it. `text`
+// checks a new version of the file.
+export function loadCompanies(text?: string): Company[] {
+  const broken = (what: string) => new Error(`profile/companies.yml is broken: ${what}`);
+  const parsed = profileYaml("companies.yml", text) ?? {};
+  if (typeof parsed !== "object" || Array.isArray(parsed)) throw broken('it must hold a "companies:" list');
+  const other = Object.keys(parsed).find(k => k !== "companies");
+  if (other !== undefined) throw broken(`"${other}" is not a part of it; boards go under "companies:"`);
+  const list = (parsed as { companies?: unknown }).companies ?? [];
+  if (!Array.isArray(list)) throw broken('"companies" must be a list');
+  for (const [i, c] of (list as (Partial<Record<keyof Company, unknown>> | null)[]).entries())
+    if (typeof c?.name !== "string" || typeof c.slug !== "string" || typeof c.ats !== "string" || !isAts(c.ats))
+      throw broken(`board ${i + 1} (${JSON.stringify(c)}) needs a name, a slug and a known ats, as text`);
+  return list as Company[];
 }
 
 // Campus and early-career boards (a Workday `Campus` site, a `universityrecruiting` Greenhouse board)
@@ -966,7 +974,13 @@ const sameBoard = (a: Company) => (b: Company) => a.ats === b.ats && a.slug.toLo
 // nothing is left alone. Returns the board when it was added.
 export async function watchBoardOf(url: string, name: string): Promise<Company | null> {
   const company = boardOf(url, name);
-  if (!company || loadCompanies().some(sameBoard(company))) return null;
+  if (!company) return null;
+  try {
+    if (loadCompanies().some(sameBoard(company))) return null;
+  } catch {
+    // A broken companies.yml takes no board; every scan says what is wrong with it.
+    return null;
+  }
   const postings = await fetchCompany(company).catch(() => []);
   return postings.length && addCompany(company) ? company : null;
 }

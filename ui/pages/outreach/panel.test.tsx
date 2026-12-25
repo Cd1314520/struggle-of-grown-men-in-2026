@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { OutreachItem, OutreachState } from "../../../src/api-types";
 import type { Lead, Person } from "../../../src/leads";
-import { copyRefusal, Panel } from "./index";
+import { copyRefusal, emailToCopy, Panel } from "./index";
 
 const person = {
   id: 1,
@@ -53,6 +53,19 @@ describe("an Early outreach email on the page", () => {
     expect(sending).toContain("The app is sending this email");
     expect(sending).not.toContain("may have gone out already");
     expect(renderToStaticMarkup(<Panel item={{ person, lead, unsure: at }} followUp={false} />)).toContain("may have gone out already");
+  });
+
+  it("cannot be copied as a follow-up before the follow-up is drafted", () => {
+    const sent = { ...person, stage: "sent", followup_body: null } as Person;
+    expect(buttons({ person: sent, lead }, true)).toMatchObject({ "Copy email": false });
+    expect(emailToCopy(sent, true)).toBeNull();
+    expect(emailToCopy({ ...sent, followup_body: "Following up" }, true)).toEqual({ text: "Following up", hold: true });
+  });
+
+  it("is held from the app's sending only when it is the one the app may send next", () => {
+    expect(emailToCopy(person, false)).toEqual({ text: "Summer 2027 internship\n\nHi Sam", hold: true });
+    // A sent email whose follow-up is not due: copying it says nothing about the follow-up.
+    for (const stage of ["sent", "followed_up", "replied", "closed"] as const) expect(emailToCopy({ ...person, stage }, false)?.hold).toBe(false);
   });
 
   it("is not copied from a page opened before the app claimed it", () => {

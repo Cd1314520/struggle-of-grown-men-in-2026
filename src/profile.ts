@@ -2,6 +2,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join } from "node:path";
 import { PROFILE, readProfile, ROOT, STOCK_MAIN } from "./config";
 import { logEvent } from "./db";
+import { employersProblem } from "./employers";
 import { errorMessage } from "./errors";
 import { loadRubric } from "./rubric";
 
@@ -20,7 +21,8 @@ export function seedProfile(dir = PROFILE, from = EXAMPLES): string[] {
 }
 export const isExample = (name: string) => existsSync(join(EXAMPLES, name)) && readProfile(name) === readFileSync(join(EXAMPLES, name), "utf8");
 let lastRubricError: string | null = null;
-export function profileProblems(files = ["targets.md", "resume", "rubric.yml", "personal.yml", "answers.md"]) {
+let lastEmployersError: string | null = null;
+export function profileProblems(files = ["targets.md", "resume", "rubric.yml", "personal.yml", "answers.md", "employers.yml"]) {
   return files.filter(f => {
     if (f === "resume") return !existsSync(STOCK_MAIN) || readFileSync(STOCK_MAIN, "utf8").includes(PLACEHOLDER);
     if (f === "rubric.yml") {
@@ -34,6 +36,13 @@ export function profileProblems(files = ["targets.md", "resume", "rubric.yml", "
         lastRubricError = message;
         return true;
       }
+    }
+    // Optional, so only a broken one is a problem.
+    if (f === "employers.yml") {
+      const message = employersProblem();
+      if (message && message !== lastEmployersError) logEvent("error", message);
+      lastEmployersError = message;
+      return message !== null;
     }
     const text = readProfile(f);
     return !text.trim() || text.includes(PLACEHOLDER);

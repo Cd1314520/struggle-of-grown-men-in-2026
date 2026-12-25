@@ -340,8 +340,9 @@ const TITLE_TAGS = /[([][^)\]]*\b(remote|hybrid|onsite|on-site|usa?|united state
 export { companyKey };
 // The term a title names ("Summer 2027", "Fall '27"). It is left out of the title's words and compared
 // on its own: two titles naming different terms are different openings, such as an internship and the
-// co-op after it.
-const TERM = /\b(spring|summer|fall|autumn|winter)\b[\s,'’-]*(?:20)?(\d{2})\b/gi;
+// co-op after it. Two digits that count weeks, months or hours ("Summer 12 Weeks", "Summer 10-12 week") are no year.
+const TERM =
+  /\b(spring|summer|fall|autumn|winter)\b[\s,'’-]*(?:20(?=\d{2}\b)|(?!(?:\d{2}|[01]\d\s*(?:[-–/]|to)\s*\d{1,2})\s*\+?\s*-?\s*(?:weeks?|wks?|months?|mos|days?|hours?|hrs?)\b))(\d{2})\b/gi;
 export function termOf(title: string): string | null {
   const m = new RegExp(TERM.source, "i").exec(title);
   return m ? `${(m[1] ?? "").toLowerCase().replace("autumn", "fall")} ${m[2]}` : null;
@@ -425,6 +426,11 @@ export const titleMemoStats = () => ({ size: titleMemo.size, misses: titleMemoMi
 export const clearTitleMemo = () => {
   titleMemo.clear();
 };
+
+// Whether two posting texts are one posting's, by the bar findTwin holds close titles to; null when either
+// is too short to tell.
+export const sameText = (a: string | null | undefined, b: string | null | undefined): boolean | null =>
+  (a ?? "").length <= 400 || (b ?? "").length <= 400 ? null : similarAtLeast(shingles(a ?? ""), shingles(b ?? ""), 0.6);
 
 const prepared = new WeakMap<Twinnable, Prepared>();
 function prepare(j: Twinnable): Prepared {

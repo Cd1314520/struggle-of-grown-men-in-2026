@@ -36,6 +36,23 @@ describe("where a listing is", () => {
       expect(placeOf(loc)).toBe("abroad");
     expect(placeOf("Remote")).toBe("unknown");
   });
+  it("takes a state code for the country only after that country's own cities", () => {
+    for (const loc of ["Dublin, CA", "Dublin, CA 94568", "Ontario, CA", "Ontario, CA 91761", "Warsaw, IN", "Geneva, IL"]) expect(placeOf(loc)).toBe("us");
+    for (const loc of [
+      "Kitchener, Ontario, CA",
+      "Toronto, Ontario, CA",
+      "Toronto, ON, CA",
+      "London, CA",
+      "Vancouver, British Columbia, CA",
+      "Bengaluru, Karnataka, IN",
+      "Munich, DE",
+      "Ontario, Canada",
+      "Ontario",
+      "Dublin, IE",
+      "Dublin",
+    ])
+      expect(placeOf(loc)).toBe("abroad");
+  });
   it("does not guess", () => {
     for (const loc of [null, "", "Remote", "Hybrid", "Springfield"]) expect(placeOf(loc)).toBe("unknown");
   });

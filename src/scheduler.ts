@@ -48,6 +48,7 @@ import { needsJudgment, parsePracticeAssessment } from "./practice";
 import { prep } from "./prep";
 import { hitLimit, providerOf, withFallback } from "./providers";
 import { nextToPrep } from "./priority";
+import { employersProblem } from "./employers";
 import { profileProblems } from "./profile";
 import { bankDue, fileKeptAnswers } from "./answer-bank";
 import { writePrepNote } from "./interview";
@@ -249,11 +250,13 @@ export function retryPassingHandoffs() {
 // Jobs a fill worker could be started for, in the order they should be tried: verification of an
 // ambiguous submit first, then draft recovery, then jobs with a saved draft, then the most recently
 // opened posting, as prep takes them: applying in its first hours matters most.
-function fillQueue(): FillCandidate[] {
+export function fillQueue(): FillCandidate[] {
   const rank = (c: FillCandidate) => (c.verify ? 4 : 0) + (c.recovering ? 2 : 0) + (applicationStarted(c.job) ? 1 : 0);
+  // Which employers are held back is not known while employers.yml is broken: auto-approvals wait for it.
+  const paused = config.targets.holdBack && employersProblem() !== null;
   return jobsInStatuses(["approved", "needs_manual"])
     .map(job => ({ job, verify: isVerifying(job.id), recovering: isRecovering(job.id) }))
-    .filter(c => c.job.status === "approved" || c.verify)
+    .filter(c => c.verify || (c.job.status === "approved" && !(paused && c.job.approved_by === "auto")))
     .sort((a, b) => rank(b) - rank(a) || openedAt(b.job) - openedAt(a.job) || a.job.id - b.job.id);
 }
 
@@ -262,6 +265,8 @@ function fillQueue(): FillCandidate[] {
 // lacks a judgment the rules now ask for goes back to prep to get it; any other that no longer
 // qualifies is held for the user. Applications already started are left to the check at fill start.
 export function reviewStandingApprovals() {
+  // They wait unstarted while the employer lists cannot be read (fillQueue), and each is checked as it starts.
+  if (employersProblem() !== null) return;
   for (const job of jobsByStatus("approved")) {
     if (job.approved_by !== "auto" || applicationStarted(job)) continue;
     const guard = checkAutoApprovedPractice(job);

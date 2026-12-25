@@ -1,9 +1,9 @@
 // Employers whose category the candidate settled by hand (profile/employers.yml). Whether an
 // organisation is agent-native shows poorly in a posting, so a listed employer overrides what an
 // assessment judges: `frontier` ones are never spent on practice, `practice` ones always may be.
-import YAML from "yaml";
 import { companyKey, employerAssessments, type Job } from "./db";
-import { config, readProfile } from "./config";
+import { config, profileYaml } from "./config";
+import { errorMessage } from "./errors";
 import { parsePracticeAssessment, targetsKey, type Listed, type PracticeAssessment } from "./practice";
 
 interface EmployerLists {
@@ -11,15 +11,35 @@ interface EmployerLists {
   practice: string[];
 }
 
-const names = (v: unknown) => (Array.isArray(v) ? v.filter((n): n is string => typeof n === "string" && !!n.trim()) : []);
+const broken = (what: string) => new Error(`profile/employers.yml is broken: ${what}`);
+function names(lists: Record<string, unknown>, key: keyof EmployerLists): string[] {
+  const list = lists[key] ?? [];
+  if (!Array.isArray(list)) throw broken(`"${key}" must be a list of employer names`);
+  return list.flatMap((n: unknown) => {
+    if (n === null) return [];
+    if (typeof n !== "string") throw broken(`"${key}" holds ${JSON.stringify(n)}, which is not text; put the name in quotes`);
+    return n.trim() ? [n] : [];
+  });
+}
 
-// Read on every call, like rubric.yml: edits take effect on the next job.
-export function loadEmployers(): EmployerLists {
+// Read on every call, like rubric.yml: edits take effect on the next job. A broken file throws rather than
+// reading as empty lists, which would release every employer held back. `text` checks a new version of it.
+export function loadEmployers(text?: string): EmployerLists {
+  const parsed = profileYaml("employers.yml", text) ?? {};
+  if (typeof parsed !== "object" || Array.isArray(parsed)) throw broken('it must hold "frontier:" and "practice:" lists');
+  const lists = parsed as Record<string, unknown>;
+  const other = Object.keys(lists).find(k => k !== "frontier" && k !== "practice");
+  if (other !== undefined) throw broken(`"${other}" is not one of its lists (frontier, practice)`);
+  return { frontier: names(lists, "frontier"), practice: names(lists, "practice") };
+}
+// What is wrong with employers.yml, or null. While something is, no job is assessed and no auto-approved
+// application starts (profileProblems, the scheduler): nobody can say which employers are held back.
+export function employersProblem(): string | null {
   try {
-    const parsed = YAML.parse(readProfile("employers.yml")) as Record<string, unknown> | null;
-    return { frontier: names(parsed?.["frontier"]), practice: names(parsed?.["practice"]) };
-  } catch {
-    return { frontier: [], practice: [] };
+    loadEmployers();
+    return null;
+  } catch (err) {
+    return errorMessage(err);
   }
 }
 

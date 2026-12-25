@@ -23,6 +23,10 @@ const SENIOR = /\b(senior|sr|staff|principal|lead|manager|director|head of|vice 
 // when the internship word follows it, with no comma between: "Intern Program Manager" and "Manager,
 // Internship Program" manage the internships.
 const MANAGER_INTERN = /\bmanager\b[^,]*\b(interns?|internship|co-?op)\b/i;
+// Likewise these name the group or the work in an internship's title, wherever the internship word stands:
+// "Member of Technical Staff, Intern", "Chief of Staff Intern", "Lead Generation Intern".
+const INTERN = /\b(interns?|internship|co-?op)\b/i;
+const GROUP_WORDS = /\b(technical staff|chief of staff|lead gen(eration)?)\b/gi;
 const SENIOR_INTERN = new RegExp(SENIOR.source.replace("|manager", ""), "i");
 
 // The month (1-12) each season's term is over by. A winter co-op runs January to April.
@@ -113,7 +117,8 @@ export function screenOut(title: string, location: string | null | undefined, ur
   if (wanted && !wanted.test(title)) return "the title does not match screen.titles";
   const term = termOut(title, today);
   if (term) return term;
-  const senior = (MANAGER_INTERN.test(title) ? SENIOR_INTERN : SENIOR).exec(title);
+  const level = INTERN.test(title) ? title.replace(GROUP_WORDS, " ") : title;
+  const senior = (MANAGER_INTERN.test(title) ? SENIOR_INTERN : SENIOR).exec(level);
   if (senior) return `senior-level title ("${senior[0]}")`;
   return screenPosting(location, description);
 }

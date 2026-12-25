@@ -2,7 +2,8 @@
 // call, so the scheduler spreads them out, and only on weekdays from 8 AM to 6 PM in the owner's time zone.
 // A first email goes to an address that was found (a public page or Hunter.io) or that the owner marked
 // checked on the page, and to at most outreach.guessedPerDay guessed ones a day. A follow-up goes only to
-// someone whose first email the app sent itself, as a reply in that thread. A send whose outcome is unknown
+// someone whose first email the app sent itself, as a reply in that thread, and only once the mailbox was
+// just searched for their answer; while that search fails, none goes out. A send whose outcome is unknown
 // is marked unsure for the owner to confirm and never sent again; a refused one is not tried again. Before each send the
 // mailbox is searched for bounces of the last week's emails: a bounced address is closed, and after
 // GUESS_BOUNCE_LIMIT guessed addresses bounce within 30 days no more guesses go out, since bounces are what
@@ -21,6 +22,7 @@ import { db, kvOn, logEvent } from "./db";
 import * as gmail from "./gmail";
 import type { OutreachStore, Person } from "./leads";
 import { followUpsDue, todayList } from "./outreach-plan";
+import { mailbox, syncOutreachMail } from "./outreach-leads-api";
 import { leadsStore, outreachSettings, outreachTimeZone } from "./outreach-scout";
 import { dayIn } from "./referral-plan";
 
@@ -82,6 +84,8 @@ export interface SendDeps {
   bounced: { at(id: number): string | null; add(id: number, at: string): void };
   // Whether the mailbox holds a bounce for an address, since `since` when given (else the last week).
   findBounce(email: string, since?: Date): Promise<boolean>;
+  // Looks in the mailbox for this person's reply now, and marks them replied when it is there.
+  checkReplies(store: OutreachStore, p: Person): Promise<unknown>;
   // Runs `fn` in one database transaction: all of its writes, or none.
   atomic?<T>(fn: () => T): T;
 }
@@ -194,6 +198,7 @@ export const unsureSends = (database: Database = db, run: string = RUN) => {
             .query<{ stage: string }, [number, number, string]>("SELECT stage FROM outreach_people WHERE id = ? AND lead_id = ? AND email = ?")
             .get(p.id, p.lead_id, p.email);
           if (row?.stage !== from) return "this email changed since the page showed it; refresh the page";
+          if (from === "sent" && !p.followup_body?.trim()) return "the follow-up is not drafted yet";
           kv.set(`outreach.hand.${p.id}`, new Date(now.getTime() + HAND_HOLD_MS).toISOString());
           const copied = copiedKey(p.id, from === "sent");
           if (!kv.get(copied)) kv.set(copied, now.toISOString());
@@ -259,6 +264,7 @@ export const storedDeps = (database: Database = db, run: string = RUN): SendDeps
     held: (id, at) => (get(`outreach.hand.${id}`) ?? "") > at.toISOString(),
     bounced: { at: id => get(`outreach.bounced.${id}`), add: (id, at) => set(`outreach.bounced.${id}`, at) },
     atomic: fn => database.transaction(fn)(),
+    checkReplies: (store, p) => syncOutreachMail(store, mailbox(database), p),
     findBounce: (email, since) => findBounceWith(gmail.search, email, since),
   };
 };
@@ -273,15 +279,23 @@ export const bounceQuery = (email: string, since?: Date) => {
   return `from:(mailer-daemon OR postmaster) ${t ? `after:${Math.floor(t.getTime() / 1000) - 60}` : "newer_than:7d"} "${email}"`;
 };
 
+// A notice that an email is late and still being tried (Gmail's and Exchange's "Delay", Postfix's and
+// Sendmail's warnings): it may yet arrive, so it is no bounce. Read from how the subject starts, since a
+// bounce's subject may quote the email's own.
+const isDelayNotice = (m: { subject?: string; snippet?: string | undefined }) =>
+  /^\s*(delivery status notification \(delay\)|delivery (has been |is )?delayed|delayed mail|warning: (could not send|message still undelivered))/i.test(
+    m.subject ?? "",
+  ) || /\bwill (retry|keep trying) for\b/i.test(m.snippet ?? "");
+
 // Whether the mailbox holds a bounce of the email to `email` sent at `since`: the search's minute of slack
 // may hold an earlier email's bounce, so only one received at or after `since` counts.
 export async function findBounceWith(
-  search: (query: string, max: number) => Promise<{ receivedMs?: number }[]>,
+  search: (query: string, max: number) => Promise<{ receivedMs?: number; subject?: string; snippet?: string | undefined }[]>,
   email: string,
   since?: Date,
 ): Promise<boolean> {
   const t = validTime(since);
-  return (await search(bounceQuery(email, t), 5)).some(m => !t || m.receivedMs === undefined || m.receivedMs >= t.getTime());
+  return (await search(bounceQuery(email, t), 5)).some(m => !isDelayNotice(m) && (!t || m.receivedMs === undefined || m.receivedMs >= t.getTime()));
 }
 
 // Guessed addresses that bounced in the 30 days before now.
@@ -338,12 +352,13 @@ export function sendingHours(now: Date, timeZone: string): boolean {
 }
 
 // The next email to send: a follow-up that fell due, else the day's first draft it may send. With
-// `guesses` false (the bounce check did not finish) no guessed address the owner has not checked.
+// `guesses` false (the bounce check did not finish) no guessed address the owner has not checked; with
+// `followUps` false (the search for a reply failed) no follow-up.
 export function nextToSend(
   store: OutreachStore,
   now: Date,
   deps: Pick<SendDeps, "sent" | "refused" | "bounced" | "claims" | "held" | "unsure">,
-  { guesses: guessing = true } = {},
+  { guesses: guessing = true, followUps = true } = {},
 ): { person: Person; followUp: boolean } | null {
   const s = outreachSettings();
   const tz = outreachTimeZone();
@@ -359,7 +374,7 @@ export function nextToSend(
   const followUp = followUpsDue(people, dayIn(tz, now), s.followUpDays).find(
     p => !!p.followup_body?.trim() && deps.sent.get(p.id) && !deps.refused.has(p.id) && !claimed.has(p.id) && !unchecked(p),
   );
-  if (followUp) return { person: followUp, followUp: true };
+  if (followUp && followUps) return { person: followUp, followUp: true };
   // A first email that may have gone out (unsure) takes its place, and its guess's, on the day it was
   // claimed until the owner answers for it: confirmed sent, it counts by its sent day; not sent, it frees it.
   const today = dayIn(tz, now);
@@ -519,9 +534,24 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   // Bounces are looked for only when there is something to send.
   if (!nextToSend(store, now, deps)) return null;
   const { complete } = await checkBounces(store, now, deps);
-  if (!outreachSettings().autoSend) return null;
-  const next = nextToSend(store, now, deps, { guesses: complete });
-  if (!next) return null;
+  let next = nextToSend(store, now, deps, { guesses: complete });
+  // They may have answered since the last mail check: nobody who did gets a follow-up. Someone found to have
+  // is marked replied, and the next one due is checked in turn.
+  for (const checked = new Set<number>(); next?.followUp && !checked.has(next.person.id);) {
+    checked.add(next.person.id);
+    let followUps = true;
+    try {
+      await deps.checkReplies(store, next.person);
+    } catch (error) {
+      followUps = false;
+      logEvent(
+        "error",
+        `Outreach: could not look for a reply before a follow-up, so none goes out now: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    next = nextToSend(store, now, deps, { guesses: complete, followUps });
+  }
+  if (!next || !outreachSettings().autoSend) return null;
   const { person, followUp } = next;
   const lead = store.lead(person.lead_id);
   const who = `${person.name} at ${lead?.company ?? "?"}`;
@@ -546,7 +576,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
   }
   // Set when Gmail refused the email: nothing went out, so the next send need not wait for this one.
   let unsent = false;
-  // Set when no access token could be had: nothing went out, and it is tried again.
+  // Set when nothing went out for the mailbox's sake (GmailSendError.retry): it is tried again.
   let retry = false;
   // Set when Gmail took the email and the database could not record it: the claim stays open.
   let kept = false;
@@ -600,7 +630,7 @@ export async function sendNext(store: OutreachStore = leadsStore, now = new Date
       return what;
     }
     if (error instanceof gmail.GmailSendError && error.retry) {
-      // No access token, so the email was never handed to Gmail: not refused, and tried again on a later
+      // No access token, no answer on whose mailbox it is, or a rate limit: not refused, and tried again on a later
       // call. The claim closes as a send that ended now, so a Google that keeps failing is tried no more
       // often than one email every SEND_GAP_MS, and nothing went out to count against the day's places.
       retry = true;

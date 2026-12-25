@@ -6,6 +6,8 @@ import { loadCompanies } from "./ats";
 import { chromeBinary } from "./chrome";
 import { config, LOCAL_CONFIG, MODEL_STAGES, PROFILE } from "./config";
 import { kvGet } from "./db";
+import { employersProblem } from "./employers";
+import { errorMessage } from "./errors";
 import * as gmail from "./gmail";
 import type { ModelCatalog } from "./models";
 import { isExample, profileProblems } from "./profile";
@@ -178,33 +180,38 @@ function resume() {
 }
 
 // companies.yml runs to thousands of lines and the summary asks on every change: counted once per version of the file.
-let boards: { stamp: string; count: number } | null = null;
+let boards: { stamp: string; count: number; problem: string | null } | null = null;
 function boardCount() {
   const file = statSync(join(PROFILE, "companies.yml"), { throwIfNoEntry: false });
   const stamp = file ? `${file.mtimeMs}:${file.size}` : "";
   if (boards?.stamp !== stamp) {
-    let count = 0;
     try {
-      count = loadCompanies().length;
-    } catch {
-      // an unreadable file shows as no boards
+      boards = { stamp, count: loadCompanies().length, problem: null };
+    } catch (err) {
+      boards = { stamp, count: 0, problem: errorMessage(err) };
     }
-    boards = { stamp, count };
   }
-  return boards.count;
+  return boards;
 }
 
 function profile() {
   const problems = profileProblems(["targets.md", "rubric.yml", "personal.yml", "answers.md"]);
   const file = (name: string) => check(name, name, !problems.includes(name), problems.includes(name) ? "Missing, empty, or still has placeholders" : null);
-  const watched = boardCount();
+  const { count: watched, problem } = boardCount();
+  const employers = employersProblem();
   return step("profile", [
     file("targets.md"),
     file("rubric.yml"),
     file("personal.yml"),
     file("answers.md"),
-    check("companies.yml", "companies.yml", watched > 0, watched ? `${watched} boards watched` : "No boards yet: discovery adds some", false),
-    check("employers.yml", "employers.yml", !isExample("employers.yml"), isExample("employers.yml") ? "Still the example" : null, false),
+    check("companies.yml", "companies.yml", watched > 0, problem ?? (watched ? `${watched} boards watched` : "No boards yet: discovery adds some"), false),
+    check(
+      "employers.yml",
+      "employers.yml",
+      !employers && !isExample("employers.yml"),
+      employers ?? (isExample("employers.yml") ? "Still the example" : null),
+      false,
+    ),
   ]);
 }
 
