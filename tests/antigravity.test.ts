@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyCatalog, denyRules, parseAgyModels, runAntigravity, stepOfTool } from "../src/antigravity";
 import { lastEventId, workerEvents } from "../src/db";
@@ -83,16 +83,23 @@ describe("an agy worker", () => {
     expect(mcp?.mcpServers["browser"]).toBeUndefined();
   });
 
-  it("denies writing files to a worker given no file-writing tool, and commands too without bash", async () => {
+  it("denies commands to every worker without bash, and writing files to one given no file-writing tool", async () => {
     expect(denyRules([])).toEqual(["write_file(*)", "command(*)"]);
     expect(denyRules(["read", "web_search"])).toEqual(["write_file(*)", "command(*)"]);
     expect(denyRules(["read", "bash"])).toEqual(["write_file(*)"]);
-    expect(denyRules(["read", "write"])).toEqual([]);
+    // What fill, track, questionnaire, prep, locate and discover are given: they write files, but run nothing,
+    // and cannot write the agy hooks or MCP servers that would run something for them.
+    const writer = ["write_file(.agents/)", `write_file(${join(homedir(), ".gemini").replaceAll("\\", "/")}/)`, "command(*)"];
+    expect(denyRules(["read", "write"])).toEqual(writer);
+    expect(denyRules(["read", "write", "edit"])).toEqual(writer);
+    expect(denyRules(["read", "write", "web_search"])).toEqual(writer);
     expect(denyRules(["read", "write", "edit", "bash"])).toEqual([]);
     await run({ tool: "report_result", args: {} }, { tools: report, builtins: [] }).done;
     const settings = JSON.parse(flag(given().argv, "--settings") ?? "{}") as { permissions?: { deny?: string[] } };
     expect(settings.permissions?.deny).toEqual(["write_file(*)", "command(*)"]);
     await run({ tool: "report_result", args: {} }, { tools: report, builtins: ["read", "write"] }).done;
+    expect(JSON.parse(flag(given().argv, "--settings") ?? "{}")).toEqual({ permissions: { deny: writer } });
+    await run({ tool: "report_result", args: {} }, { tools: report, builtins: ["read", "write", "edit", "bash"] }).done;
     expect(given().argv).not.toContain("--settings");
   });
 

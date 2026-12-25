@@ -338,7 +338,7 @@ export async function watchSubmitNetwork(slot: number, tabId: string): Promise<S
     }
   };
   return {
-    posts: () => [...records.values()].slice(-20),
+    posts: () => [...records.values()],
     close: () => {
       closed = true;
       try {

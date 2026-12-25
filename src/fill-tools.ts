@@ -240,16 +240,22 @@ const SUBMIT_DOM_INSPECT = String.raw`(() => {
   };
 })()`;
 
-function definiteSubmitRejection(posts: SubmitPostRecord[]): string | null {
-  if (!posts.length) return null;
-  const succeeded = posts.some(p => p.status !== null && p.status >= 200 && p.status < 300 && !p.bodyError);
-  if (succeeded || posts.some(p => p.status !== null && p.status >= 500)) return null;
-  // A request that failed in the network (reset, timeout) with no response may still have reached the site: unknown, not refused.
-  if (posts.some(p => p.status === null && p.errorText !== null)) return null;
-  const failed = posts.find(p => (p.status !== null && p.status >= 400) || p.bodyError !== null);
-  if (!failed) return null;
-  const why = failed.status !== null ? `HTTP ${failed.status}` : (failed.errorText ?? "network error");
-  return `${failed.method} ${failed.url} returned ${why}${failed.bodyError ? `: ${failed.bodyError}` : ""}`;
+// The refused request to show the worker, when every request seen since the approved click was refused. Only a
+// hint: nothing tells the submit from another request of the page, and an embedded form's or a popup's
+// requests are not seen, so it never clears the submit marker by itself.
+function observedRejection(posts: SubmitPostRecord[]): string | null {
+  // A request with no response yet, or that failed in the network (reset, timeout), may still have reached the site.
+  const refused = (p: SubmitPostRecord) => p.status !== null && p.status < 500 && (p.status >= 400 || p.bodyError !== null);
+  const [first] = posts;
+  if (!first || !posts.every(refused)) return null;
+  return `${first.method} ${first.url} returned HTTP ${first.status}${first.bodyError ? `: ${first.bodyError}` : ""}`;
+}
+
+// The site's own words that the application was not sent, or null when they do not settle it: a request
+// still unanswered may be the submit going through, and a quoted request is what the network log says, not the site.
+function siteRefusal(said: string | undefined, posts: SubmitPostRecord[]): string | null {
+  if (!said || said.length < 5) return null;
+  return posts.some(p => p.status === null || said.includes(p.url)) ? null : said;
 }
 
 export { redactTokens } from "./errors";
@@ -358,13 +364,13 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
     },
     inspect_submit: {
       description:
-        "Inspect what happened after clicking Submit: returns every non-GET network request recorded since confirm_submit (sanitized URL, HTTP status, scrubbed error), plus visible validation errors, obscured submit buttons (e.g. cookie banners), and CAPTCHA frames on the page.",
+        "Inspect what happened after clicking Submit: returns the non-GET network requests the assigned tab's own page made since confirm_submit (sanitized URL, HTTP status, scrubbed error; requests of an embedded form or a popup are not seen), plus visible validation errors, obscured submit buttons (e.g. cookie banners), and CAPTCHA frames on the page.",
       parameters: schema({ tab_id: S.str("Exact CDP tab id from application_tabs") }),
       handler: async args => {
         const tabId = arg.str(args, "tab_id");
         if (!jobBrowser.ownsTarget(tabId)) return "ERROR: tab is outside this application's browser scope.";
         const posts = session.submitWatch?.posts() ?? [];
-        const rejection = definiteSubmitRejection(posts);
+        const rejection = observedRejection(posts);
         let dom: unknown = null;
         let domError: string | null = null;
         try {
@@ -381,7 +387,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           {
             post_count: posts.length,
             observed_submit_rejection: rejection,
-            submit_posts: posts,
+            submit_posts: posts.slice(-20),
             dom,
             ...(domError ? { dom_error: domError } : {}),
           },
@@ -541,7 +547,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
           cause: causeParam,
           reason: S.str("Blocking evidence and what the candidate needs to do"),
           not_submitted: S.str(
-            "Only after final submit was authorized, and only when the site itself showed that the application was not sent: its message verbatim (a validation error, an error toast, a failed challenge with the form back). Leave out when you cannot tell.",
+            "Only after final submit was authorized, and only when the site itself showed that the application was not sent: its message verbatim (a validation error, an error toast, a failed challenge with the form back). An HTTP status or a request from inspect_submit is not the site's message. Leave out when you cannot tell.",
           ),
           ...navigationFields,
         },
@@ -552,9 +558,7 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
         if (cause === "no_form" && !isSubmitting(job.id)) {
           return "ERROR: do not park no_form for the candidate. If the posting is closed/404/gone, call report_result with outcome 'closed'; if it is live with no online form (email/mail only), call report_result with outcome 'failed' and cause 'no_form'.";
         }
-        const explicitRefusal = arg.optStr(args, "not_submitted")?.trim();
-        const observedRejection = !explicitRefusal && !isVerification ? definiteSubmitRejection(session.submitWatch?.posts() ?? []) : null;
-        const refusal = explicitRefusal && explicitRefusal.length >= 5 ? explicitRefusal : observedRejection;
+        const refusal = siteRefusal(arg.optStr(args, "not_submitted")?.trim(), session.submitWatch?.posts() ?? []);
         if (refusal && !isVerification && ownsFill(rt, session) && refuseSubmit(job.id))
           logEvent("auto", `The site refused the submission, so this stop can be retried: ${redactSecrets(refusal)}`, job.id, "fill");
         let checkpoint = session.checkpoint;

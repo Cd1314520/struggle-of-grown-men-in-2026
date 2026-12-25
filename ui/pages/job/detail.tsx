@@ -178,7 +178,6 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
   const [view, open] = useState<View>("decision");
   const { decision, dialogs, openRedo } = useDecision(job, kind, actions);
   const decisionActive = !(decision?.placement === "card" && view !== "decision");
-  useDecisionKeys(decision, actions.busy, decisionActive);
   useHotkeys(
     VIEWS.map(({ value }, i) => ({
       key: String(i + 1),
@@ -198,6 +197,8 @@ function Body({ job, kind, layout, onActed }: { job: Job; kind: DecisionKind | n
       clearTimeout(t);
     };
   }, [settling]);
+  // A second key press meant for the job just acted on must not decide this one, as with the mouse below.
+  useDecisionKeys(decision, actions.busy, decisionActive && !settling);
 
   const panel = layout === "panel";
   const pad = "px-4 sm:px-6";

@@ -1,5 +1,5 @@
 import { ArrowRight, CheckCheck, CircleAlert, PanelRight } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { QuestionGroup } from "../../../src/questions";
 import { COLUMN, ListDetail, NoMatch, useRecordHistory } from "../../components/list";
@@ -10,7 +10,7 @@ import { useHotkeys } from "../../lib/hotkeys";
 import { TABLET, useMedia, WIDE } from "../../lib/media";
 import { navigate, useRoute } from "../../lib/router";
 import { FocusPane, type Answer } from "./focus";
-import { byAsked, choices, drafts, elsewhere, isQuestion, matches, nextAfter } from "./model";
+import { byAsked, choices, drafts, elsewhere, isQuestion, matches, nextAfter, shownIndex } from "./model";
 import { Queue } from "./queue";
 
 const HOLD_MS = 600;
@@ -73,16 +73,20 @@ export function QuestionsPage() {
   const searchBox = useRef<HTMLInputElement>(null);
   const shown = useMemo(() => (search.trim() ? groups.filter(g => matches(g, search)) : groups), [groups, search]);
 
-  const found = routeKey ? shown.findIndex(g => g.key === routeKey) : -1;
-  const [lastIndex, setLastIndex] = useState(0);
-  if (found >= 0 && found !== lastIndex) setLastIndex(found);
-  const index = found >= 0 ? found : Math.max(0, Math.min(lastIndex, shown.length - 1));
+  const [last, setLast] = useState<{ key: string | null; index: number }>({ key: null, index: 0 });
+  const index = shownIndex(shown, routeKey, last);
   const current = shown[index];
+  if (current && (current.key !== last.key || index !== last.index)) setLast({ key: current.key, index });
 
   const [sending, setSending] = useState<Answer["via"] | null>(null);
   const [focusNext, setFocusNext] = useState<string | null>(null);
   const [saves, setSaves] = useState(0);
   const holdUntil = useRef(0);
+  const unasked = current && current.key !== routeKey ? current.key : null;
+  useEffect(() => {
+    // A question that came up by itself, because the one before it closed, takes no answer at first.
+    if (unasked) holdUntil.current = Date.now() + HOLD_MS;
+  }, [unasked]);
   const { onListClick, close } = useRecordHistory({ isOpen: !!routeKey, closable: !wide, list: () => "questions", rows: "a[data-question]" });
 
   const move = (by: 1 | -1) => {

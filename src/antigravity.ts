@@ -8,6 +8,7 @@
 // removed after. Workers that share a directory (data/work) therefore start there one at a time.
 // The prompt goes in on stdin, since a fill prompt is longer than a Windows command line may be.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { browserServer, serveHostTools, stepOf } from "./claude";
 import { config, PROMPTS } from "./config";
@@ -112,12 +113,14 @@ export function stepOfTool(name: string, params: Record<string, unknown> = {}): 
 
 // agy has no flag that hands a worker only some tools, and --dangerously-skip-permissions approves
 // them all, but its deny rules hold in every mode. They come per run through --settings, never
-// saved. A worker given no tool that writes files may not write them, and one given neither those
-// nor bash may not run commands either, since a command can write files too.
+// saved. A worker given no tool that writes files may not write them, and only one given bash may run
+// commands: the others read postings, employer pages and mail, which could plant one. Nor may those
+// write agy's own configuration, where a hook or an MCP server names a command that agy then runs.
 export function denyRules(builtins: Builtin[]): string[] {
   const writes = builtins.some(b => b === "write" || b === "edit");
-  if (writes) return [];
-  return builtins.includes("bash") ? ["write_file(*)"] : ["write_file(*)", "command(*)"];
+  if (builtins.includes("bash")) return writes ? [] : ["write_file(*)"];
+  const files = writes ? ["write_file(.agents/)", `write_file(${join(homedir(), ".gemini").replaceAll("\\", "/")}/)`] : ["write_file(*)"];
+  return [...files, "command(*)"];
 }
 
 // Workers that share a working directory take turns there, since the MCP config is one file in it.

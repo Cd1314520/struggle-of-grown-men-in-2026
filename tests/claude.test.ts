@@ -2,7 +2,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runClaude, stepOf } from "../src/claude";
+import { allowRules, runClaude, stepOf } from "../src/claude";
+import { DATA } from "../src/config";
 import { isCapacityError } from "../src/errors";
 import { durationMs, harnessOf, S, schema, type HostTool, type WorkerOptions } from "../src/worker";
 
@@ -60,13 +61,28 @@ describe("a Claude Code worker", () => {
     expect(flag(args, "--model")).toBe("sonnet");
     expect(flag(args, "--tools")).toBe("Read,Glob");
     expect(flag(args, "--setting-sources")).toBe("");
-    expect(flag(args, "--permission-mode")).toBe("bypassPermissions");
+    expect(flag(args, "--permission-mode")).toBe("dontAsk");
+    expect(JSON.parse(flag(args, "--settings") ?? "{}")).toEqual({ permissions: { allow: ["mcp__host"] } });
     expect(args).toContain("--strict-mcp-config");
     expect(args).not.toContain("--disallowedTools");
     const servers = (JSON.parse(flag(args, "--mcp-config") ?? "{}") as { mcpServers: Record<string, { type: string; args?: string[] }> }).mcpServers;
     expect(Object.keys(servers)).toEqual(["host"]);
     expect(flag(args, "--append-system-prompt")).toContain("mcp__host__report_result");
     expect(args).not.toContain("--effort");
+  });
+
+  it("lets a worker touch only the files its job needs, and nothing outside its folder but the browser's snapshots", () => {
+    const shots = `Read(//${join(DATA, "screenshots")
+      .replaceAll("\\", "/")
+      .replace(/^([A-Za-z]):/, (_, drive: string) => drive.toLowerCase())
+      .replace(/^\//, "")}/**)`;
+    expect(allowRules({ builtins: ["read", "write"], browser: true })).toEqual(["mcp__host", "mcp__browser", shots, "Edit(./**)"]); // fill, questionnaire
+    expect(allowRules({ builtins: ["read", "write", "edit"] })).toEqual(["mcp__host", "Edit(./**)"]); // prep
+    expect(allowRules({ builtins: ["read", "write"] })).toEqual(["mcp__host", "Edit(./**)"]); // track
+    expect(allowRules({ builtins: ["read", "write", "web_search"] })).toEqual(["mcp__host", "Edit(./**)", "WebSearch", "WebFetch"]); // discover, locate
+    expect(allowRules({ builtins: ["read", "web_search"] })).toEqual(["mcp__host", "WebSearch", "WebFetch"]); // interview brief, outreach
+    expect(allowRules({ builtins: ["read", "write", "edit", "bash"] })).toEqual(["mcp__host", "Edit(./**)", "Bash"]); // resume import
+    expect(allowRules({ builtins: [] })).toEqual(["mcp__host"]);
   });
 
   it("asks for the effort a model@effort selector names", async () => {

@@ -140,7 +140,7 @@ describe("fill resilience tools and guards", () => {
     `);
   });
 
-  it("refuses need_manual(no_form), auto-refuses submit marker on host-observed HTTP 422, and retries transient browser/site_down failures", () => {
+  it("refuses need_manual(no_form), keeps the submit marker on a host-observed HTTP 422 alone, and retries transient browser/site_down failures", () => {
     runScenario(`
       const { tools: t1 } = makeContext(1);
       const noFormReply = await t1.need_manual.handler({
@@ -159,13 +159,62 @@ describe("fill resilience tools and guards", () => {
         cause: "site_down", reason: "Form returned without confirmation",
         tab_id: "tab-2", url: "https://ats.example/jobs/2", step: "Submit", notes: "No confirmation",
       });
-      assert.equal(isSubmitting(2), false, "host-observed HTTP 422 automatically clears submit ambiguity");
-      assert.equal(getOpenGate(2).kind, "manual", "parked as retryable manual site_down instead of submission_ambiguous");
+      assert.equal(isSubmitting(2), true, "the 422 may be another request, with the submit itself unseen");
+      assert.equal(getOpenGate(2).kind, "submission_ambiguous", "parked for inspection, not for a retry that could apply twice");
 
       const { tools: t3 } = makeContext(3);
       await t3.report_result.handler({ outcome: "failed", cause: "browser", note: "Clicking Apply closed the assigned tab" });
       assert.equal(getJob(3).status, "needs_manual", "first transient browser failure parks for automatic retry");
       assert.equal(jobBlockers(3).at(-1).cause, "browser");
+    `);
+  });
+
+  it("clears the submit marker only on the site's own message, with no request still unanswered", () => {
+    runScenario(`
+      const post = (path, status, more = {}) => ({
+        method: "POST", url: "https://ats.example/api/" + path, status, errorText: null, bodyError: null, at: new Date().toISOString(), ...more,
+      });
+      const said = "Unable to accept your application. Please try again later.";
+      const cases = [
+        ["the site's message", [post("apply", 422)], said, "manual"],
+        ["the site's message with no request seen", [], said, "manual"],
+        ["the submit still unanswered beside a refused request", [post("autosave", 422), post("apply", null)], said, "submission_ambiguous"],
+        ["a dropped submit beside a refused request", [post("autosave", 422), post("apply", null, { errorText: "net::ERR_CONNECTION_RESET" })], said, "submission_ambiguous"],
+        ["a line of the network log", [post("autosave", 422)], "POST https://ats.example/api/autosave returned HTTP 422", "submission_ambiguous"],
+        ["nothing said", [post("autosave", 403)], undefined, "submission_ambiguous"],
+      ];
+      for (const [i, [name, posts, not_submitted, kind]] of cases.entries()) {
+        const id = i + 1;
+        const { tools } = makeContext(id, { posts });
+        authorizeSubmit(id);
+        await tools.need_manual.handler({
+          cause: "site_down", reason: "Form returned without confirmation", ...(not_submitted ? { not_submitted } : {}),
+          tab_id: "tab-" + id, url: "https://ats.example/jobs/" + id, step: "Submit", notes: "No confirmation",
+        });
+        assert.equal(getOpenGate(id).kind, kind, name);
+        assert.equal(isSubmitting(id), kind !== "manual", name);
+      }
+    `);
+  });
+
+  it("shows the worker a refused request only when every request seen was refused", () => {
+    runScenario(`
+      const post = (path, status, bodyError = null) => ({ method: "POST", url: "https://ats.example/api/" + path, status, errorText: null, bodyError, at: "" });
+      const cases = [
+        [[post("apply", 422, "Invalid form")], "POST https://ats.example/api/apply returned HTTP 422: Invalid form"],
+        [[post("graphql", 200, "Email is invalid")], "POST https://ats.example/api/graphql returned HTTP 200: Email is invalid"],
+        [[post("autosave", 422), post("apply", null)], null],
+        [[post("autosave", 422), post("apply", 302)], null],
+        [[post("autosave", 422), post("apply", 200)], null],
+        [[post("autosave", 422), post("apply", 502)], null],
+        [[], null],
+      ];
+      for (const [i, [posts, expected]] of cases.entries()) {
+        const { tools } = makeContext(i + 1, { posts });
+        const seen = JSON.parse(await tools.inspect_submit.handler({ tab_id: "tab-" + (i + 1) }));
+        assert.equal(seen.observed_submit_rejection, expected);
+        assert.equal(seen.post_count, posts.length);
+      }
     `);
   });
 
@@ -203,20 +252,15 @@ describe("fill resilience tools and guards", () => {
 
   it("redacts codes and tokens from the logged submit refusal", () => {
     runScenario(`
-      const { tools } = makeContext(5, {
-        posts: [{
-          method: "POST", url: "https://ats.example/verify/Ab3dEf9GhJkLmNoPqRsT12345/confirm", status: 422, errorText: null,
-          bodyError: "Code 482913 is wrong; token Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2 expired", at: new Date().toISOString(),
-        }],
-      });
+      const { tools } = makeContext(5);
       authorizeSubmit(5);
       await tools.need_manual.handler({
         cause: "site_down", reason: "Form came back",
+        not_submitted: "Code 482913 is wrong; token Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2 expired at https://ats.example/verify/Ab3dEf9GhJkLmNoPqRsT12345/confirm",
         tab_id: "tab-5", url: "https://ats.example/jobs/5", step: "Submit", notes: "Error shown",
       });
-      assert.equal(isSubmitting(5), false, "an HTTP 422 is still a refusal");
+      assert.equal(isSubmitting(5), false, "the site's own message is a refusal");
       const logged = db.query("SELECT message FROM events WHERE job_id = 5 AND message LIKE '%refused the submission%'").get().message;
-      assert.match(logged, /HTTP 422/);
       assert.ok(logged.includes("https://ats.example/verify/[redacted]/confirm"), logged);
       assert.doesNotMatch(logged, /Ab3dEf9GhJkLmNoPqRsT12345|482913|Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2/);
     `);

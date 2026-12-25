@@ -46,6 +46,24 @@ const BUILTINS: Record<Builtin, string[]> = {
   web_search: ["WebSearch", "WebFetch"],
 };
 
+// What a worker may do without being asked; in dontAsk mode everything else is refused, since nobody is
+// there to answer. Reading inside the working directory needs no rule, and reading outside it has none:
+// a page or posting may tell the worker to read a file of the owner's and type it into a form. A browser
+// worker also reads the snapshots and screenshots Playwright saves. An Edit rule covers Write too.
+export function allowRules(opts: Pick<WorkerOptions, "builtins" | "browser">): string[] {
+  const has = (b: Builtin) => opts.builtins.includes(b);
+  // Claude Code matches paths in POSIX form, C:\x as /c/x; the leading // marks an absolute one.
+  const absolute = (path: string) => `/${path.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)}`;
+  return [
+    "mcp__host",
+    ...(opts.browser ? ["mcp__browser"] : []),
+    ...(opts.browser && has("read") ? [`Read(${absolute(join(DATA, "screenshots"))}/**)`] : []),
+    ...(has("write") || has("edit") ? ["Edit(./**)"] : []),
+    ...(has("bash") ? BUILTINS.bash : []),
+    ...(has("web_search") ? BUILTINS.web_search : []),
+  ];
+}
+
 const HOST_NOTE = `\n\nThe host tools this task names (\`report_result\`, \`ask_user\` and the rest) are your MCP tools of the same name on the "host" server: \`report_result\` is \`mcp__host__report_result\`.\n`;
 
 interface Rpc {
@@ -223,7 +241,9 @@ export function runClaude(opts: WorkerOptions): WorkerHandle {
     "--disable-slash-commands",
     "--no-chrome",
     "--permission-mode",
-    "bypassPermissions",
+    "dontAsk",
+    "--settings",
+    JSON.stringify({ permissions: { allow: allowRules(opts) } }),
     "--tools",
     [...new Set(opts.builtins.flatMap(b => BUILTINS[b]))].join(","),
     "--append-system-prompt",

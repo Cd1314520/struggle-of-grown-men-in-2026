@@ -96,6 +96,49 @@ describe("prefill decides", () => {
     expect(picked(choice("Are you willing to relocate?", yesNo))).toBe("Yes");
   });
 
+  it("answers a work authorization question that takes in sponsorship from both profile answers", () => {
+    const answer = (question: string, answers: Pick<Facts["answers"], "work_authorized" | "sponsorship">) => {
+      const { work_authorized: _w, sponsorship: _s, ...rest } = facts.answers;
+      const plan = decide(choice(question, ["Yes", "No"]), { ...facts, answers: { ...rest, ...answers } });
+      return plan && "choose" in plan ? pick([{ text: "Yes" }, { text: "No" }], plan)?.text : null;
+    };
+    for (const question of [
+      "Are you authorized to work in the United States without sponsorship?",
+      "Are you legally authorized to work in the US without the need for visa sponsorship, now or in the future?*",
+      "Are you eligible to work in the U.S. and will not now or in the future require employer sponsorship?",
+      "Are you able to work in the US without the need for sponsorship?",
+    ]) {
+      expect(answer(question, { work_authorized: "yes", sponsorship: "no" })).toBe("Yes");
+      expect(answer(question, { work_authorized: "yes", sponsorship: "yes" })).toBe("No");
+      expect(answer(question, { work_authorized: "no", sponsorship: "no" })).toBe("No");
+      expect(answer(question, { work_authorized: "yes" })).toBeNull();
+      expect(answer(question, { sponsorship: "no" })).toBeNull();
+    }
+    // These name sponsorship and "without" or "not", but a yes means something else.
+    for (const question of [
+      "Without permanent residency, will you require sponsorship?",
+      "Are you currently on a visa or without permanent residency such that you will require sponsorship?",
+      "Are you unable to work without sponsorship?",
+      "Would you be unable to work in the United States without visa sponsorship?",
+      "Are you not authorized to work in the United States without sponsorship?",
+      "If you are not a citizen, will you require sponsorship?",
+      "Are you authorized to work in the United States without sponsorship, or will you require it later?",
+      "Is it true that you cannot work in the US without sponsorship?",
+    ])
+      for (const sponsorship of ["yes", "no"] as const) expect(answer(question, { work_authorized: "yes", sponsorship })).toBeNull();
+    const plain = "Are you legally authorized to work in the United States?";
+    expect(answer(plain, { work_authorized: "yes", sponsorship: "yes" })).toBe("Yes");
+    expect(answer(plain, { work_authorized: "yes" })).toBe("Yes");
+    const needs = "Will you now or in the future require sponsorship to be authorized to work in the United States?";
+    expect(answer(needs, { work_authorized: "yes", sponsorship: "yes" })).toBe("Yes");
+    expect(answer(needs, { work_authorized: "yes", sponsorship: "no" })).toBe("No");
+    const remark = "Are you authorized to work in the United States? We cannot offer sponsorship.";
+    expect(answer(remark, { work_authorized: "yes", sponsorship: "no" })).toBe("Yes");
+    expect(answer(remark, { work_authorized: "yes", sponsorship: "yes" })).toBeNull();
+    // One yes or no cannot answer two questions.
+    expect(answer("Are you authorized to work in the United States, or do you require sponsorship?", { work_authorized: "yes", sponsorship: "no" })).toBeNull();
+  });
+
   it("leaves questions that only look like the plain ones", () => {
     const yesNo = ["Yes", "No"];
     for (const question of [

@@ -63,6 +63,16 @@ export function nextAfter(answered: QuestionGroup, before: readonly string[], le
   );
 }
 
+// The question to show: the one in the URL, else the one already on screen, so a live update never swaps
+// it while it is still open; failing both, whatever took its place in the list.
+export function shownIndex(shown: readonly QuestionGroup[], routeKey: string | null, last: { key: string | null; index: number }) {
+  for (const key of [routeKey, last.key]) {
+    const at = key ? shown.findIndex(g => g.key === key) : -1;
+    if (at >= 0) return at;
+  }
+  return Math.max(0, Math.min(last.index, shown.length - 1));
+}
+
 const ELSEWHERE: readonly (readonly [GateKind, string, string])[] = [
   ["submission_ambiguous", "to check", "to check"],
   ["confirm_submit", "to confirm", "to confirm"],

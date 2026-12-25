@@ -169,6 +169,20 @@ function factOf(q: string, f: Facts): Fact | null {
   return null;
 }
 
+// Only this whole question is answered from both profile answers. Any other mention of "without ... sponsorship"
+// or "not require sponsorship" can turn what a yes means ("unable to work without sponsorship"), so it is left.
+const TIME = "(?:now|currently|or|and|either|ever|in the future|at any time|current|future)";
+const WHEN = String.raw`(?:${TIME}[\s,]+)*`;
+const KIND = String.raw`(?:(?:a|an|any|employer|employment|company|work|visa|immigration|h-?1b)[\s,-]+)*`;
+const AUTHORIZED_WITHOUT_SPONSORSHIP = new RegExp(
+  String.raw`^(?:are you|will you be|would you be) (?:(?:currently|presently|now|legally|lawfully) )*(?:authori[sz]ed|eligible|permitted|able) to (?:(?:legally|lawfully) )?work` +
+    String.raw`(?: for (?:any|an) employer)?(?: in the (?:united states|u\.?s\.?a?\.?)(?: of america)?)?(?: for (?:any|an) employer)?,? ` +
+    String.raw`(?:without (?:the )?(?:(?:need(?:ing)?|requirement) (?:for|of) |(?:needing|requiring) )?|(?:and|and you|and that you) (?:will|do|would) (?:not|never) ${WHEN}(?:require|need) )` +
+    String.raw`${WHEN}${KIND}sponsorship(?:[\s,(]+${TIME})*[\s).?]*$`,
+);
+const WITHOUT_SPONSORSHIP =
+  /\bwithout\b[^.?!;]{0,80}sponsor(ship)?|\b(not|never|won.?t|don.?t)\s+((?!sponsor)[\w,/-]+\s+){0,8}(require|need)\b[^.?!;]{0,40}sponsor(ship)?/;
+
 function answerPlan(q: string, field: Field, a: Facts["answers"]): Plan | null {
   if (/\b(gender|sex)\b/.test(q) && !q.includes("orientation")) {
     const unseen = !field.options?.length;
@@ -185,14 +199,18 @@ function answerPlan(q: string, field: Field, a: Facts["answers"]): Plan | null {
   if (/how did you (hear|find|learn)|where did you (hear|find|learn)/.test(q) && a.how_heard?.length)
     return { choose: a.how_heard.map(h => new RegExp(`^\\s*${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")), search: a.how_heard[0] ?? "" };
   if (NOT_THE_CANDIDATE.test(q.replace(/\b(currently|now) or in the future\b/, ""))) return null;
+  const authorized =
+    /(legally )?(authori[sz]ed|eligible|permitted) to work (in|for an employer in) the (united states|u\.?s\.?a?\b)|legally authori[sz]ed to work in the united states/;
+  // Yes to "authorized to work without sponsorship" takes both, so it needs both answers.
+  if (AUTHORIZED_WITHOUT_SPONSORSHIP.test(q))
+    return a.work_authorized && a.sponsorship ? yesNo(a.work_authorized === "yes" && a.sponsorship === "no" ? "yes" : "no") : null;
+  if (WITHOUT_SPONSORSHIP.test(q)) return null;
+  // Two questions in one: a single yes or no does not answer both.
+  if (new RegExp(`(${authorized.source}).*(require|need)\\b.{0,40}sponsor`).test(q)) return null;
   if (/(require|need)\b.{0,40}sponsor/.test(q) && !/\b(not|unable|cannot|won.?t|does not|do not)\b.{0,30}(provide|offer|sponsor)/.test(q))
     return a.sponsorship ? yesNo(a.sponsorship) : null;
-  if (
-    /(legally )?(authori[sz]ed|eligible|permitted) to work (in|for an employer in) the (united states|u\.?s\.?a?\b)|legally authori[sz]ed to work in the united states/.test(
-      q,
-    )
-  )
-    return a.work_authorized ? yesNo(a.work_authorized) : null;
+  // A sponsorship remark beside the question may change what a yes means, unless none is needed.
+  if (authorized.test(q)) return a.work_authorized && (a.sponsorship === "no" || !q.includes("sponsor")) ? yesNo(a.work_authorized) : null;
   if (/(at least|over) (the age of )?18|18 years (of age )?or older/.test(q)) return a.adult ? yesNo(a.adult) : null;
   if (/^(have you|did you) (ever )?(previously )?(been )?(work(ed)?|employed) (for|by|at)\b/.test(q))
     return a.previously_employed ? yesNo(a.previously_employed) : null;
