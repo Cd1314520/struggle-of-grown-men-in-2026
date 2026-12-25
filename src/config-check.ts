@@ -81,7 +81,8 @@ const fallbacks: Check = (value, path, problems) => {
   if (Array.isArray(value)) listOf(text)(value, path, problems);
   else check(v => typeof v === "string" && !!v.trim(), "a model or a list of models")(value, path, problems);
 };
-const STAGES = ["triage", "discover", "locate", "screen", "prep", "fill", "track", "recheck", "import"];
+// The stages with a fallback list of their own: MODEL_STAGES in config.ts. Early outreach is not one: it uses discover's.
+const STAGES = ["triage", "discover", "locate", "screen", "prep", "fill", "track", "recheck", "import", "interview", "questionnaire"];
 
 const CONFIG = shape(
   {
@@ -91,7 +92,13 @@ const CONFIG = shape(
     // import was added later: a config.yml from before it still loads, and the resume import uses omp's default.
     models: shape(
       { triage: model, discover: model, locate: model, screen: model, prep: model, fill: model, track: model, recheck: model },
-      { import: model, interview: model, outreach: model, fallback: shape({}, Object.fromEntries(STAGES.map(stage => [stage, fallbacks]))) },
+      {
+        import: model,
+        interview: model,
+        questionnaire: model,
+        outreach: model,
+        fallback: shape({}, Object.fromEntries(STAGES.map(stage => [stage, fallbacks]))),
+      },
     ),
     schedule: shape({ scanMinutes: amount(), discoverMinutes: amount(), trackMinutes: amount() }),
     concurrency: shape({ prep: count() }, { fill: count(1) }),

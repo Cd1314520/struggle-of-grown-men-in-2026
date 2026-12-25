@@ -70,7 +70,7 @@ import {
   type FillCheckpoint,
   type Gate,
 } from "./questions";
-import { interruptedImport, runImport, type ImportRun } from "./resume-import";
+import { failImport, importState, interruptedImport, runImport, type ImportRun } from "./resume-import";
 import { scanSources } from "./scan";
 import { applicationStarted, FILL_STAGE, isSettled, PARKED, to } from "./status";
 import { trackMailbox } from "./track";
@@ -460,12 +460,19 @@ export class Scheduler {
   // Turns the files readied by beginImport or reviseImport into a draft resume (src/resume-import.ts).
   importResume() {
     return this.exclusive("import", async () => {
-      const control: ImportRun = { handle: null, cancelled: false };
-      this.importRun = control;
-      try {
-        await runImport(this.run, control);
-      } finally {
-        this.importRun = null;
+      // Again when a change was asked for before the last worker had exited: its own start found this one running.
+      while (importState().status === "running") {
+        const control: ImportRun = { handle: null, cancelled: false };
+        this.importRun = control;
+        try {
+          await runImport(this.run, control);
+          if (control.cancelled) failImport("Cancelled");
+        } catch (err) {
+          failImport(errorMessage(err));
+          throw err;
+        } finally {
+          this.importRun = null;
+        }
       }
     });
   }
@@ -653,14 +660,17 @@ export class Scheduler {
     this.rt.sessions.set(job.id, session);
     beginAttempt(job.id);
     clearQueuedQuestions(job.id);
-    if (isNew) {
+    this.nextFillAt = Date.now() + min * 1000;
+    kvSet("fill.nextAt", String(this.nextFillAt));
+    const filling = fill(this.rt, job, session);
+    // fill() has made its first checks by now. One it turned away there (held for review, a dead-end portal)
+    // applied to nothing, so it costs neither the day's allowance nor the gap.
+    if (isNew && session.active) {
       countOne("fill");
       this.nextNewAt = Date.now() + newApplicationGap();
       kvSet("fill.nextNewAt", String(this.nextNewAt));
     }
-    this.nextFillAt = Date.now() + min * 1000;
-    kvSet("fill.nextAt", String(this.nextFillAt));
-    fill(this.rt, job, session)
+    filling
       .catch(async (err: unknown) => {
         stopFailedFill(this.rt, session, `fill: ${errorMessage(err)}`);
         // A thrown callback cannot free a still-running worker's slot.

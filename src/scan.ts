@@ -62,7 +62,10 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
   requireProfile(["targets.md"]);
   if (opts.discover) {
     kvSet("last.discover", new Date().toISOString());
-    await discover(run);
+    // A broken companies.yml or employers.yml stops the search for new companies, not the reading of what is known.
+    await discover(run).catch((err: unknown) => {
+      logEvent("error", `discover: ${errorMessage(err)}`);
+    });
   }
   let added = 0;
   const from: string[] = [];

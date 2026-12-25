@@ -39,14 +39,25 @@ import { cn } from "../../lib/cn";
 import { withoutCompany } from "../../lib/format";
 import { STEP_KIND } from "../../lib/labels";
 import type { JobActions, StepFields } from "./actions";
-import { ENDED, isOpenStep, localInput, stepAt, stepStateOf } from "./model";
+import { ENDED, isOpenStep, localDay, localInput, stepAt, stepStateOf } from "./model";
 const KIND_OPTIONS = (Object.keys(STEP_KIND) as StepKind[]).map(k => ({ value: k, label: STEP_KIND[k] }));
 
-function StepForm({ step, submit, busy, onCancel }: { step: Step | null; submit: (f: StepFields) => void; busy: boolean; onCancel: () => void }) {
+export function StepForm({
+  step,
+  submit,
+  busy,
+  onCancel,
+}: {
+  step: Step | null;
+  submit: (f: Partial<StepFields> & { title: string }) => void;
+  busy: boolean;
+  onCancel: () => void;
+}) {
+  const [shownDue] = useState(localDay(step?.due_at ?? null));
   const [f, setF] = useState<StepFields>({
     kind: step?.kind ?? "assessment",
     title: step?.title ?? "",
-    due: step?.due_at?.slice(0, 10) ?? "",
+    due: shownDue,
     link: step?.link ?? "",
     detail: step?.detail ?? "",
   });
@@ -59,7 +70,9 @@ function StepForm({ step, submit, busy, onCancel }: { step: Step | null; submit:
         className="grid animate-in grid-cols-1 gap-3 border-t border-border pt-4 @md:grid-cols-[160px_minmax(0,1fr)]"
         onSubmit={e => {
           e.preventDefault();
-          submit(f);
+          // The field holds a day only: a deadline left as it was is not sent, so it keeps its exact time.
+          const { due, ...rest } = f;
+          submit(step && due === shownDue ? rest : f);
         }}
       >
         <div className="flex flex-col gap-1.5">
@@ -139,7 +152,7 @@ type Mode = "note" | "book" | "edit" | null;
 
 const PREP = "pane-body [overflow-wrap:anywhere] [&_pre]:whitespace-pre-wrap";
 
-function StepItem({ step, company, a }: { step: Step; company: string; a: JobActions }) {
+export function StepItem({ step, company, a }: { step: Step; company: string; a: JobActions }) {
   const [mode, setMode] = useState<Mode>(null);
   const [note, setNote] = useState("");
   const [at, setAt] = useState(localInput(step.scheduled_at));
@@ -270,6 +283,8 @@ function StepItem({ step, company, a }: { step: Step; company: string; a: JobAct
               variant={step.state === "todo" ? "ghost" : "secondary"}
               icon={<CalendarClock />}
               onClick={() => {
+                // As booked now: the step may have been rescheduled since this page was opened.
+                setAt(localInput(step.scheduled_at));
                 setMode("book");
               }}
             >

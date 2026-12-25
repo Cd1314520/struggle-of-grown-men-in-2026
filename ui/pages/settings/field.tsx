@@ -1,5 +1,5 @@
 import { RotateCcw, RotateCw } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button, Checkbox, Combobox, ConfirmDialog, Input, Select, Switch, Textarea, Tooltip, type Option } from "../../components/ui";
 import { api, queryClient, refreshAll, useSettings } from "../../lib/api";
@@ -27,7 +27,7 @@ const under = (path: string, prefixes: readonly string[]) => prefixes.some(p => 
 let zones: { value: string; label: string }[] | null = null;
 const zoneOptions = () => (zones ??= Intl.supportedValuesOf("timeZone").map(z => ({ value: z, label: z.replaceAll("_", " ") })));
 
-function Typed({
+export function Typed({
   value,
   parse,
   onCommit,
@@ -53,7 +53,13 @@ function Typed({
     setShown(value);
     setDraft(value);
   }
+  const dropped = useRef(false);
   const commit = async () => {
+    // Escape leaves the field too, before the draft it put back is rendered: nothing to save.
+    if (dropped.current) {
+      dropped.current = false;
+      return;
+    }
     if (draft === value) return;
     const parsed = parse(draft);
     if ("error" in parsed) {
@@ -74,6 +80,7 @@ function Typed({
         e.currentTarget.blur();
       }
       if (e.key === "Escape") {
+        dropped.current = true;
         setDraft(value);
         e.currentTarget.blur();
       }

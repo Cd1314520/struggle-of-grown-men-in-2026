@@ -37,6 +37,45 @@ it("counts outgoing referral mail only from Gmail Sent", async () => {
   }
 });
 
+it("does not take an automatic answer, whatever its subject, for a contact's reply", async () => {
+  const store = referralStore(appDb);
+  const email = "contact@example.com";
+  const id = store.addContact({ name: "Taylor Example", company: "Fictional Labs", email, relation: "connection", added_on: "2026-11-01" });
+  const status = spyOn(gmail, "gmailStatus").mockReturnValue({ ...gmail.gmailStatus(), connected: true });
+  let autoReply = true;
+  const mail = (from: string, date: string, auto: boolean) => ({
+    id: from,
+    thread: "t",
+    from,
+    subject: "Re: hello",
+    date,
+    unread: false,
+    autoReply: auto,
+    snippet: "",
+  });
+  const search = spyOn(gmail, "search").mockImplementation(query =>
+    Promise.resolve(
+      query.startsWith("in:sent")
+        ? [mail("me@example.com", "Mon, 02 Nov 2026 15:00:00 +0000", false)]
+        : query.startsWith("from:contact")
+          ? [mail(email, "Mon, 02 Nov 2026 15:01:00 +0000", autoReply)]
+          : [],
+    ),
+  );
+  const stage = () => store.contacts().find(c => c.id === id)?.stage;
+  try {
+    await syncReferralMail();
+    expect(stage()).toBe("messaged");
+    autoReply = false;
+    await syncReferralMail();
+    expect(stage()).toBe("replied");
+  } finally {
+    search.mockRestore();
+    status.mockRestore();
+    store.removeContact(id);
+  }
+});
+
 const open: Database[] = [];
 const memory = () => {
   const db = new Database(":memory:");

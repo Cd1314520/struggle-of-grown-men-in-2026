@@ -261,6 +261,15 @@ async function humanize(conn: Conn, msg: Packet) {
   else await insertText(conn, msg, p);
 }
 
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+// The proxy drives a signed-in browser, so only programs on this machine may use it: a web page that reaches
+// it through a name of its own (DNS rebinding) names that host, and any page's WebSocket names its origin.
+function fromThisMachine(req: Request): boolean {
+  if (!LOOPBACK.has(new URL(req.url).hostname)) return false;
+  const origin = req.headers.get("origin");
+  return origin === null || (URL.canParse(origin) && LOOPBACK.has(new URL(origin).hostname));
+}
+
 export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
   const { cdpPort, proxyPort } = browserSlot(slot);
   if (scope?.excludedTargets.has(scope.targetId)) throw new Error("Job target belongs to another application");
@@ -366,6 +375,7 @@ export function startCdpProxy(slot = 0, scope?: CdpTargetScope): CdpProxy {
     port: scope ? 0 : proxyPort,
     idleTimeout: 0,
     async fetch(req, server) {
+      if (!fromThisMachine(req)) return new Response("only this machine may use the browser", { status: 403 });
       const url = new URL(req.url);
       if (revoked) return new Response("worker browser scope revoked", { status: 410 });
       const pageId = /^\/devtools\/page\/([^/]+)$/.exec(url.pathname)?.[1];

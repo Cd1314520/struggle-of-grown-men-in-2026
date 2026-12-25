@@ -80,7 +80,8 @@ export async function trackMailbox(run: RunWorker) {
     prompt: render("track", {
       mailbox: gmail.gmailStatus().address ?? "",
       since,
-      sinceDate: since.slice(0, 10).replaceAll("-", "/"),
+      // Seconds, not a date: Gmail reads a date as midnight in a zone of its own, and the UTC date starts in the local evening.
+      sinceSeconds: String(Math.floor(Date.parse(since) / 1000) - 60),
       applications:
         (applicationList(open, openListed) || "(none)") +
         (older.length

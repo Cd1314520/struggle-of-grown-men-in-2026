@@ -187,6 +187,9 @@ export const localInput = (s: string | null) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 
+// The local day a deadline falls on, as a date field shows it; its time, when it has one, is not shown there.
+export const localDay = (s: string | null) => (s?.length === 10 ? s : localInput(s).slice(0, 10));
+
 export const isOpenStep = (s: Pick<Step, "state">) => s.state === "todo" || s.state === "done" || s.state === "scheduled";
 export function stepStateOf(s: Pick<Step, "state" | "due_at" | "scheduled_at">, now = Date.now()): { label: string; tone: Tone; waiting?: true } {
   if (s.state === "todo") return s.due_at && stepMs(s.due_at) < now ? { label: "Overdue", tone: "danger" } : { label: "To do", tone: "warning" };

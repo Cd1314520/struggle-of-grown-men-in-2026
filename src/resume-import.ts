@@ -225,10 +225,14 @@ export async function runImport(run: RunWorker, control: ImportRun = { handle: n
   logEvent(cancelled ? "system" : "error", cancelled ? "Resume import cancelled" : `Resume import failed: ${result.error ?? "no draft"}`);
 }
 
-export function interruptedImport() {
+// Ends an import no worker is on any more, so it can be tried again.
+export function failImport(error: string) {
   const s = importState();
-  if (s.status === "running") save({ ...s, status: "failed", error: "interrupted when the app restarted; try again", finishedAt: new Date().toISOString() });
+  if (s.status === "running") save({ ...s, status: "failed", error, finishedAt: new Date().toISOString() });
 }
+export const interruptedImport = () => {
+  failImport("interrupted when the app restarted; try again");
+};
 
 export function acceptImport(notes: boolean): string | null {
   const s = importState();

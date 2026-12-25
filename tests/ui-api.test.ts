@@ -3,7 +3,7 @@ import { rejects } from "node:assert/strict";
 
 const errors: string[] = [];
 void mock.module("sonner", () => ({ toast: { error: (m: string) => errors.push(m), success: () => {} } }));
-const { api, queryClient } = await import("../ui/lib/api");
+const { api, queryClient, refreshAll } = await import("../ui/lib/api");
 const realFetch = globalThis.fetch;
 
 describe("the page's requests", () => {
@@ -35,6 +35,24 @@ describe("the page's requests", () => {
       globalThis.fetch = (() => Promise.resolve(Response.json({ ok: true }))) as unknown as typeof fetch;
       await api.acceptImport(true);
       expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    } finally {
+      queryClient.removeQueries({ queryKey: key });
+    }
+  });
+
+  it("reads the profile files again with everything else, and says what a saved one was edited from", async () => {
+    const key = ["profile", "answers.md"];
+    queryClient.setQueryData(key, "Fictional old notes");
+    try {
+      await refreshAll();
+      expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+      let sent: unknown = null;
+      globalThis.fetch = ((_url: string, init: { body: string }) => {
+        sent = JSON.parse(init.body);
+        return Promise.resolve(Response.json({ ok: true }));
+      }) as unknown as typeof fetch;
+      await api.saveProfile("answers.md", "new", "old");
+      expect(sent).toEqual({ text: "new", base: "old" });
     } finally {
       queryClient.removeQueries({ queryKey: key });
     }

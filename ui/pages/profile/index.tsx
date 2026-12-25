@@ -111,8 +111,8 @@ function PhaseLine({ file }: { file: string }) {
   );
 }
 
-function FileView({ file }: { file: string }) {
-  const { data: text, isPending } = useProfileFile(file);
+export function FileView({ file }: { file: string }) {
+  const { data: text, isPending, isError, refetch } = useProfileFile(file);
   const { data: s } = useSummary();
   const draft = useSyncExternalStore(draftStore.subscribe, () => draftStore.get(file));
   const [saving, setSaving] = useState(false);
@@ -122,7 +122,7 @@ function FileView({ file }: { file: string }) {
   const jump = useRef(0);
   const editing = draft !== undefined;
   const isMd = file.endsWith(".md");
-  const dirty = editing && draft !== text;
+  const dirty = editing && draft !== draftStore.base(file);
   const boards = useMemo(() => (file === "companies.yml" && text ? boardsOf(text) : null), [file, text]);
   const rubric = useMemo(() => (file === "rubric.yml" && text ? rubricOf(text) : null), [file, text]);
   const blocks = useMemo(() => (isMd && text ? blocksOf(text) : null), [isMd, text]);
@@ -140,7 +140,7 @@ function FileView({ file }: { file: string }) {
     if (draft === undefined || saving) return;
     setSaving(true);
     try {
-      await api.saveProfile(file, draft);
+      await api.saveProfile(file, draft, draftStore.base(file) ?? "");
       draftStore.saved(file, draft);
       toast.success(`Saved ${file}`);
       void refreshAll();
@@ -244,7 +244,14 @@ function FileView({ file }: { file: string }) {
             placeholder={desc}
             className="pane-body block min-h-[max(24rem,calc(100dvh-20rem))] flex-1 resize-none rounded-none border-0 bg-surface px-(--list-x) py-4 font-mono shadow-none hover:border-0 focus:ring-0"
           />
-        ) : !text?.trim() ? (
+        ) : isError && text === undefined ? (
+          <EmptyState
+            icon={<TriangleAlert />}
+            title={`Couldn't load ${label(file)}`}
+            action={<Button onClick={() => void refetch()}>Try again</Button>}
+            className="pt-16"
+          />
+        ) : !text.trim() ? (
           <EmptyState
             icon={<FileText />}
             title={`${label(file)} is empty`}

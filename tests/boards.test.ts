@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { probeEmployer } from "../src/boards";
-import type { Job } from "../src/db";
+import { fetchBoard, probeEmployer } from "../src/boards";
+import { config } from "../src/config";
+import { kvGet, kvSet, type Job } from "../src/db";
 
 describe("reading LinkedIn", () => {
   it("turns a query's next page even when its first page was all taken by an earlier query", async () => {
@@ -22,6 +23,46 @@ describe("reading LinkedIn", () => {
     } finally {
       rmSync(data, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a job board that blocks part way", () => {
+  const real = { fetch: globalThis.fetch, boards: config.boards };
+  afterEach(() => {
+    globalThis.fetch = real.fetch;
+    if (real.boards) config.boards = real.boards;
+    else delete config.boards;
+    kvSet("board.linkedin.blockedUntil", "1970-01-01T00:00:00.000Z");
+  });
+  // LinkedIn shows a posting for the first query and refuses the second.
+  const read = (refused: string) => {
+    config.boards = { location: "Houston, TX", distance: 25, queries: ["first", "second"], linkedin: { minutes: 60, pages: 1 } };
+    globalThis.fetch = Object.assign(
+      (input: string | URL | Request) => {
+        const query = new URL(input instanceof Request ? input.url : input).searchParams.get("keywords");
+        const card =
+          '<li><div data-entity-urn="urn:li:jobPosting:77"><h3 class="base-search-card__title">Intern</h3><h4 class="base-search-card__subtitle">Fiction Board</h4></div></li>';
+        return Promise.resolve(query === refused ? new Response("", { status: 429 }) : new Response(card));
+      },
+      { preconnect: real.fetch.preconnect },
+    );
+    // The pause between requests is several seconds; run it at once.
+    const wait = spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void) => (fn(), 0)) as unknown as typeof setTimeout);
+    return fetchBoard("linkedin").finally(() => {
+      wait.mockRestore();
+    });
+  };
+
+  it("keeps what it read before the block, and still leaves the board alone for a while", async () => {
+    kvSet("last.board.linkedin.ok", "2026-01-01T00:00:00.000Z");
+    expect((await read("second")).map(p => p.url)).toEqual(["https://www.linkedin.com/jobs/view/77"]);
+    expect(Date.parse(kvGet("board.linkedin.blockedUntil") ?? "")).toBeGreaterThan(Date.now());
+    // The next read goes back as far as this one: it did not see everything.
+    expect(kvGet("last.board.linkedin.ok")).toBe("2026-01-01T00:00:00.000Z");
+  });
+
+  it("fails when it read nothing", async () => {
+    await assert.rejects(read("first"), /search answered 429/);
   });
 });
 

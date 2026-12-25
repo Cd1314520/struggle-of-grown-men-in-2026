@@ -19,36 +19,71 @@ import { drainWorkerStderr } from "./worker-stderr";
 export const codexHome = () => process.env["AUTO_APPLY_CODEX_HOME"] ?? join(DATA, "codex");
 
 // The Codex desktop app's CLI, when no `codex` is on the PATH. Bun cannot list WindowsApps, but it can
-// start a program there by its full path, so PowerShell finds the path once.
+// start a program there by its full path, so PowerShell finds the path once. PowerShell can take minutes to
+// start on a busy machine, or never come back: each look has a limit, and one cut short is made again later.
+const FIND_APP = ["powershell", "-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"];
+const FIND_APP_MS = 30_000;
 let appCli: string | null | undefined;
+// An update moves the app, so a path found earlier is looked up again once it is gone.
+const appCliKnown = () => process.platform !== "win32" || (appCli !== undefined && (appCli === null || existsSync(appCli)));
+function keepAppCli(dir: string) {
+  const exe = dir && join(dir, "app", "resources", "codex.exe");
+  appCli = exe && existsSync(exe) ? exe : null;
+}
 function desktopCli(): string | null {
-  // An update moves the app, so a path found earlier is looked up again once it is gone.
-  if (appCli !== undefined && (appCli === null || existsSync(appCli))) return appCli;
-  appCli = null;
-  if (process.platform !== "win32") return appCli;
-  try {
-    const proc = Bun.spawnSync(["powershell", "-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"], {
-      stdout: "pipe",
-      stderr: "ignore",
-    });
-    const dir = proc.stdout.toString().trim();
-    const exe = dir && join(dir, "app", "resources", "codex.exe");
-    if (exe && existsSync(exe)) appCli = exe;
-  } catch {
-    // no PowerShell, no app
+  if (!appCliKnown()) {
+    appCli = null;
+    try {
+      const found = Bun.spawnSync(FIND_APP, { stdout: "pipe", stderr: "ignore", timeout: FIND_APP_MS });
+      if (found.exitedDueToTimeout) appCli = undefined;
+      else keepAppCli(found.stdout.toString().trim());
+    } catch {
+      // no PowerShell, no app
+    }
   }
-  return appCli;
+  return appCli ?? null;
+}
+
+// The same look without holding up the server, for what a page or the model list asks.
+let finding: Promise<void> | null = null;
+function findDesktopCli(): Promise<void> {
+  finding ??= (async () => {
+    try {
+      const proc = Bun.spawn(FIND_APP, { stdout: "pipe", stderr: "ignore", timeout: FIND_APP_MS });
+      const [dir] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      if (proc.signalCode) appCli = undefined;
+      else keepAppCli(dir.trim());
+    } catch {
+      appCli = null; // no PowerShell, no app
+    } finally {
+      finding = null;
+    }
+  })();
+  return finding;
 }
 
 // Overridable so a test can stand in a fake, which runs under Bun. A `codex.cmd` or `.bat` on the PATH (a
 // shim that runs the desktop app's CLI, say) cannot be given Codex's arguments: Bun will not pass their
 // quotes through cmd.exe, so every run failed. On Windows the app's codex.exe is started in its place.
 export const isBatchFile = (path: string) => /\.(cmd|bat)$/i.test(path);
-export function codexBinary(): string[] | null {
+// null: none of its own, so the desktop app's.
+const ownCodex = () => {
+  const chosen = process.env["AUTO_APPLY_CODEX"];
+  if (chosen !== undefined) return chosen;
   const found = Bun.which("codex");
-  const bin = process.env["AUTO_APPLY_CODEX"] ?? (process.platform === "win32" && found && isBatchFile(found) ? desktopCli() : (found ?? desktopCli()));
+  return process.platform === "win32" && found && isBatchFile(found) ? null : found;
+};
+export function codexBinary(): string[] | null {
+  const bin = ownCodex() ?? desktopCli();
   if (!bin) return null;
   return bin.endsWith(".ts") ? [process.execPath, bin] : [bin];
+}
+// Whether there is a Codex to run, answered at once: while the app is still being looked for, there is.
+export function codexInstalled(): boolean {
+  const own = ownCodex();
+  if (own !== null || appCliKnown()) return !!(own ?? appCli);
+  void findDesktopCli();
+  return true;
 }
 
 const NOTE = `\n\nThe host tools this task names (\`report_result\`, \`ask_user\` and the rest) are your MCP tools of the same name on the "host" MCP server.\n\n`;
@@ -399,7 +434,11 @@ export function parseCodexModels(json: string): CatalogModel[] {
 }
 
 export async function codexCatalog(): Promise<{ models: CatalogModel[]; error: string | null }> {
-  if (!codexBinary()) return { models: [], error: "codex is not installed" };
+  if (ownCodex() === null && !appCliKnown()) {
+    await findDesktopCli();
+    if (!appCliKnown()) return { models: [], error: "codex: looking for the desktop app took too long; Check again" };
+  }
+  if (!codexInstalled()) return { models: [], error: "codex is not installed" };
   try {
     if ((await codexCommand(["login", "status"])).code !== 0) return { models: [], error: "codex is not signed in (bun run codex:login)" };
     const listed = await codexCommand(["debug", "models"]);

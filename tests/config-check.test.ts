@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
+import { MODEL_STAGES } from "../src/config";
 import { configProblems } from "../src/config-check";
 
 const shipped = () => YAML.parse(readFileSync(join(import.meta.dir, "../config.yml"), "utf8")) as Record<string, Record<string, unknown>>;
@@ -44,6 +45,13 @@ describe("config.yml", () => {
       'models.fallback.fill[1]: expected non-empty text, got ""',
     ]);
     expect(withChange(c => ((c["models"] ??= {})["fallback"] = { fill: 3 }))).toEqual(["models.fallback.fill: expected a model or a list of models, got 3"]);
+  });
+
+  it("takes a model, and a fallback, for every stage that has one", () => {
+    for (const stage of MODEL_STAGES) {
+      expect(withChange(c => ((c["models"] ??= {})[stage] = "codex/gpt-6-sol"))).toEqual([]);
+      expect(withChange(c => ((c["models"] ??= {})["fallback"] = { [stage]: "codex/gpt-6-sol" }))).toEqual([]);
+    }
   });
 
   it("takes an outreach block and refuses a perDay below 1", () => {

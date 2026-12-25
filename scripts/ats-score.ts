@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import "../src/db-readonly"; // before anything that opens the database
 import { readFileSync } from "node:fs";
 import { scoreJob } from "../src/ats-job";
 import { PLATFORMS, scoreResume, type AtsReport } from "../src/ats-score";

@@ -239,4 +239,34 @@ describe("codexBinary", () => {
     },
     30_000,
   );
+
+  // /api/summary asks on every visit: with PowerShell slow to start, the whole app stopped answering.
+  it.if(process.platform === "win32")(
+    "looks for the desktop app without holding up the server",
+    () => {
+      const bin = join(dir, "slow-path");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "codex.cmd"), "@exit /b 1\r\n");
+      writeFileSync(join(bin, "powershell.cmd"), "@%SystemRoot%\\System32\\ping.exe -n 4 127.0.0.1 >nul\r\n");
+      const script = `
+        const { setupStatus } = await import("./src/setup");
+        const { codexCatalog } = await import("./src/codex");
+        const codex = () => setupStatus(null, true).steps[0].checks.find(c => c.key === "codex").ok;
+        codex(); // the other programs' first look
+        const from = performance.now();
+        const before = codex(), took = performance.now() - from;
+        let ticks = 0;
+        const timer = setInterval(() => ticks++, 50);
+        const { error } = await codexCatalog();
+        clearInterval(timer);
+        console.log("RESULT" + JSON.stringify({ before, quick: took < 1500, ticked: ticks > 10, error, after: codex() }));`;
+      const env: Record<string, string | undefined> = { ...process.env, AUTO_APPLY_DATA: join(dir, "slow-data"), NODE_ENV: "test" };
+      for (const name of Object.keys(env)) if (name === "AUTO_APPLY_CODEX" || name.toLowerCase() === "path") Reflect.deleteProperty(env, name);
+      const run = Bun.spawnSync([process.execPath, "-e", script], { cwd: join(import.meta.dir, ".."), env: { ...env, PATH: bin } });
+      const line = /RESULT(.*)/.exec(run.stdout.toString())?.[1];
+      if (!line) throw new Error(run.stderr.toString());
+      expect(JSON.parse(line)).toEqual({ before: true, quick: true, ticked: true, error: "codex is not installed", after: false });
+    },
+    60_000,
+  );
 });

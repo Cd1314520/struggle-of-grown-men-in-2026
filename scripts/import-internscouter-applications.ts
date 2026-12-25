@@ -10,7 +10,6 @@
 //   bun scripts/import-internscouter-applications.ts E:\Job_Search [--apply]
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { findTwin, getJob, insertJob, knownJobId, logEvent, moveJob } from "../src/db";
 import { applicationStarted, canMove, to, UNASSESSED, wasSent } from "../src/status";
 
 interface Row {
@@ -29,6 +28,8 @@ interface Status {
 const [dir, flag] = process.argv.slice(2);
 if (!dir) throw new Error("usage: bun scripts/import-internscouter-applications.ts <Internscouter folder> [--apply]");
 const apply = flag === "--apply";
+// Opening the database upgrades it, so a dry run, which needs none of it, leaves it closed.
+const store = apply ? await import("../src/db") : null;
 const statuses = JSON.parse(readFileSync(join(dir, "data", "status.json"), "utf8")) as Record<string, Status>;
 const postings = JSON.parse(readFileSync(join(dir, "data", "jobs_db.json"), "utf8")) as Record<string, { row?: Row }>;
 
@@ -46,10 +47,11 @@ for (const [key, st] of Object.entries(statuses)) {
     console.log(`  no posting for ${key} (${st.Status})`);
     continue;
   }
-  if (!apply) {
+  if (!store) {
     count(kind);
     continue;
   }
+  const { findTwin, getJob, insertJob, knownJobId, logEvent, moveJob } = store;
   const posting = { url: row.Link, source: "internscouter", company: row.Company, title: row.Title, location: row.Location ?? null, description: null };
   // A posting the app already has takes the status too, so it is not applied to again.
   const id = insertJob(posting) ?? knownJobId(row.Link) ?? findTwin(posting)?.id;

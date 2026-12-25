@@ -2,7 +2,7 @@
 
 The mailbox `{{mailbox}}` is dedicated to this job search. Find mail that arrived since {{since}} and work out what it means for the open applications listed below.
 
-- Use `gmail_search` (Gmail query syntax, e.g. `after:{{sinceDate}}`) and `gmail_read`. When a search returns `next_page`, call it again with that `page` until none comes back: after a few days away the mail since {{since}} fills several pages, and every one has to be read.
+- Use `gmail_search` (Gmail query syntax, e.g. `after:{{sinceSeconds}}`, that time in seconds) and `gmail_read`. When a search returns `next_page`, call it again with that `page` until none comes back: after a few days away the mail since {{since}} fills several pages, and every one has to be read.
 - Each application lists its open steps: things the employer asked for, and whose move each one is. A step **done by the candidate**, or a booked time that has passed, is waiting on the employer: mail that follows up on it (a next round, a rejection, "we received your assessment") answers it.
 - For each message about an application:
   - A new request (a questionnaire to fill in, an assessment, a link or request to book a time, an interview invitation, a request for more information): call `add_step` with the job id, its kind, a short title naming it ("HackerRank assessment, 90 min", "Book recruiter screen"), the deadline if the mail gives one, the link the candidate needs, and the message id. One message asking for two things is two steps.

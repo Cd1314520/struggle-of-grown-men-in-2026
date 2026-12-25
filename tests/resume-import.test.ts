@@ -1,9 +1,10 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA, PROFILE, STOCK_MAIN } from "../src/config";
 import { MAIN } from "../src/resume";
-import { acceptImport, importState } from "../src/resume-import";
+import { acceptImport, importState, reviseImport } from "../src/resume-import";
+import { Scheduler } from "../src/scheduler";
 
 describe("accepting a resume import", () => {
   it("replaces neither the resume nor the notes when the notes cannot be replaced", () => {
@@ -29,5 +30,47 @@ describe("accepting a resume import", () => {
       if (before !== null) writeFileSync(STOCK_MAIN, before);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("a resume import whose agent is gone", () => {
+  const dir = join(DATA, "resume-import");
+  const start = (state: object) => {
+    mkdirSync(join(dir, "work", "sources"), { recursive: true });
+    writeFileSync(join(dir, "state.json"), JSON.stringify(state));
+  };
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("is over, so it can be tried again, when the agent could not be started", async () => {
+    start({ status: "running", files: ["cv.txt"] });
+    await new Scheduler({
+      runWorker: () => {
+        throw new Error("no such program");
+      },
+    }).importResume();
+    expect(importState()).toMatchObject({ status: "failed", error: expect.stringContaining("no such program") as string });
+    expect(reviseImport("shorter")).toBeNull();
+  });
+
+  it("starts again for a change asked for while the last agent was still closing", async () => {
+    start({ status: "running", files: ["cv.txt"] });
+    const closing = Promise.withResolvers<{ status: "completed"; lastText: string }>();
+    let runs = 0;
+    const scheduler = new Scheduler({
+      runWorker: () => ({
+        done: ++runs === 1 ? closing.promise : Promise.resolve({ status: "completed" as const, lastText: "could not compile" }),
+        abort: () => undefined,
+      }),
+    });
+    const first = scheduler.importResume();
+    // The agent has handed in its draft; the owner asks for a change before its process has ended.
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ status: "failed", files: ["cv.txt"] }));
+    expect(reviseImport("shorter")).toBeNull();
+    const second = scheduler.importResume();
+    closing.resolve({ status: "completed", lastText: "" });
+    await Promise.all([first, second]);
+    expect(importState().status).not.toBe("running");
   });
 });

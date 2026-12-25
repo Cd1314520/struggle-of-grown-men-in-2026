@@ -892,3 +892,26 @@ describe("CDP proxy popup adoption and tab resilience", () => {
     }
   });
 });
+
+describe("CDP proxy callers", () => {
+  // A page that reaches the proxy through a name of its own sends that name as the Host; any page sends its Origin.
+  for (const scoped of [false, true])
+    it(`answers programs on this machine and no web page (${scoped ? "one application's" : "the whole browser's"} proxy)`, async () => {
+      const harness = createHarness(scoped ? { scopeTargetId: "target-1" } : {});
+      const at = `127.0.0.1:${harness.proxy.port}`;
+      const status = async (path: string, headers: Record<string, string>) => (await fetch(`http://${at}${path}`, { headers })).status;
+      try {
+        assert.equal(await status("/json/version", {}), 200);
+        assert.equal(await status("/json/version", { origin: "http://localhost:9000" }), 200);
+        assert.equal(await status("/json/version", { host: `rebound.example.invalid:${harness.proxy.port}` }), 403);
+        assert.equal(await status("/json/version", { origin: "https://page.example.invalid" }), 403);
+        assert.equal(await status("/json/version", { origin: "null" }), 403);
+        const socket = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+        assert.equal(await status("/devtools/page/target-1", { ...socket, origin: "https://page.example.invalid" }), 403);
+        const client = await harness.connectClient();
+        client.ws.close();
+      } finally {
+        await harness.cleanup();
+      }
+    });
+});

@@ -130,13 +130,15 @@ export function FocusPane({
   onBack: () => void;
 }) {
   const [draft, setDraft] = useState(() => drafts.get(group.key) ?? "");
-  const [gateId, setGateId] = useState(group.jobs[0]?.gateId ?? "");
+  const [chosen, setChosen] = useState(group.jobs[0]?.gateId ?? "");
   const [keep, setKeep] = useState(() => bankByDefault(group));
   const box = useRef<HTMLTextAreaElement>(null);
   const scopeHint = useId();
   const opts = choices(group),
     keyed = opts.length <= MAX_KEYED,
-    job = group.jobs.find(j => j.gateId === gateId) ?? group.jobs[0],
+    // The one chosen, or the first still open once a live update has closed that one: what is shown is what is answered.
+    job = group.jobs.find(j => j.gateId === chosen) ?? group.jobs[0],
+    gateId = job?.gateId ?? "",
     many = group.jobs.length > 1,
     context = contextText(group),
     missing =
@@ -250,7 +252,7 @@ export function FocusPane({
                 {many ? (
                   <>
                     {new Set(group.jobs.map(j => j.company)).size === 1 && <p className="pane-caption">{job.company}</p>}
-                    <ForJob group={group} gateId={gateId} onGateId={setGateId} />
+                    <ForJob group={group} gateId={gateId} onGateId={setChosen} />
                   </>
                 ) : (
                   <>

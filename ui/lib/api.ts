@@ -134,7 +134,8 @@ export const api = {
   answer: (gateId: string, answer: string, scope: "application" | "bank") =>
     post<AnswerResult>(`/api/questions/${encodeURIComponent(gateId)}/answer`, { answer, scope }),
   sendDigest: () => post<DigestResult>("/api/digest/send", {}),
-  saveProfile: (file: string, text: string) => request<{ ok: true }>(`/api/profile/${file}`, { method: "PUT", body: text, raw: true }),
+  // `base`: the text the edit started from. The server refuses the save when the file has changed since.
+  saveProfile: (file: string, text: string, base: string) => request<{ ok: true }>(`/api/profile/${file}`, { method: "PUT", body: { text, base } }),
   // `undefined` hands the setting back to config.yml's value.
   setSetting: (path: readonly string[], value: unknown) =>
     request<{ ok: true; restart: boolean }>("/api/settings", { method: "PUT", body: value === undefined ? { path, reset: true } : { path, value } }),
@@ -205,8 +206,7 @@ export const useReferrals = () => useQuery({ queryKey: ["referrals"], queryFn: a
 export const useOutreach = () => useQuery({ queryKey: ["outreach"], queryFn: api.outreach });
 export const useQuestions = () => useQuery({ queryKey: ["questions"], queryFn: api.questions });
 export const useBlockers = () => useQuery({ queryKey: ["blockers"], queryFn: api.blockers });
-export const useProfileFile = (file: string | null) =>
-  useQuery({ queryKey: ["profile", file], queryFn: () => api.profile(file ?? ""), enabled: !!file, staleTime: Infinity });
+export const useProfileFile = (file: string | null) => useQuery({ queryKey: ["profile", file], queryFn: () => api.profile(file ?? ""), enabled: !!file });
 
 // Refetch whatever is on screen now. Call after any write.
-export const refreshAll = () => queryClient.invalidateQueries({ predicate: q => q.queryKey[0] !== "profile" });
+export const refreshAll = () => queryClient.invalidateQueries();

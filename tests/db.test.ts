@@ -1021,6 +1021,22 @@ describe("postings, duplicates and sources", () => {
   `);
   });
 
+  it("lets the app answer while it looks for what changed, and finds it in any part of the table", () => {
+    scenario(`
+    db.transaction(() => {
+      for (let id = 1; id <= 2500; id++) job(id, { company: "Company " + id, title: "Data Engineer" });
+    })();
+    db.run("UPDATE jobs SET updated_at = datetime('now', '-1 day')");
+    store.dedupeExisting();
+    // Nothing changed since: reading the table is all there is to do, and it is done in parts.
+    assert.ok([...store.dedupeSweep(-1)].length > 1);
+    db.run("UPDATE jobs SET (company, company_key, dedupe_key) = (SELECT company, company_key, dedupe_key FROM jobs WHERE id = 7), updated_at = datetime('now', '+1 minute') WHERE id = 1700");
+    job(2501, { company: "Company 9", title: "Data Engineer" });
+    store.dedupeExisting();
+    assert.deepEqual([7, 9, 1700, 2500, 2501].map(id => store.getJob(id) !== null), [true, true, false, true, false]);
+  `);
+  });
+
   it("never folds away a job whose application starts while the sweep is paused", () => {
     scenario(`
     job(1, { company: "Acme", title: "Data Engineer", status: "found" });

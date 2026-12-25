@@ -1,6 +1,5 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import tailwind from "bun-plugin-tailwind";
 import { ROOT } from "./config";
 
 const UI = process.env["AUTO_APPLY_UI"] ?? join(ROOT, "ui");
@@ -29,6 +28,8 @@ function build(): Promise<Bundle> {
   const at = sourcesChanged();
   if (bundle?.at === at) return Promise.resolve(bundle);
   building ??= (async () => {
+    // Loaded with the first build, not with the server: it is several MB, slow to read from a busy disk at start.
+    const { default: tailwind } = await import("bun-plugin-tailwind");
     const built = await Bun.build({
       entrypoints: [join(UI, "app.tsx")],
       root: UI,

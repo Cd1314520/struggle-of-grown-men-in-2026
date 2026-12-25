@@ -9,7 +9,11 @@ import { to } from "./status";
 import { addCompanyTool, render, workDir } from "./worker-tools";
 
 const LOCATE_BATCH = 8;
-const NOT_EMPLOYER = /(linkedin|indeed|dice|ziprecruiter|glassdoor|simplyhired|monster|lensa|builtin|jooble|talent|careerbuilder|jobgether|google)\.com\//i;
+// Job sites by their own domain, not any name that ends like one. Of Google only its search (and its job
+// listings there): careers.google.com and google.com/about/careers are Google as an employer.
+const NOT_EMPLOYER =
+  /^https?:\/\/(?:(?:[\w-]+\.)*(?:linkedin|indeed|dice|ziprecruiter|glassdoor|simplyhired|monster|lensa|builtin|jooble|talent|careerbuilder|jobgether)\.com(?::\d+)?(?:[/?#]|$)|(?:www\.)?google\.com\/(?:search|url)\b)/i;
+export const isJobSite = (url: string) => NOT_EMPLOYER.test(url);
 export const locatePerDay = () => config.limits.locatePerDay ?? 40;
 // Steps (searches, pages read) a job may cost the search agent, counted over its batch; 0 = no cap.
 export const locateSteps = () => config.limits.locateSteps ?? 0;
@@ -85,7 +89,7 @@ export async function locateEmployerPostings(run: RunWorker) {
               url = arg.str(args, "url");
             const job = open.get(job_id);
             if (!job) return "ERROR: unknown job id, or already reported.";
-            if (!/^https?:\/\//i.test(url) || NOT_EMPLOYER.test(url))
+            if (!/^https?:\/\//i.test(url) || isJobSite(url))
               return "ERROR: that is a job site, not the employer's own posting. Find the employer's page or call no_posting.";
             const status = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(20_000) }).then(
               r => r.status,

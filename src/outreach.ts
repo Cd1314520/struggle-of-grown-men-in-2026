@@ -329,7 +329,8 @@ export async function syncReferralMail(): Promise<{ checked: number; updates: nu
     }
     if (c.email && /^[^\s@"]+@[^\s@"]+$/.test(c.email)) {
       const sent = await gmail.search(`in:sent to:${c.email} -from:${c.email}`, PER_SEARCH);
-      const got = await gmail.search(`from:${c.email}`, PER_SEARCH);
+      // An automatic answer says so in its headers, whatever its subject.
+      const got = (await gmail.search(`from:${c.email}`, PER_SEARCH)).filter(m => !m.autoReply);
       bumps.push(...emailBumps(c.added_on, sent.map(header), got.map(header), tz, c.messaged_on ?? c.followed_up_on));
     }
     checked++;

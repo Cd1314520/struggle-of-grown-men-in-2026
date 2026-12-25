@@ -236,6 +236,24 @@ describe("the mailbox agent's brief", () => {
   `);
   });
 
+  it("asks Gmail for mail since a moment, not since a day, which starts at another hour there", () => {
+    scenario(`
+    const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
+    const { trackMailbox } = await import(${JSON.stringify(join(import.meta.dir, "../src/track.ts"))});
+    kvSet("gmail.refresh", "token");
+    kvSet("last.track", "2026-10-21T01:30:00.000Z"); // the evening of the 20th in the US
+    job(1);
+    let prompt = "";
+    await trackMailbox(opts => {
+      prompt = opts.prompt;
+      return { done: Promise.resolve({ status: "completed", lastText: "" }), abort: () => undefined };
+    });
+    const after = Number(/after:(\\d+)\`/.exec(prompt)?.[1]) * 1000;
+    const since = Date.parse("2026-10-21T01:30:00.000Z");
+    assert.ok(after <= since && after > since - 864e5, prompt.slice(0, 600));
+  `);
+  });
+
   it("lets the tracker reach an application older than the ones listed in its prompt", () => {
     scenario(`
     const { kvSet } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});

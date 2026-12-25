@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { addCompany, loadCompanies, watchBoardOf } from "../src/ats";
 import { confirmsSubmit } from "../src/auto";
 import { config, PROFILE } from "../src/config";
-import { db, getJob, insertJob, recentEvents } from "../src/db";
+import { db, getJob, insertJob, kvGet, recentEvents } from "../src/db";
 import { employerListing, loadEmployers } from "../src/employers";
 import { profileProblems, requireProfile } from "../src/profile";
+import { scanSources } from "../src/scan";
 import { fillQueue, reviewStandingApprovals, Scheduler } from "../src/scheduler";
 import { createHandler } from "../src/server";
 import { setupStatus } from "../src/setup";
@@ -127,21 +128,79 @@ describe("a broken companies.yml", () => {
   });
 });
 
+describe("a scan that also looks for new companies", () => {
+  it("reads the feeds all the same when a list it needs is broken", async () => {
+    const was = { feeds: config.feeds, boards: config.boards };
+    const real = globalThis.fetch;
+    const before = recentEvents(1)[0]?.id ?? 0;
+    const feed = Object.keys(config.feeds ?? {})[0] ?? "";
+    const targets = join(PROFILE, "targets.md");
+    const wanted = readFileSync(targets, "utf8");
+    try {
+      db.run("UPDATE jobs SET status = 'skipped' WHERE status = 'found'"); // the files of a run share one database
+      delete config.boards;
+      config.feeds = { [feed]: { ...config.feeds?.[feed], minutes: 1 } };
+      globalThis.fetch = Object.assign(() => Promise.resolve(new Response("", { status: 404 })), { preconnect: real.preconnect });
+      writeFileSync(targets, "Software internships.\n");
+      writeFileSync(companies, "companies: none\n");
+      writeFileSync(employers, BROKEN_YAML);
+      await scanSources(
+        () => {
+          throw new Error("no agent is needed here");
+        },
+        { discover: true },
+      );
+      expect(kvGet(`last.feed.${feed}`)).not.toBeNull();
+      expect(recentEvents(50).some(e => e.id > before && e.message.startsWith("discover: "))).toBe(true);
+    } finally {
+      globalThis.fetch = real;
+      writeFileSync(targets, wanted);
+      Object.assign(config, was);
+    }
+  });
+});
+
 describe("saving a profile file", () => {
-  it("refuses a companies.yml or employers.yml that is broken, and keeps the one there", async () => {
+  const editor = () => {
     const scheduler = new Scheduler();
     scheduler.pump = () => undefined;
     const handle = createHandler(scheduler);
-    const put = (file: string, body: string) => handle(new Request(`http://localhost/api/profile/${file}`, { method: "PUT", body }));
+    const put = (file: string, body: unknown) =>
+      handle(new Request(`http://localhost/api/profile/${file}`, { method: "PUT", body: typeof body === "string" ? body : JSON.stringify(body) }));
+    const get = async (file: string) => (await handle(new Request(`http://localhost/api/profile/${file}`))).text();
+    return { put, get };
+  };
+
+  it("refuses an edit of an older copy, so what the app wrote meanwhile stays", async () => {
+    const { put, get } = editor();
+    const base = await get("companies.yml");
+    expect(addCompany(ACME)).toBe(true);
+    const written = readFileSync(companies, "utf8");
+    const late = await put("companies.yml", { text: "companies: []\n", base });
+    expect(late.status).toBe(409);
+    expect(((await late.json()) as { error: string }).error).toContain("has changed since you started editing");
+    expect(readFileSync(companies, "utf8")).toBe(written);
+    expect((await put("companies.yml", { text: "companies: []\n", base: await get("companies.yml") })).status).toBe(200);
+    expect(readFileSync(companies, "utf8")).toBe("companies: []\n");
+  });
+
+  it("refuses a page opened before the app was updated, which does not say what it started from", async () => {
+    const res = await editor().put("companies.yml", { text: "companies: []\n" });
+    expect(res.status).toBe(409);
+    expect(readFileSync(companies, "utf8")).toBe(saved.get(companies) ?? "");
+  });
+
+  it("refuses a companies.yml or employers.yml that is broken, and keeps the one there", async () => {
+    const { put, get } = editor();
     for (const [name, file, bad, good] of [
       ["companies.yml", companies, "companies: [", "companies:\n  - {name: Acme, ats: greenhouse, slug: acme}\n"],
       ["employers.yml", employers, BROKEN_YAML, "frontier: [Fictional Labs]\n"],
     ] as const) {
-      const res = await put(name, bad);
+      const res = await put(name, { text: bad, base: await get(name) });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toContain(`profile/${name} is broken`);
       expect(readFileSync(file, "utf8")).toBe(saved.get(file) ?? "");
-      expect((await put(name, good)).status).toBe(200);
+      expect((await put(name, { text: good, base: await get(name) })).status).toBe(200);
       expect(readFileSync(file, "utf8")).toBe(good);
     }
   });

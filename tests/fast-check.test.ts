@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { needsSqlRules, relatedTests } from "../scripts/fast-check";
 
 const sources: Record<string, string> = {
@@ -42,4 +45,51 @@ describe("needsSqlRules", () => {
   test("files the rules do not read need no run", () => {
     expect(needsSqlRules(["docs/operations.md", "ui/lib/format.ts", "tests/stats.test.ts"], [])).toBe(false);
   });
+});
+
+describe("the check of a commit", () => {
+  // The script in a repository of its own, whose typecheck only says that it ran.
+  const inFolder = (use: (dir: string, git: (...args: string[]) => void, check: () => { code: number; out: string }) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "auto-apply-fast-check-"));
+    // Run from a commit hook, git names this repository in the environment.
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))), GIT_CEILING_DIRECTORIES: tmpdir() };
+    try {
+      for (const folder of ["scripts", "tests", "ui"]) mkdirSync(join(dir, folder));
+      copyFileSync(join(import.meta.dir, "../scripts/fast-check.ts"), join(dir, "scripts/fast-check.ts"));
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: "echo types were checked" } }));
+      writeFileSync(join(dir, "ui/gone.ts"), "export const gone = 1;\n");
+      use(
+        dir,
+        (...args) => {
+          const { exitCode, stderr } = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd: dir, env });
+          if (exitCode !== 0) throw new Error(stderr.toString());
+        },
+        () => {
+          const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, "scripts/fast-check.ts"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+          return { code: exitCode, out: `${stdout.toString()}${stderr.toString()}` };
+        },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a commit that only deletes a file is still typechecked: something may import it", () => {
+    inFolder((_dir, git, check) => {
+      git("init", "-q");
+      git("add", "-A");
+      git("commit", "-qm", "start");
+      expect(check()).toMatchObject({ code: 0, out: expect.stringContaining("no changed files") as string });
+      git("rm", "-q", "ui/gone.ts");
+      expect(check()).toMatchObject({ code: 0, out: expect.stringContaining("types were checked") as string });
+    });
+  }, 60_000);
+
+  test("a git that fails stops the commit instead of finding nothing to check", () => {
+    inFolder((_dir, _git, check) => {
+      const { code, out } = check();
+      expect(code).not.toBe(0);
+      expect(out).not.toContain("no changed files");
+    });
+  }, 60_000);
 });

@@ -20,3 +20,16 @@ describe("draftStore.saved", () => {
     draftStore.clear("answers.md");
   });
 });
+
+describe("the copy an edit started from", () => {
+  it("stays the one first shown when the file is read again, and moves on with a save", () => {
+    queryClient.setQueryData(["profile", "answers.md"], "first");
+    draftStore.set("answers.md", "first, edited");
+    queryClient.setQueryData(["profile", "answers.md"], "first, and an answer the app kept");
+    draftStore.set("answers.md", "first, edited more");
+    expect(draftStore.base("answers.md")).toBe("first");
+    draftStore.saved("answers.md", "first, edited");
+    expect(draftStore.base("answers.md")).toBe("first, edited");
+    draftStore.clear("answers.md");
+  });
+});

@@ -1,6 +1,7 @@
 import { fetchCompany, htmlToText, posted, type Ats, type Company, type Posting } from "./ats";
 import { config } from "./config";
-import { companyKey, findTwin, knownUrl, kvGet, kvSet, sameText, type Job } from "./db";
+import { companyKey, findTwin, knownUrl, kvGet, kvSet, logEvent, sameText, type Job } from "./db";
+import { errorMessage } from "./errors";
 import { placeOf } from "./location";
 
 export interface Boards {
@@ -41,8 +42,8 @@ const text = (html: string | undefined) =>
     .trim();
 
 const LINKEDIN_PAGE = 10;
-async function linkedin(b: Boards): Promise<Posting[]> {
-  const out: Posting[] = [];
+// The readers add to `out` as they go, so a block part way leaves what was read before it.
+async function linkedin(b: Boards, out: Posting[]) {
   const seen = new Set<string>();
   const hours = windowHours("linkedin", b);
   const pages = b.linkedin?.pages ?? 2;
@@ -95,7 +96,6 @@ async function linkedin(b: Boards): Promise<Posting[]> {
       if (!fresh || cards.length < LINKEDIN_PAGE) break;
     }
   }
-  return out;
 }
 
 export async function linkedinDescription(url: string): Promise<string | null> {
@@ -138,8 +138,7 @@ interface IndeedResponse {
   data?: { jobSearch?: { results?: { job?: IndeedJob | null }[] | null } | null } | null;
   errors?: unknown;
 }
-async function indeed(b: Boards): Promise<Posting[]> {
-  const out: Posting[] = [];
+async function indeed(b: Boards, out: Posting[]) {
   const seen = new Set<string>();
   const hours = windowHours("indeed", b);
   let requests = 0;
@@ -170,10 +169,9 @@ async function indeed(b: Boards): Promise<Posting[]> {
       });
     }
   }
-  return out;
 }
 
-const readers: Record<Board, (b: Boards) => Promise<Posting[]>> = { linkedin, indeed };
+const readers: Record<Board, (b: Boards, out: Posting[]) => Promise<void>> = { linkedin, indeed };
 
 export const boardNames = () => BOARDS.filter(n => Number(config.boards?.[n]?.minutes) > 0);
 export const boardMinutes = (name: Board) => {
@@ -185,18 +183,21 @@ export const boardMinutes = (name: Board) => {
 export async function fetchBoard(name: Board): Promise<Posting[]> {
   if (Date.now() < Date.parse(kvGet(`board.${name}.blockedUntil`) ?? "1970-01-01")) return [];
   const started = new Date().toISOString();
+  const postings: Posting[] = [];
   try {
     if (!config.boards) throw new Error("no boards are configured");
-    const postings = await readers[name](config.boards);
+    await readers[name](config.boards, postings);
     kvSet(`last.board.${name}.ok`, started);
-    return postings;
   } catch (err) {
+    let failure = err;
     if (err instanceof Blocked) {
       kvSet(`board.${name}.blockedUntil`, new Date(Date.now() + BLOCK_HOURS * 3600_000).toISOString());
-      throw new Error(`${err.message}; not asking again for ${BLOCK_HOURS}h`, { cause: err });
+      failure = new Error(`${err.message}; not asking again for ${BLOCK_HOURS}h`, { cause: err });
     }
-    throw err;
+    if (!postings.length) throw failure;
+    logEvent("error", `feed ${name}: ${errorMessage(failure)} (keeping the ${postings.length} postings read before that)`);
   }
+  return postings;
 }
 
 const PROBE: Ats[] = ["greenhouse", "lever", "ashby"];

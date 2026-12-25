@@ -842,7 +842,11 @@ export function createHandler(scheduler: Scheduler) {
       if (!PROFILE_FILES.includes(name)) return fail("unknown profile file", 404);
       const file = profilePath(name);
       if (req.method === "PUT") {
-        const text = await req.text();
+        const { text, base } = await body();
+        if (typeof text !== "string" || typeof base !== "string") return fail("this page is out of date; reload it, then make the change again", 409);
+        // The app writes to these files too (kept answers, boards it found): an edit of an older copy would undo that.
+        if (base !== readProfileFile(name).replace(/^\uFEFF/, ""))
+          return fail(`${name} has changed since you started editing. Copy your changes, press Cancel, and make them again on the current version`, 409);
         try {
           PROFILE_CHECKS[name]?.(text);
         } catch (err) {
@@ -853,7 +857,7 @@ export function createHandler(scheduler: Scheduler) {
         scheduler.pump();
         return json({ ok: true });
       }
-      return new Response(existsSync(file) ? readFileSync(file, "utf8") : "", { headers: { "content-type": "text/plain; charset=utf-8" } });
+      return new Response(readProfileFile(name), { headers: { "content-type": "text/plain; charset=utf-8" } });
     }
 
     const slot = Math.min(Math.max(0, Number(url.searchParams.get("browser")) || 0), browserCount() - 1);
@@ -889,7 +893,6 @@ export function createHandler(scheduler: Scheduler) {
 export function main() {
   const seeded = seedProfile();
   if (seeded.length) logEvent("system", `Copied the example ${seeded.join(", ")} into profile/: fill them in on the Profile page`);
-  void modelCatalog();
   const scheduler = new Scheduler();
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -897,6 +900,8 @@ export function main() {
     idleTimeout: 0,
     fetch: createHandler(scheduler),
   });
+  // Once the port is open: it looks for programs, which can take a while on a busy machine.
+  void modelCatalog();
   for (const sig of ["SIGINT", "SIGTERM"] as const)
     process.on(sig, () => {
       scheduler.stop();

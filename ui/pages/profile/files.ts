@@ -15,15 +15,18 @@ export const PLACEHOLDER = "TODO-FILL";
 
 export const needsFilling = (problems: readonly string[], file: string) => problems.some(p => p === file || (p === "resume" && file.endsWith(".typ")));
 
-const drafts = new Map<string, string>();
+// `base`: the file as it was when the edit began. The app writes some of these files too (answers.md,
+// companies.yml), and a save must not put an older copy back over what it wrote.
+const drafts = new Map<string, { text: string; base: string }>();
 const listeners = new Set<() => void>();
 const changed = () => {
   for (const l of listeners) l();
 };
 export const draftStore = {
-  get: (file: string) => drafts.get(file),
+  get: (file: string) => drafts.get(file)?.text,
+  base: (file: string) => drafts.get(file)?.base,
   set: (file: string, text: string) => {
-    drafts.set(file, text);
+    drafts.set(file, { text, base: drafts.get(file)?.base ?? queryClient.getQueryData<string>(["profile", file]) ?? "" });
     changed();
   },
   clear: (file: string) => {
@@ -34,7 +37,9 @@ export const draftStore = {
   // `sent`; text typed while the request was in flight stays, and shows as unsaved.
   saved: (file: string, sent: string) => {
     queryClient.setQueryData(["profile", file], sent);
-    if (drafts.get(file) === sent) drafts.delete(file);
+    const left = drafts.get(file);
+    if (left?.text === sent) drafts.delete(file);
+    else if (left) drafts.set(file, { text: left.text, base: sent });
     changed();
   },
   subscribe: (cb: () => void) => {
@@ -43,7 +48,7 @@ export const draftStore = {
       listeners.delete(cb);
     };
   },
-  unsaved: (file?: string) => [...drafts].some(([f, text]) => (file === undefined || f === file) && text !== queryClient.getQueryData<string>(["profile", f])),
+  unsaved: (file?: string) => [...drafts].some(([f, d]) => (file === undefined || f === file) && d.text !== d.base),
 };
 
 addEventListener("beforeunload", ev => {

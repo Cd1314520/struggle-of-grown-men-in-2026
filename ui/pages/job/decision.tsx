@@ -528,6 +528,8 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       evidence,
     };
   } else if (kind === "confirm_submit" && gate) {
+    // Text not sent yet keeps its box open, and the approval waits: approving would submit without the change.
+    const unsent = !!change.trim();
     d = {
       ...base,
       placement: "card",
@@ -537,7 +539,7 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
       body: (
         <div className="flex flex-col gap-4">
           <Entered text={gate.text} />
-          {changing && (
+          {(changing || unsent) && (
             <div className="flex animate-in flex-col gap-3 border-t border-border pt-4">
               <AnswerBox
                 label="Changes for this application"
@@ -556,6 +558,7 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
                   variant="ghost"
                   size="sm"
                   onClick={() => {
+                    setChange("");
                     setChanging(false);
                   }}
                 >
@@ -577,19 +580,20 @@ export function useDecision(job: JobDetail, kind: DecisionKind | null, a: JobAct
           )}
         </div>
       ),
-      primary: { key: "respond", label: "Approve submission", icon: <Send />, run: () => void a.act("respond", "approve") },
-      secondary: changing
-        ? []
-        : [
-            {
-              key: "change",
-              label: "Change something",
-              icon: <PenLine />,
-              run: () => {
-                setChanging(true);
+      primary: unsent ? undefined : { key: "respond", label: "Approve submission", icon: <Send />, run: () => void a.act("respond", "approve") },
+      secondary:
+        changing || unsent
+          ? []
+          : [
+              {
+                key: "change",
+                label: "Change something",
+                icon: <PenLine />,
+                run: () => {
+                  setChanging(true);
+                },
               },
-            },
-          ],
+            ],
       menu: [...hold, reject()],
       evidence,
     };

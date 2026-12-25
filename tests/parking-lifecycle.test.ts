@@ -98,3 +98,65 @@ describe("durable parking lifecycle", () => {
   });
   it("bounds hung release cleanup and ignores its late response after slot takeover", () => runScenarios(["cleanup-hung"]));
 });
+
+describe("an application turned away as it starts", () => {
+  it("costs neither the day's allowance nor the gap before the next new one", async () => {
+    const root = mkdtempSync(join(tmpdir(), "auto-apply-quota-"));
+    const at = (file: string) => JSON.stringify(join(import.meta.dir, "../src", file));
+    const script = `
+      import assert from "node:assert/strict";
+      const { writeFileSync } = await import("node:fs");
+      const { config, jobDir } = await import(${at("config.ts")});
+      const { MAIN, PDF_NAME } = await import(${at("resume.ts")});
+      config.targets.holdBack = false;
+      config.concurrency = { prep: 0, fill: 1 };
+      config.fillPauseSeconds = [0, 0];
+      config.limits.applyPerDay = 100;
+      config.limits.applySpreadHours = 24;
+      const { db, getJob, insertJob, kvGet } = await import(${at("db.ts")});
+      const { usedToday } = await import(${at("limits.ts")});
+      const { Scheduler } = await import(${at("scheduler.ts")});
+      const never = new Promise(() => {});
+      const scheduler = new Scheduler({
+        runWorker: () => { throw new Error("no agent is needed here"); },
+        browser: { ensureChrome: () => never, tabs: async () => [], pruneTabs: async () => {}, closeApplicationTab: async () => {} },
+      });
+      const add = (url, company, daysOld) => {
+        const id = insertJob({ url, source: "manual", company, title: "Intern", location: null, description: null }, "approved");
+        db.query("UPDATE jobs SET approved_by = 'user', posted_at = ? WHERE id = ?").run(new Date(Date.now() - daysOld * 864e5).toISOString(), id);
+        return id;
+      };
+      const deadEnd = add("https://jobs.lever.co/fictional/1", "Fictional One", 3);
+      const next = add("https://jobs.example.com/2", "Fictional Two", 4);
+      for (const file of [MAIN, PDF_NAME]) writeFileSync(jobDir(next) + "/" + file, "placeholder");
+      scheduler.pump();
+      assert.equal(getJob(deadEnd).status, "skipped");
+      assert.equal(usedToday("fill"), 0);
+      assert.equal(kvGet("fill.nextNewAt"), null);
+      for (let i = 0; i < 200 && getJob(next).status !== "filling"; i++) await Bun.sleep(5);
+      assert.equal(getJob(next).status, "filling", "the next one does not wait");
+      assert.equal(usedToday("fill"), 1);
+      assert.ok(Number(kvGet("fill.nextNewAt")) > Date.now());
+      process.exit(0);
+    `;
+    try {
+      for (const dir of ["data", "profile", "resume"]) mkdirSync(join(root, dir));
+      const proc = Bun.spawn([process.execPath, "--eval", script], {
+        cwd: resolve(import.meta.dir, ".."),
+        env: {
+          ...process.env,
+          AUTO_APPLY_DATA: join(root, "data"),
+          AUTO_APPLY_PROFILE: join(root, "profile"),
+          AUTO_APPLY_RESUME_DIR: join(root, "resume"),
+          AUTO_APPLY_PORT: "19000",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      assert.equal(code, 0, `${out}\n${err}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

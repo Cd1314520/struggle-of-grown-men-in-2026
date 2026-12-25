@@ -7,12 +7,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
-const git = (...args: string[]) =>
-  Bun.spawnSync(["git", ...args], { cwd: ROOT })
-    .stdout.toString()
+function git(...args: string[]) {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["git", ...args], { cwd: ROOT });
+  // No answer is not "nothing changed".
+  if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed (${exitCode}): ${stderr.toString().trim()}`);
+  return stdout
+    .toString()
     .split("\n")
     .map(line => line.trim())
     .filter(Boolean);
+}
 
 // A change to any of these can break any test: run them all.
 const EVERYTHING = [/^package\.json$/, /^bun\.lock$/, /^bunfig\.toml$/, /^tsconfig\.json$/, /^tests\/setup\.ts$/, /^tests\/fixtures\//];
@@ -50,13 +54,13 @@ function run(label: string, cmd: string[]) {
 
 if (import.meta.main) {
   const named = process.argv.indexOf("--files");
-  const changed = (
+  // Deleted files too: what still imports one breaks. Only the checks that read a file leave them out.
+  const changed =
     named >= 0
       ? process.argv.slice(named + 1)
       : process.argv.includes("--worktree")
         ? [...git("diff", "--name-only", "HEAD"), ...git("ls-files", "--others", "--exclude-standard")]
-        : git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
-  ).filter(file => existsSync(join(ROOT, file)));
+        : git("diff", "--cached", "--name-only", "--no-renames");
   if (!changed.length) {
     console.log("fast-check: no changed files");
     process.exit(0);
@@ -64,13 +68,15 @@ if (import.meta.main) {
   const testFiles = readdirSync(join(ROOT, "tests"))
     .filter(name => /\.test\.tsx?$/.test(name))
     .map(name => `tests/${name}`);
-  const tests = relatedTests(changed, testFiles, test => readFileSync(join(ROOT, test), "utf8"));
-  const lintable = changed.filter(file => /\.(ts|tsx|js|mjs|cjs)$/.test(file));
+  const present = changed.filter(file => existsSync(join(ROOT, file)));
+  const related = relatedTests(changed, testFiles, test => readFileSync(join(ROOT, test), "utf8"));
+  const tests = related === "all" ? related : related.filter(test => existsSync(join(ROOT, test)));
+  const lintable = present.filter(file => /\.(ts|tsx|js|mjs|cjs)$/.test(file));
   const bun = process.execPath;
 
   let ok = run("typecheck", [bun, "run", "typecheck"]);
   if (lintable.length) ok = run("lint (changed files)", [bun, "x", "eslint", "--cache", "--cache-strategy", "content", "--no-warn-ignored", ...lintable]) && ok;
-  ok = run("format (changed files)", [bun, "x", "prettier", "--check", "--ignore-unknown", ...changed]) && ok;
+  if (present.length) ok = run("format (changed files)", [bun, "x", "prettier", "--check", "--ignore-unknown", ...present]) && ok;
   if (tests === "all") ok = run("tests (all: a shared file changed)", [bun, "run", "test"]) && ok;
   else if (tests.length) ok = run(`tests (${tests.length} related files)`, [bun, "test", "--timeout", "60000", ...tests.map(test => `./${test}`)]) && ok;
   else console.log("\n> tests: none related to the changed files");

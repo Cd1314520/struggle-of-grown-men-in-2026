@@ -4,7 +4,7 @@ import { DATA } from "./config";
 import { placeOf } from "./location";
 import { companyKey, squash } from "./company-key";
 import { archivedDescription, archivePathFor, restoreDescription } from "./job-archive";
-import { connectDatabase, migrate, MIGRATIONS, plainBackupWarning, plainPasswordBackup } from "./schema";
+import { connectDatabase, migrate, MIGRATIONS, openDatabase, plainBackupWarning, plainPasswordBackup } from "./schema";
 import { applicationStarted, AWAITING_OUTCOME, canMove, NOT_STARTED, OFF_BOARD, PARKED, to, UNASSESSED, type HoldReason, type Status } from "./status";
 
 // SQL lives with the module that owns the table: jobs, job_sources, status_changes, events and kv here,
@@ -22,8 +22,11 @@ refuseLiveDataUnderTest();
 
 const DB_PATH = join(DATA, "app.db");
 const dbExisted = existsSync(DB_PATH);
-export const db = connectDatabase(DB_PATH, "create");
-const appliedMigrations = migrate(db);
+// A script that only reads (src/db-readonly.ts) neither upgrades the app's database nor writes to it. With no
+// database yet it reads an empty one in memory.
+const readOnly = process.env["AUTO_APPLY_DB_READONLY"] === "1";
+export const db = readOnly && dbExisted ? openDatabase(DB_PATH, "readonly") : connectDatabase(readOnly ? ":memory:" : DB_PATH, "create");
+const appliedMigrations = readOnly && dbExisted ? [] : migrate(db);
 
 export interface Job {
   id: number;
@@ -715,6 +718,7 @@ export async function dedupeInBackground() {
   for (const _ of dedupeSweep()) await Bun.sleep(0);
 }
 const SLICE_MS = 50;
+const SWEEP_BLOCK = 1000;
 // Only rows nothing has acted on yet may be folded away; the most advanced row of a set is kept.
 const foldRank = (st: Status) => (st === "skipped" ? 0 : st === "found" ? 1 : st === "held" ? 2 : UNASSESSED.includes(st) ? 3 : 9);
 // Exported for tests, which pass a negative slice to pause before every employer and every row.
@@ -739,12 +743,25 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
     db.query("UPDATE jobs SET dedupe_key = ?, company_key = ? WHERE id = ?").run(dedupeKey(j.company, j.title), key, j.id);
   }
   kvSet("dedupe.version", DEDUPE_VERSION);
+  // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
+  let since = performance.now();
+  const due = () => performance.now() - since > sliceMs;
+  // updated_at has no index, so this reads the whole table: a block of ids at a time, since on a cold disk
+  // it takes the better part of a minute and the app must answer meanwhile.
   if (swept)
-    for (const r of db
-      .query<{ id: number; company_key: string }, [number, string]>("SELECT id, company_key FROM jobs WHERE id > ? OR updated_at >= ?")
-      .all(swept.id, swept.at)) {
-      changed.add(r.id);
-      keys.add(r.company_key);
+    for (let from = 0; from < now.id; from += SWEEP_BLOCK) {
+      if (due()) {
+        yield;
+        since = performance.now();
+      }
+      for (const r of db
+        .query<{ id: number; company_key: string }, [number, number, number, string]>(
+          "SELECT id, company_key FROM jobs WHERE id > ? AND id <= ? AND (id > ? OR updated_at >= ?)",
+        )
+        .all(from, from + SWEEP_BLOCK, swept.id, swept.at)) {
+        changed.add(r.id);
+        keys.add(r.company_key);
+      }
     }
   const groups = swept
     ? [...keys]
@@ -758,9 +775,6 @@ export function* dedupeSweep(sliceMs = SLICE_MS): Generator<void> {
     "SELECT status, resume_sha, resume_frozen_at, fill_checkpoint, submitted_at, url, source, location FROM jobs WHERE id = ?",
   );
   let merged = 0;
-  // A pause every SLICE_MS of work, also inside one employer: one with thousands of postings took minutes.
-  let since = performance.now();
-  const due = () => performance.now() - since > sliceMs;
   for (const key of groups) {
     if (due()) {
       yield;

@@ -12,7 +12,7 @@ import * as gmail from "./gmail";
 import type { ModelCatalog } from "./models";
 import { isExample, profileProblems } from "./profile";
 import { stockResume } from "./resume";
-import { codexBinary } from "./codex";
+import { codexInstalled } from "./codex";
 import { agyBinary } from "./antigravity";
 import { stageModels } from "./providers";
 import { harnessOf, usesPlaywright, type HarnessId } from "./worker";
@@ -52,7 +52,7 @@ const PROGRAMS: { name: string; purpose: string; required: () => boolean; found?
     name: "codex",
     purpose: "Runs the agents on Codex's models (codex/…); the Codex desktop app's CLI also counts",
     required: () => onHarness("codex"),
-    found: () => !!codexBinary(),
+    found: codexInstalled,
   },
   {
     name: "agy",
