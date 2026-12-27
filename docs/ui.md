@@ -41,7 +41,7 @@ Search is literal, not an eligibility judgment. All query terms must occur somew
 | `GET /api/models?refresh`, `PUT /api/models/:stage` | the model catalog (omp's and Claude Code's, with `errors` per harness) and each stage's model; a PUT (`{ model }`, null for omp's default) writes `config.local.yml` (`src/models.ts`) |
 | `GET /api/resume` | `ResumeState`: the stock resume (pages, compile error), the import under way and its latest steps, the notes. Pages: `/api/resume/{stock,draft}.png?page=N` and `.pdf` |
 | `POST /api/resume/import` (form: `files`, `note`), `/import/{revise,accept,discard,cancel}`, `/api/resume/example` | the resume import (`src/resume-import.ts`) |
-| `GET /api/referrals`, `POST /api/referrals/{contacts,contacts/:id,import,mail}` | referral outreach: the Referrals page (`docs/referrals.md`) |
+| `GET /api/referrals`, `GET /api/referrals/stats`, `POST /api/referrals/{contacts,contacts/:id,checked,import,mail}` | referral outreach: the Referrals page (`docs/referrals.md`) |
 
 ## Design rules
 
@@ -80,7 +80,7 @@ Navigation, shortcut keys and controls have their own compact scale. Don't use c
 
 **Lists.** One system, in `components/ui/list.tsx`, inside a `Workspace` (or a `ListBody`):
 
-- **No columns, ever.** No column header row, no grid of cells, no `role=columnheader`, at any width. Every row has the same parts on a 1920px desktop, beside an open record and on a phone; only how they wrap changes.
+- **No columns, ever.** No column header row, no grid of cells, no `role=columnheader`, at any width (the one exception is the People table on the Referrals Stats tab, a report rather than a list). Every row has the same parts on a 1920px desktop, beside an open record and on a phone; only how they wrap changes.
 - **`ListRow`** puts the title first. The employer or essential context comes next. If the user needs a reason, show it as a separate line. Keep only facts that help choose a row; move other evidence into the record. Titles and retained facts wrap at every width, including long, unbroken identifiers.
 - Optional icons and action buttons may sit beside the text; do not use the action slot as another column of facts. Rows grow with their contents, with a separating hairline and a minimum 48px hit area.
 - **`ListGroup`** is the sticky group heading (day, employer, or application stage). Its count belongs with its label. A supplemental hint, if necessary, appears below.

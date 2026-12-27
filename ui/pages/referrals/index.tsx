@@ -2,7 +2,7 @@
 // never sends a message and never opens LinkedIn: the owner copies a draft, sends it from their own
 // browser or mail, and marks where the contact stands (src/outreach.ts).
 import { ChevronRight, Copy, ExternalLink, Mail, Plus, Trash2, TriangleAlert, Upload, UserPlus } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { ReferralContact, ReferralsState } from "../../../src/api-types";
 import {
@@ -30,6 +30,7 @@ import {
 import { api, refreshAll, useReferrals } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { href } from "../../lib/router";
+import { ReferralStatsTab } from "./stats";
 
 const STAGES = [
   ["drafted", "Drafted"],
@@ -210,7 +211,7 @@ function ContactPanel({ c, state }: { c: ReferralContact; state: ReferralsState 
 function ContactRow({ c, state, open, onToggle }: { c: ReferralContact; state: ReferralsState; open: boolean; onToggle: () => void }) {
   const overdue = state.due.find(x => x.contactId === c.id)?.overdue;
   return (
-    <div>
+    <div id={`contact-${c.id}`} className="scroll-mt-14">
       <ListRow
         role="button"
         tabIndex={0}
@@ -513,7 +514,7 @@ function Suggestions({ state, onAdd }: { state: ReferralsState; onAdd: (seed: Re
   );
 }
 
-type ReferralTab = "today" | "contacts" | "tools";
+type ReferralTab = "today" | "stats" | "contacts" | "tools";
 
 export function ReferralsPage() {
   const { data: state, isLoading } = useReferrals();
@@ -522,6 +523,13 @@ export function ReferralsPage() {
   const [adding, setAdding] = useState<Record<string, string | number | null> | null>(null);
   const [checking, setChecking] = useState(false);
   const [query, setQuery] = useState("");
+  // A contact opened from Stats, brought into view once its row is there.
+  const reveal = useRef<number | null>(null);
+  useEffect(() => {
+    if (reveal.current === null) return;
+    document.getElementById(`contact-${reveal.current}`)?.scrollIntoView({ block: "start" });
+    reveal.current = null;
+  }, [tab]);
   const filter = query.trim().toLowerCase();
   const contacts = state?.contacts ?? [];
   const byId = new Map(contacts.map(c => [c.id, c]));
@@ -564,6 +572,7 @@ export function ReferralsPage() {
                 count: state ? dueContacts.length + suggestionsCount : undefined,
                 tone: state?.due.some(d => d.overdue) ? "warning" : undefined,
               },
+              { value: "stats", label: "Stats" },
               { value: "contacts", label: "Contacts", count: state ? contacts.length : undefined },
               { value: "tools", label: "LinkedIn & mail", tone: state?.linkedin.due ? "warning" : undefined },
             ]}
@@ -633,6 +642,15 @@ export function ReferralsPage() {
                 />
               )}
             </>
+          )}
+          {activeTab === "stats" && (
+            <ReferralStatsTab
+              onOpen={id => {
+                reveal.current = id;
+                setOpenId(id);
+                setTab("contacts");
+              }}
+            />
           )}
           {activeTab === "contacts" &&
             (filteredContacts.length > 0 ? (

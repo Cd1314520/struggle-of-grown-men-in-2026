@@ -201,6 +201,56 @@ export interface ReferralImportResult {
   updates: number;
   keptNewer?: true; // its Connections.csv was not read: the stored network comes from a newer export
 }
+// GET /api/referrals/stats: everyone written to, on LinkedIn and by cold email (src/referral-stats.ts).
+// What is known of an invite. declined: the owner recorded a no before any acceptance. noAnswer: sent by the
+// day the answers were last checked, and nothing came. notChecked: sent after that day, or never checked.
+export type ReferralGroup = "accepted" | "declined" | "noAnswer" | "notChecked";
+export type ReferralGroups = Record<ReferralGroup, number>;
+export type ReferralPersonStatus =
+  "not_checked" | "no_answer" | "accepted" | "messaged" | "followed_up" | "replied" | "referred" | "declined" | "no_response" | "closed";
+export type ReferralCompanyStats = ReferralGroups & {
+  key: string;
+  company: string;
+  people: number; // everyone contacted there, on either channel
+  invites: number; // the four groups together
+  messagedKnown: number; // people messaged who were connections already
+  emails: number;
+  emailReplies: number;
+};
+export interface ReferralPersonRow {
+  key: string;
+  contactId: number | null; // null: a cold email from the Early outreach page
+  name: string;
+  title: string;
+  company: string;
+  companyKey: string;
+  url: string | null;
+  channel: "linkedin" | "email";
+  sentOn: string | null;
+  status: ReferralPersonStatus;
+  answeredOn: string | null; // their last answer: accepted, replied, referred or declined
+}
+export interface ReferralStats {
+  day: string;
+  checkedOn: string | null; // the day the LinkedIn answers were last checked
+  linkedin: {
+    // Of the people invited; each step includes those who got further.
+    invites: number;
+    accepted: number;
+    messaged: number;
+    replied: number;
+    referred: number;
+    groups: ReferralGroups;
+    covered: number; // invites sent by checkedOn: what the acceptance rate is out of
+    acceptedCovered: number;
+    known: { messaged: number; replied: number; referred: number }; // already connections, so never invited
+    undated: number; // invites with no recorded day, in no week
+    weeks: (ReferralGroups & { week: string; sent: number })[]; // by Monday, empty weeks included
+  };
+  email: { sent: number; followedUp: number; replied: number; weeks: { week: string; sent: number; replied: number }[] };
+  companies: ReferralCompanyStats[]; // most people contacted first
+  people: ReferralPersonRow[]; // last sent first
+}
 export type { AtsReport, Dimension, Keyword } from "./ats-score";
 
 // The Early outreach page (src/outreach-leads-api.ts).

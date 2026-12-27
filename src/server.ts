@@ -71,7 +71,7 @@ import {
 import { serveUi } from "./ui";
 import { isListView, listJobs } from "./listing";
 import { stats } from "./stats";
-import { addContact, changeContact, importLinkedInExport, jobOptions, referralsState, syncReferralMail } from "./outreach";
+import { addContact, changeContact, importLinkedInExport, jobOptions, referralsState, setAnswersChecked, statsState, syncReferralMail } from "./outreach";
 import { changePerson, dropLead, outreachState, syncOutreachMail } from "./outreach-leads-api";
 
 // The app runs unattended and nothing restarts it: an error nobody caught (a socket or pipe that broke
@@ -779,6 +779,11 @@ export function createHandler(scheduler: Scheduler) {
 
     // Referral outreach (src/outreach.ts). Nothing here sends a message or reaches LinkedIn.
     if (path === "/api/referrals" && req.method === "GET") return json(referralsState());
+    if (path === "/api/referrals/stats" && req.method === "GET") return json(statsState());
+    if (path === "/api/referrals/checked" && req.method === "POST") {
+      const checked = setAnswersChecked(await body());
+      return typeof checked === "string" ? fail(checked) : json(checked);
+    }
     if (path === "/api/referrals/jobs" && req.method === "GET") return json({ jobs: jobOptions(url.searchParams.get("company") ?? "") });
     if (path === "/api/referrals/contacts" && req.method === "POST") {
       const added = addContact(await body());

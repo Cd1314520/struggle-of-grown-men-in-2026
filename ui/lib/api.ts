@@ -16,6 +16,7 @@ import type {
   ModelStage,
   ReferralImportResult,
   ReferralsState,
+  ReferralStats,
   OutreachState,
   ResumeState,
   SettingsResult,
@@ -118,6 +119,7 @@ export const api = {
   resume: () => request<ResumeState>("/api/resume"),
   settings: () => request<SettingsResult>("/api/settings"),
   referrals: () => request<ReferralsState>("/api/referrals"),
+  referralStats: () => request<ReferralStats>("/api/referrals/stats"),
   outreach: () => request<OutreachState>("/api/outreach"),
 
   // ---- writes. Each shows the server's refusal as a toast and rethrows it.
@@ -203,6 +205,7 @@ export const useSettings = () => useQuery({ queryKey: ["settings"], queryFn: api
 export const useModels = () => useQuery({ queryKey: ["models"], queryFn: () => api.models() });
 export const useResume = () => useQuery({ queryKey: ["resume"], queryFn: api.resume });
 export const useReferrals = () => useQuery({ queryKey: ["referrals"], queryFn: api.referrals });
+export const useReferralStats = () => useQuery({ queryKey: ["referrals", "stats"], queryFn: api.referralStats });
 export const useOutreach = () => useQuery({ queryKey: ["outreach"], queryFn: api.outreach });
 export const useQuestions = () => useQuery({ queryKey: ["questions"], queryFn: api.questions });
 export const useBlockers = () => useQuery({ queryKey: ["blockers"], queryFn: api.blockers });

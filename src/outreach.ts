@@ -7,12 +7,13 @@
 // file they downloaded). Gmail is only searched, never modified.
 import { createHash } from "node:crypto";
 import YAML from "yaml";
-import type { ReferralContact, ReferralImportResult, ReferralJob, ReferralsState } from "./api-types";
+import type { ReferralContact, ReferralImportResult, ReferralJob, ReferralsState, ReferralStats } from "./api-types";
 import { companyKey } from "./company-key";
 import { config, readProfile } from "./config";
 import { db, getJob, jobSources, jobsInStatuses, kvGet, kvSet, logEvent, recentApplications, type Job } from "./db";
 import { pickApplied } from "./outreach-sources";
 import * as gmail from "./gmail";
+import { outreachStore } from "./leads";
 import { exportBumps, readExport } from "./linkedin-export";
 import { buildDrafts, type Signature } from "./referral-drafts";
 import {
@@ -28,6 +29,7 @@ import {
   todayList,
   type PlanJob,
 } from "./referral-plan";
+import { isDay, referralStats } from "./referral-stats";
 import { DONE, isRelation, isStage, referralStore, type Contact, type Stage } from "./referrals";
 import type { Status } from "./status";
 
@@ -137,6 +139,41 @@ export function referralsState(): ReferralsState {
   };
 }
 
+// The day the owner's LinkedIn answers were last checked: what an unanswered invite means depends on it.
+const CHECKED_KEY = "referrals.answersCheckedOn";
+const answersCheckedOn = () => {
+  const on = kvGet(CHECKED_KEY);
+  return isDay(on) ? on : null;
+};
+// A day the owner names (or an export's own): why it cannot be used, or null.
+const dayProblem = (on: unknown): string | null => (!isDay(on) ? "the date must be a real day, YYYY-MM-DD" : on > today() ? "the date is in the future" : null);
+export function setAnswersChecked(b: Record<string, unknown>): { checkedOn: string } | string {
+  const on = b["on"];
+  const problem = dayProblem(on);
+  if (problem) return problem;
+  kvSet(CHECKED_KEY, on as string);
+  logEvent("user", `LinkedIn answers checked up to ${on as string}`);
+  return { checkedOn: on as string };
+}
+
+export function statsState(): ReferralStats {
+  const cold = outreachStore(db);
+  const leads = new Map(cold.leads().map(l => [l.id, l]));
+  const contacts = store.contacts();
+  // Matched to the contacts the way an export is.
+  const network = exportBumps({ connections: store.connections(), invitations: [], messages: [], made: null }, contacts);
+  return referralStats({
+    contacts,
+    network: new Map(network.map(b => [b.contactId, b.day])),
+    people: cold.people().flatMap(person => {
+      const lead = leads.get(person.lead_id);
+      return lead ? [{ person, lead }] : [];
+    }),
+    checkedOn: answersCheckedOn(),
+    today: today(),
+  });
+}
+
 // Up to five applications to look up the hiring team for: sent in the last two weeks, scoring 80 or more,
 // at employers with no manager or recruiter among the contacts yet, Texas first. The link is the posting
 // on LinkedIn when the job was found there, else a LinkedIn job search for it.
@@ -207,7 +244,8 @@ export function addContact(b: Record<string, unknown>): { id: number } | string 
   return { id };
 }
 
-// The owner's changes to a contact: `op` stage (where it stands now), edit, or remove.
+// The owner's changes to a contact: `op` stage (where it stands now; `on` is the day it happened, today when
+// left out), edit, or remove.
 export function changeContact(id: number, b: Record<string, unknown>): string | null {
   const c = store.contact(id);
   if (!c) return "no such contact";
@@ -215,7 +253,13 @@ export function changeContact(id: number, b: Record<string, unknown>): string | 
   if (op === "stage") {
     const stage = b["stage"];
     if (!isStage(stage)) return "unknown stage";
-    store.setStage(id, stage, today(), b["withNote"] === true);
+    const on = b["on"];
+    if (on !== undefined) {
+      const problem = dayProblem(on);
+      if (problem) return problem;
+      if (stage !== "requested" && c.requested_on && (on as string) < c.requested_on) return `the date is before the invite (${c.requested_on})`;
+    }
+    store.setStage(id, stage, on === undefined ? today() : (on as string), b["withNote"] === true);
     logEvent("user", `referral: ${c.name} at ${c.company} is ${stage.replace("_", " ")}`, c.job_id ?? undefined);
     return null;
   }
@@ -296,6 +340,8 @@ export function importLinkedInExport(name: string, bytes: Uint8Array, modified: 
       updates,
       network_at: connections === null ? null : at,
     });
+    // The network it lists shows who had accepted by the day it was made. A day in the future is a misnamed file.
+    if (ex.connections?.length && !dayProblem(day) && day > (answersCheckedOn() ?? "")) kvSet(CHECKED_KEY, day);
     return { connections, updates, ...(keptNewer ? { keptNewer: true as const } : {}) };
   });
   logEvent(
