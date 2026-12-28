@@ -4,7 +4,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import YAML from "yaml";
+import { companyKey } from "./company-key";
 import { config, PROFILE, profileYaml } from "./config";
+import { errorMessage } from "./errors";
+import { placeOf } from "./location";
 
 export const ATS = [
   "greenhouse",
@@ -282,6 +285,16 @@ interface WorkableBoard {
     published_on?: string;
     created_at?: string;
   }[];
+}
+interface WorkablePosting {
+  description?: string | null;
+  requirements?: string | null;
+  benefits?: string | null;
+}
+interface DayforcePage {
+  props?: {
+    pageProps?: { jobData?: { jobPostingContent?: Partial<Record<"jobDescriptionHeader" | "jobDescription" | "jobDescriptionFooter", string | null>> } };
+  };
 }
 interface RecruiteeBoard {
   offers?: {
@@ -994,69 +1007,219 @@ export function boardHost(c: Company): string {
   return c.ats; // one shared API: Greenhouse, Lever, Ashby, Workable, SmartRecruiters, ADP, ClearCompany, Paycor
 }
 
-// Boards that list without the body text: fetch it for one posting.
-export async function fetchDescription(url: string): Promise<string | null> {
+// Shorter than this is a closed posting or a stub: too little to judge a job by.
+export const MIN_POSTING_TEXT = 300;
+const collapsed = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+// Whether a job can be judged by this text: long enough once what a cookie or consent notice says is left
+// out, and not such a notice alone.
+export function hasPostingText(text: string | null | undefined): text is string {
+  const all = collapsed(text);
+  if (all.length < MIN_POSTING_TEXT || !CONSENT.test(all)) return all.length >= MIN_POSTING_TEXT;
+  const rest = (text ?? "")
+    .split(/\n|(?<=[.!?])\s+/)
+    .map(collapsed)
+    .filter(sentence => !NOTICE.test(sentence))
+    .join(" ");
+  return rest.length >= MIN_POSTING_TEXT && ABOUT_A_JOB.test(rest);
+}
+const CONSENT =
+  /\bcookies?\b|\b(?:your|manage) privacy (?:choices|preferences|settings)\b|\bvalues? your privacy\b|\bdo not sell\b|\btracking technolog(?:y|ies)\b|\b(?:manage|your|set) consent\b|\bconsent (?:preferences|choices|settings)\b/i;
+const NOTICE =
+  /\b(?:cookies?|consent|preferences|browser|browsing|privacy|third[- ]part(?:y|ies)|personali[sz]ed?|personal (?:information|data)|use (?:[\w-]+ ){0,3}tracking technolog(?:y|ies)|opt(?:ing)?[- ]out|web ?site|this site|our site|visitors?|accept all|reject all|necessary|by (?:continuing|clicking|using))\b/i;
+const ABOUT_A_JOB = /\b(?:responsib\w+|qualifications?|requirements?|degree|skills|candidates?|you will|you['’]ll|years|internship|salary)\b/i;
+
+// How a career page says the posting is gone: "this position has been filled", "this job is no longer available".
+const CLOSED =
+  /\b(?:job|position|posting|requisition|role|vacancy|opportunity|opening)\b[^.!?\n]{0,40}?(?:\bno longer (?:available|accepting|open|active|posted|exists)|\bhas (?:already |now |since )?(?:been (?:filled|closed)|closed|expired)|\b(?:is|was) (?:currently |now |already )?(?:unposted|closed|filled|not available)\b(?! (?:to|for|in|by|with|on|at)\b))|\bno longer accepting (?:applications|candidates)\b/gi;
+// The same words in a posting that is open: "open until the position is filled", "visa sponsorship for this role is not available".
+const STILL_OPEN =
+  /\b(?:if|until|till|when|whenever|once|after|unless|whether|before|should|in case|any|where|sponsorship|visa|remote(?! (?:(?!for|in|to)[\w-]+ ){0,3}(?:job|position|role|opportunity|opening|posting)\b)|relocation)\b[^.!?\n]*$/i;
+// "If you're looking for the Software Intern role, this position has been filled": the `if` names the reader, not
+// a condition, unless the sentence goes on to one ("if you have not heard from us, ...").
+const ADDRESSED = /\bif you(?:['’]re| are| were| came| applied| want(?:ed)?| would like)\b[^,–—]*[,–—](?!\s*(?:and|or|but)\b)/i;
+const NOT_YET = /\b(?:not|never)\b|n['’]t\b/i;
+
+const AGENCIES = String.raw`(?:staffing|agenc(?:y|ies)|recruit(?:ers?|ing|ment)|head ?hunters?|third[- ]part(?:y|ies)|vendors?|contractors?)\b`;
+const TO_AGENCIES = new RegExp(String.raw`^\s+(?:to\s+(?:[\w-]+\s+){0,3}|(?:any\s+|unsolicited\s+)*)${AGENCIES}`, "i");
+const FROM_ANYONE =
+  /^(?:(?:any|all|new|more|additional|further|other|external|outside)\s+)*(?:candidates?|applicants?|individuals|people|anyone|everyone|the public)\b(?!\s+(?:who|that|from|with|without|in|outside|based|located|requiring|needing)\b)/i;
+const OFFICE = /\b(?:locations?|offices?|campus|region)\b/i;
+const JOB = /\b(?:job|position|posting|requisition|role|vacancy|opportunity|opening|internship|program)\b/i;
+// Whether what a sentence says is closed is closed only to some ("from staffing agencies") or at one place
+// ("for our Dallas office"), by the words before and after it.
+function closedToSome(before: string, said: string, after: string): boolean {
+  const rest = after.replace(/^\s+(?:applications?|candidates?|applicants?|resumes?)\b/i, "");
+  if (/\bno longer\b/i.test(said)) {
+    if (TO_AGENCIES.test(after)) return true;
+    const from = /^(?:\s+(?:for|at|in)\b(?:(?!\band\b).)*?)?\s+from\s+(.+)/i.exec(rest)?.[1];
+    if (from && /\b(?:accepting|open)\b/i.test(said) && !FROM_ANYONE.test(from)) return true;
+    const clauses = (before + said).split(",");
+    const subject = clauses.slice(/^\s*we\b/i.test(clauses.at(-1) ?? "") ? -2 : -1).join(",");
+    if (OFFICE.test(subject) && !JOB.test(subject)) return true;
+  }
+  const [, preposition, where] = /^\s+(in|at|for)\s+(?!this\b)(?:our\s+|the\s+)?(.+)/i.exec(rest) ?? [];
+  if (!preposition || !where || JOB.test(where)) return false;
+  return OFFICE.test(where) || (preposition !== "at" && placeOf(where.split(" ").slice(0, 2).join(" ")) !== "unknown");
+}
+const saysClosed = (text: string) =>
+  [...text.matchAll(CLOSED)].some(m => {
+    const end = m.index + m[0].length;
+    const before = /[^.!?\n]*$/.exec(text.slice(Math.max(0, m.index - 250), m.index))?.[0] ?? "";
+    const sentence = before + m[0];
+    const said = NOT_YET.test(before) ? sentence : sentence.replace(ADDRESSED, "");
+    return !STILL_OPEN.test(said) && !closedToSome(before, m[0], /^[^.!?\n,;:]{0,120}/.exec(text.slice(end))?.[0] ?? "");
+  });
+
+// Boards that list without the body text: fetch it for one posting. Null when the page cannot be read,
+// says the posting is closed, or holds too little to be a posting. `company` is the job's employer, which tells
+// its own Greenhouse board from another's.
+export async function fetchDescription(url: string, company?: string): Promise<string | null> {
   try {
-    const wd = /^(https:\/\/([\w-]+)\.wd\d+\.myworkdayjobs\.com)\/(?:[a-z]{2}-[A-Z]{2}\/)?([\w-]+)(\/job\/.+)$/.exec(url);
-    if (wd) {
-      const info = ((await getJson(`${wd[1]}/wday/cxs/${wd[2]}/${wd[3]}${wd[4]}`)) as WorkdayPosting).jobPostingInfo;
-      return info?.jobDescription ? htmlToText(info.jobDescription) : null;
-    }
-    const sr = /^https:\/\/jobs\.smartrecruiters\.com\/([^/]+)\/(\d+)/.exec(url);
-    if (sr) {
-      const sections =
-        ((await getJson(`https://api.smartrecruiters.com/v1/companies/${sr[1]}/postings/${sr[2]}`)) as SmartRecruitersPosting).jobAd?.sections ?? {};
-      const text = ["jobDescription", "qualifications", "additionalInformation"]
-        .map(k => sections[k])
-        .map(s => (s?.text ? `${s.title ?? ""}\n${htmlToText(s.text)}` : ""))
-        .filter(Boolean)
-        .join("\n\n");
-      return text || null;
-    }
-    const oracle = /^https:\/\/([\w.-]+\.oraclecloud\.com)\/hcmUI\/CandidateExperience\/[\w-]+\/sites\/([\w-]+)\/job\/(\d+)/.exec(url);
-    if (oracle) {
-      const data = (await getJson(
-        `https://${oracle[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${oracle[3]}%22,siteNumber=${oracle[2]}`,
-      )) as OracleDetails;
-      const it = data.items?.[0];
-      const text = [it?.ExternalDescriptionStr, it?.ExternalResponsibilitiesStr, it?.ExternalQualificationsStr]
-        .filter(Boolean)
-        .map(h => htmlToText(h ?? ""))
-        .join("\n\n");
-      return text || null;
-    }
-    if (url.startsWith(`${ADP}/mdf/recruitment/recruitment.html?`)) {
-      const q = new URL(url).searchParams;
-      const [cid, ccId, jobId] = [q.get("cid"), q.get("ccId") ?? ADP_CCID, q.get("jobId")];
-      if (!cid || !jobId) return null;
-      const j = (await getJson(
-        `${ADP}/careercenter/public/events/staffing/v1/job-requisitions/${jobId}?cid=${cid}&ccId=${ccId}&lang=en_US&locale=en_US`,
-      )) as AdpRequisition;
-      return j.requisitionDescription ? htmlToText(j.requisitionDescription) || null : null;
-    }
-    const eightfold = /^https:\/\/([\w.-]+\.eightfold\.ai)\/careers\/job\/(\d+)\?domain=([^&#]+)/.exec(url);
-    if (eightfold) {
-      const data = (await getJson(`https://${eightfold[1]}/api/pcsx/position_details?position_id=${eightfold[2]}&domain=${eightfold[3]}&hl=en`)) as {
-        data?: { jobDescription?: string };
-      };
-      return data.data?.jobDescription ? htmlToText(data.data.jobDescription) || null : null;
-    }
-    const bamboo = /^https:\/\/([\w-]+)\.bamboohr\.com\/careers\/(\d+)/.exec(url);
-    if (bamboo) {
-      const data = (await getJson(`https://${bamboo[1]}.bamboohr.com/careers/${bamboo[2]}/detail`)) as { result?: { jobOpening?: { description?: string } } };
-      const html = data.result?.jobOpening?.description;
-      return html ? htmlToText(html) || null : null;
-    }
-    // Any other career page: UKG's carries the posting as JSON in a script, most others as schema.org JobPosting.
-    if (AGGREGATOR.test(url)) return null;
-    const page = await getText(url.includes(".icims.com/") ? `${url}${url.includes("?") ? "&" : "?"}in_iframe=1` : url);
-    const ukg = /CandidateOpportunityDetail\(\{[\s\S]*?"Description":("(?:[^"\\]|\\.)*")/.exec(page);
-    if (ukg?.[1]) return htmlToText(JSON.parse(ukg[1]) as string) || null;
-    return jsonLdDescription(page);
+    const text = await readPosting(url, company);
+    return hasPostingText(text) && !saysClosed(text) ? text : null;
   } catch {
     return null;
   }
 }
+
+async function readPosting(url: string, company = ""): Promise<string | null> {
+  const wd = /^(https:\/\/([\w-]+)\.wd\d+\.myworkdayjobs\.com)\/(?:[a-z]{2}-[A-Z]{2}\/)?([\w-]+)(\/job\/.+)$/.exec(url);
+  if (wd) {
+    const info = ((await getJson(`${wd[1]}/wday/cxs/${wd[2]}/${wd[3]}${wd[4]}`)) as WorkdayPosting).jobPostingInfo;
+    return info?.jobDescription ? htmlToText(info.jobDescription) : null;
+  }
+  const sr = /^https:\/\/jobs\.smartrecruiters\.com\/([^/]+)\/(\d+)/.exec(url);
+  if (sr) {
+    const sections =
+      ((await getJson(`https://api.smartrecruiters.com/v1/companies/${sr[1]}/postings/${sr[2]}`)) as SmartRecruitersPosting).jobAd?.sections ?? {};
+    const text = ["jobDescription", "qualifications", "additionalInformation"]
+      .map(k => sections[k])
+      .map(s => (s?.text ? `${s.title ?? ""}\n${htmlToText(s.text)}` : ""))
+      .filter(Boolean)
+      .join("\n\n");
+    return text || null;
+  }
+  // Some employers serve Oracle's career site under their own domain, API included.
+  const oracle = /^https:\/\/([\w.-]+)\/hcmUI\/CandidateExperience\/[\w-]+\/sites\/([\w-]+)\/job\/([\w-]+)/.exec(url);
+  if (oracle) {
+    const data = (await getJson(
+      `https://${oracle[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${oracle[3]}%22,siteNumber=${oracle[2]}`,
+    )) as OracleDetails;
+    const it = data.items?.[0];
+    const text = [it?.ExternalDescriptionStr, it?.ExternalResponsibilitiesStr, it?.ExternalQualificationsStr]
+      .filter(Boolean)
+      .map(h => htmlToText(h ?? ""))
+      .join("\n\n");
+    return text || null;
+  }
+  const greenhouse = /^https:\/\/(?:job-)?boards(?:\.eu)?\.greenhouse\.io\/([\w-]+)\/jobs\/(\d+)/.exec(url);
+  if (greenhouse) {
+    const { content } = (await getJson(`https://boards-api.greenhouse.io/v1/boards/${greenhouse[1]}/jobs/${greenhouse[2]}`)) as { content?: string };
+    return content ? htmlToText(content) : null;
+  }
+  // An employer's own page that shows a Greenhouse posting by its number, often with the form alone in it.
+  const embedded = /^https?:\/\/[^#]*[?&]gh_jid=(\d+)/.exec(url)?.[1];
+  let read: string | null = null; // the page's HTML, when it was needed to tell whose board it is
+  const board = embedded ? await greenhouseBoard(embedded) : null;
+  if (embedded && board) {
+    let job: { content?: string; company_name?: string } = {};
+    let gone = false;
+    try {
+      job = (await getJson(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs/${embedded}`)) as typeof job;
+    } catch (err) {
+      gone = errorMessage(err).startsWith("404"); // any other failure says nothing about the posting
+    }
+    const text = job.content ? htmlToText(job.content) : null;
+    // Greenhouse finds any employer's posting by its number: take it only from the board of this page's employer.
+    if ((text || gone) && (sameEmployer([board, job.company_name], url, company) || namesBoard((read = await getText(url)), board))) return text;
+  }
+  const workable = /^https:\/\/apply\.workable\.com\/([\w-]+)\/j\/(\w+)/.exec(url);
+  if (workable) {
+    const j = (await getJson(`https://apply.workable.com/api/v2/accounts/${workable[1]}/jobs/${workable[2]}`)) as WorkablePosting;
+    return htmlSections(j.description, j.requirements, j.benefits);
+  }
+  // ADP's newer career sites. The site's own settings carry the token its pages read postings with, the same for every visitor.
+  const myjobs = /^https:\/\/myjobs\.adp\.com\/([\w-]+)\/(?:cx\/job-details\?(?:[^#]*&)?reqId=|job\/)(\d+)/i.exec(url);
+  if (myjobs) {
+    const site = (await getJson(`https://myjobs.adp.com/public/staffing/v1/career-site/${myjobs[1]}`)) as { myJobsToken?: string };
+    const data = (await getJson(`https://my.adp.com/myadp_prefix/mycareer/public/staffing/v1/job-requisitions/${myjobs[2]}`, undefined, {
+      myjobstoken: site.myJobsToken ?? "",
+    })) as { jobRequisitions?: { jobDescription?: string; jobQualifications?: string }[] };
+    const j = data.jobRequisitions?.[0];
+    return htmlSections(j?.jobDescription, j?.jobQualifications);
+  }
+  if (url.startsWith(`${ADP}/mdf/recruitment/recruitment.html?`) || url.startsWith("https://workforcenow.adp.com/job?")) {
+    const q = new URL(url).searchParams;
+    const [cid, ccId, jobId] = [q.get("cid"), q.get("ccId") ?? ADP_CCID, q.get("jobId")];
+    if (!cid || !jobId) return null;
+    const j = (await getJson(
+      `${ADP}/careercenter/public/events/staffing/v1/job-requisitions/${jobId}?cid=${cid}&ccId=${ccId}&lang=en_US&locale=en_US`,
+    )) as AdpRequisition;
+    return j.requisitionDescription ? htmlToText(j.requisitionDescription) || null : null;
+  }
+  const eightfold = /^https:\/\/([\w.-]+\.eightfold\.ai)\/careers\/job\/(\d+)\?domain=([^&#]+)/.exec(url);
+  if (eightfold) {
+    const data = (await getJson(`https://${eightfold[1]}/api/pcsx/position_details?position_id=${eightfold[2]}&domain=${eightfold[3]}&hl=en`)) as {
+      data?: { jobDescription?: string };
+    };
+    return data.data?.jobDescription ? htmlToText(data.data.jobDescription) || null : null;
+  }
+  const bamboo = /^https:\/\/([\w-]+)\.bamboohr\.com\/careers\/(\d+)/.exec(url);
+  if (bamboo) {
+    const data = (await getJson(`https://${bamboo[1]}.bamboohr.com/careers/${bamboo[2]}/detail`)) as { result?: { jobOpening?: { description?: string } } };
+    const html = data.result?.jobOpening?.description;
+    return html ? htmlToText(html) || null : null;
+  }
+  // Dayforce's page carries its data as JSON, the posting in three parts.
+  if (url.startsWith("https://jobs.dayforcehcm.com/")) {
+    const data = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/.exec(await getText(url))?.[1];
+    const j = data ? (JSON.parse(data) as DayforcePage).props?.pageProps?.jobData?.jobPostingContent : null;
+    return htmlSections(j?.jobDescriptionHeader, j?.jobDescription, j?.jobDescriptionFooter);
+  }
+  // Any other career page: UKG's carries the posting as JSON in a script, most others as schema.org JobPosting.
+  if (AGGREGATOR.test(url)) return null;
+  const page =
+    read ??
+    (await getText(
+      url.includes(".icims.com/")
+        ? `${url}${url.includes("?") ? "&" : "?"}in_iframe=1`
+        : url.replace(/^(https:\/\/jobs\.(?:eu\.)?lever\.co\/[^/]+\/[\w-]+)\/apply\b/, "$1"), // Lever's form page leaves the posting out
+    ));
+  const ukg = /CandidateOpportunityDetail\(\{[\s\S]*?"Description":("(?:[^"\\]|\\.)*")/.exec(page);
+  if (ukg?.[1]) return htmlToText(JSON.parse(ukg[1]) as string) || null;
+  const shown = page.replace(/<!--[\s\S]*?-->|<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi, ""); // their strings can hold tags
+  // The data kept for search engines can outlive the posting the page says is gone.
+  if (saysClosed(htmlToText(shown))) return null;
+  return jsonLdDescription(page) ?? markedUpDescription(shown);
+}
+
+// The board a Greenhouse posting is on: its form's address without the board leads to the one with it.
+async function greenhouseBoard(id: string): Promise<string | null> {
+  try {
+    const { url } = await getResponse(`https://boards.greenhouse.io/embed/job_app?token=${id}`);
+    return new URL(url).searchParams.get("for");
+  } catch {
+    return null; // not Greenhouse's number, or gone: the employer's page may still have the text
+  }
+}
+
+// Whether one of a board's names is the job's employer or the site the page is on: "acmecareers" is Acme's
+// board, on careers.acme.com too.
+function sameEmployer(names: (string | undefined)[], url: string, company: string): boolean {
+  const key = (name: string) => companyKey(name).replace(/(?:inc|llc|ltd|corp|careers?|jobs?|recruiting|university|campus|interns?|internships?)+$/, "");
+  const site = new URL(url).hostname.split(".").slice(0, -1);
+  const employer = new Set([company, ...site].map(key).filter(Boolean));
+  return names.some(name => name && employer.has(key(name)));
+}
+// Whether a page embeds or links to a Greenhouse board: "…greenhouse.io/embed/job_board/js?for=acme", "…greenhouse.io/v1/boards/acme/jobs".
+const namesBoard = (page: string, board: string) =>
+  new RegExp(String.raw`greenhouse\.io[^"'\s<>]*?(?:/|[?&;]for=)${board.replace(/[^\w-]/g, "")}(?![\w-])`, "i").test(page);
+
+const htmlSections = (...parts: (string | null | undefined)[]) =>
+  parts
+    .map(h => (h ? htmlToText(h) : ""))
+    .filter(Boolean)
+    .join("\n\n") || null;
 
 // Job sites whose pages are read another way, if at all.
 const AGGREGATOR = /^https?:\/\/([\w-]+\.)*(linkedin|indeed)\.com\//i;
@@ -1079,6 +1242,41 @@ export function jsonLdDescription(html: string): string | null {
     }
   }
   return null;
+}
+
+// The posting in a career page without that JSON: SuccessFactors' job block, Avature's fields, Paycor's
+// description cell, a schema.org JobPosting written as microdata, or SuccessFactors' description alone.
+function markedUpDescription(page: string): string | null {
+  const postings = page.match(/schema\.org\/JobPosting\b/g)?.length ?? 0; // more than one is a list of jobs, not this one's page
+  const described = page.match(new RegExp(JOB_DESCRIPTION, "gi")) ?? [];
+  const block =
+    /<div\b[^>]*\sclass="jobDisplay"/.exec(page) ??
+    /<div\b[^>]*\sclass="article__content__view"/.exec(page) ??
+    /<td\b[^>]*\sid="gnewtonJobDescriptionText"/.exec(page) ??
+    (postings === 1 ? /<(?!meta\b|link\b)\w+\b[^>]*\sitemprop="description"/.exec(page) : null) ??
+    (postings <= 1 && described.length === 1 ? described : null);
+  // Their templates indent the text; only its line breaks mean something.
+  const text = block && htmlSections(...elementsLike(page, block[0]).map(h => h.replace(/\s+/g, " ")));
+  return text ? text.replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n") : null;
+}
+
+const JOB_DESCRIPTION = /<\w+\b[^>]*\sclass="(?:[^"]*\s)?jobdescription(?:\s[^"]*)?"/;
+
+// Every outermost element with the tag and the last attribute of `open` ('<div … class="x"'), as HTML.
+function elementsLike(html: string, open: string): string[] {
+  const name = /^<(\w+)/.exec(open)?.[1] ?? "";
+  const attribute = open.slice(open.search(/\s[\w-]+="[^"]*"$/));
+  const tag = new RegExp(`<(/?)${name}\\b[^>]*>`, "gi");
+  const out: string[] = [];
+  for (let m; (m = tag.exec(html));) {
+    if (m[1] || !m[0].includes(attribute)) continue;
+    const from = m.index;
+    let depth = 1;
+    for (let n; depth && (n = tag.exec(html));) depth += n[1] ? -1 : 1;
+    out.push(html.slice(from, depth ? undefined : tag.lastIndex));
+    if (depth) break;
+  }
+  return out;
 }
 
 // ---- keyword feeds: remote-job aggregators and internship lists with a public JSON file. They list any employer, so each

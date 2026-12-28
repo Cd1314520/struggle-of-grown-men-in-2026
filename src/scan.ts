@@ -1,5 +1,5 @@
 // Scan: read every source, save what is new, and let a triage worker decide what is worth a full read.
-import { boardHost, feedNames, fetchCompany, fetchDescription, fetchFeed, loadCompanies, watchBoardOf, type Company } from "./ats";
+import { boardHost, feedNames, fetchCompany, fetchDescription, fetchFeed, hasPostingText, loadCompanies, watchBoardOf, type Company } from "./ats";
 import { boardMinutes, boardNames, fetchBoard, isBoardUrl } from "./boards";
 import { config, readProfile } from "./config";
 import { appliedLocation, insertJob, jobsByStatus, kvSet, logEvent, moveJob, type Job } from "./db";
@@ -118,12 +118,13 @@ export async function scanSources(run: RunWorker, opts: { discover?: boolean } =
   await triage(run);
 }
 
-// Drops what screenOut rules out. Jobs the candidate picked by hand are left to the model.
-function screen(batch: Job[]): Job[] {
+// Drops what screenOut rules out. Jobs the candidate picked by hand are left to the model, and a stub of a
+// text rules nothing out, as in prep.
+export function screen(batch: Job[]): Job[] {
   const left: Job[] = [];
   let dropped = 0;
   for (const job of batch) {
-    const reason = job.hand_picked === 1 ? null : screenOut(job.title, appliedLocation(job), job.url, job.description);
+    const reason = job.hand_picked === 1 ? null : screenOut(job.title, appliedLocation(job), job.url, hasPostingText(job.description) ? job.description : null);
     if (!reason) left.push(job);
     else if (moveJob(job.id, "found", to.skipped(reason))) dropped++;
   }
@@ -197,7 +198,7 @@ async function triage(run: RunWorker) {
       if (keep.has(j.id) && isBoardUrl(j.url)) moveJob(j.id, "found", to.locating());
       else if (keep.has(j.id)) {
         // Boards that list titles only: get the body now that the posting is worth reading.
-        const description = j.description ? undefined : await fetchDescription(j.url);
+        const description = j.description ? undefined : await fetchDescription(j.url, j.company);
         moveJob(j.id, "found", { ...to.triaged(), ...(description ? { description } : {}) });
       } else if (hold.has(j.id)) moveJob(j.id, "found", to.held("held back at triage", "triage"));
       else moveJob(j.id, "found", to.skipped("dropped at triage"));

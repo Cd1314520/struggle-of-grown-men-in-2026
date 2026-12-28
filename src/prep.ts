@@ -1,5 +1,6 @@
 // Prep: score one job against the rubric and, when it clears, tailor the resume for it.
 import { existsSync } from "node:fs";
+import { fetchDescription, hasPostingText } from "./ats";
 import { autoApply, autoApproval, employerHold } from "./auto";
 import { config, describing, jobDir, readProfile } from "./config";
 import { appliedLocation, getJob, jobSources, logEvent, moveJob, updateJob, type Job } from "./db";
@@ -11,7 +12,7 @@ import { isCapacityError } from "./errors";
 import { assessPractice, targetsKey, type PracticeAssessment } from "./practice";
 import { changedTemplateFiles, compileWorking, MAIN, pageCount, PDF_NAME, stageResume, stockPages, workingPdf } from "./resume";
 import { checklistText, evaluate, screenChecklistText, screenVerdict, type Verdict } from "./rubric";
-import { to } from "./status";
+import { to, UNREAD_NOTE } from "./status";
 import { screenOut } from "./screen";
 import { render } from "./worker-tools";
 
@@ -21,7 +22,8 @@ export async function prep(job: Job, run: RunWorker) {
   const location = appliedLocation(job);
   // What the title, portal and text alone rule out, for jobs that skipped triage, were triaged before the
   // screen's rules last changed (screen.titles, a dead-end portal), or whose description came after it.
-  const out = handPicked ? null : screenOut(job.title, location, job.url, job.description);
+  // A stub of a text rules nothing out: what it says may read differently in the whole posting.
+  const out = handPicked ? null : screenOut(job.title, location, job.url, hasPostingText(job.description) ? job.description : null);
   if (out) {
     uncountOne("prep");
     moveJob(job.id, "prepping", to.skipped(out));
@@ -33,6 +35,29 @@ export async function prep(job: Job, run: RunWorker) {
     uncountOne("prep");
     moveJob(job.id, "prepping", to.skipped(capped));
     return;
+  }
+  // A posting whose text was not read is never scored: on its title alone nearly every statement is
+  // unclear, and a good job is skipped on the low score. One more try, then the owner is told.
+  if (!hasPostingText(job.description)) {
+    const description = await fetchDescription(job.url, job.company);
+    if (getJob(job.id)?.status !== "prepping") {
+      uncountOne("prep"); // taken out of prep meanwhile: whatever the user did with it stands
+      return;
+    }
+    if (description) {
+      updateJob(job.id, { description });
+      job = { ...job, description };
+      const late = handPicked ? null : screenOut(job.title, location, job.url, description);
+      if (late) {
+        uncountOne("prep");
+        moveJob(job.id, "prepping", to.skipped(late));
+        return;
+      }
+    } else if (!handPicked) {
+      uncountOne("prep");
+      moveJob(job.id, "prepping", { ...to.held(UNREAD_NOTE, "review"), score: null, checklist: null });
+      return;
+    }
   }
   // An employer judged before settles what the full assessment would only judge again.
   const settled = handPicked ? null : settledByEmployer(job);
@@ -100,7 +125,7 @@ export async function prep(job: Job, run: RunWorker) {
       notes: readProfile("resume-notes.md"),
       main: MAIN,
       pdfName: PDF_NAME,
-      description: job.description || "(not captured; read it from the URL)",
+      description: job.description || "(not captured: the posting's text could not be read; only its title, company and location are known)",
       feedback: job.feedback ? `\n## Note from the candidate\n\n${job.feedback}\n` : "",
     }),
     tools: {

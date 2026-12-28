@@ -36,7 +36,7 @@ export async function locateEmployerPostings(run: RunWorker) {
     }
     const hit = await probeEmployer(job);
     if (!hit) continue;
-    if (relocateJob(job, hit.posting.url, hit.posting.description ?? (await fetchDescription(hit.posting.url))) === "stale") {
+    if (relocateJob(job, hit.posting.url, hit.posting.description ?? (await fetchDescription(hit.posting.url, job.company))) === "stale") {
       logEvent("system", ignoredPosting(hit.posting.url), job.id, "locate");
       continue;
     }
@@ -101,7 +101,7 @@ export async function locateEmployerPostings(run: RunWorker) {
             const result = relocateJob(
               job,
               url,
-              text.length >= 300 ? text : ((await fetchDescription(url)) ?? job.description ?? (await linkedinDescription(job.url)) ?? text),
+              text.length >= 300 ? text : ((await fetchDescription(url, job.company)) ?? job.description ?? (await linkedinDescription(job.url)) ?? text),
             );
             if (result === "stale") {
               logEvent("system", ignoredPosting(url), job_id, "locate");

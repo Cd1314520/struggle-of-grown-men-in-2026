@@ -98,7 +98,14 @@ describe("job actions over HTTP", () => {
     const handle = createHandler(scheduler);
     const seed = (role: string) => {
       const id = insertJob(
-        { url: `https://jobs.example/fictional/${role}`, source: "manual", company: "Fictional Labs", title: role, location: "Boston, MA", description: null },
+        {
+          url: `https://jobs.example/fictional/${role}`,
+          source: "manual",
+          company: "Fictional Labs",
+          title: role,
+          location: "Boston, MA",
+          description: "Build and test. ".repeat(20),
+        },
         "triaged",
       );
       assert.ok(id);

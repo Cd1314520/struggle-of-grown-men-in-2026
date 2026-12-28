@@ -1,11 +1,24 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { hasPostingText } from "./ats";
 import { DATA } from "./config";
 import { placeOf } from "./location";
 import { companyKey, squash } from "./company-key";
 import { archivedDescription, archivePathFor, restoreDescription } from "./job-archive";
 import { connectDatabase, migrate, MIGRATIONS, openDatabase, plainBackupWarning, plainPasswordBackup } from "./schema";
-import { applicationStarted, AWAITING_OUTCOME, canMove, NOT_STARTED, OFF_BOARD, PARKED, to, UNASSESSED, type HoldReason, type Status } from "./status";
+import {
+  applicationStarted,
+  AWAITING_OUTCOME,
+  canMove,
+  NOT_STARTED,
+  OFF_BOARD,
+  PARKED,
+  to,
+  UNASSESSED,
+  UNREAD_NOTE,
+  type HoldReason,
+  type Status,
+} from "./status";
 
 // SQL lives with the module that owns the table: jobs, job_sources, status_changes, events and kv here,
 // accounts in accounts.ts, gates and answers in questions.ts, fill_state in fill-state.ts, application_steps
@@ -489,6 +502,20 @@ function pathId(url: string | null | undefined) {
   }
   return null;
 }
+// Whether two addresses are one posting's: the same address, or the same posting id. Greenhouse numbers its
+// postings across all boards, so an employer's page with ?gh_jid= and the board's own page can be compared.
+function postingId(url: string): string | null {
+  const parsed = URL.parse(url);
+  if (!parsed) return null;
+  const greenhouse = parsed.searchParams.get("gh_jid") ?? (/(^|\.)greenhouse\.io$/.test(parsed.hostname) ? /\/jobs\/(\d+)/.exec(parsed.pathname)?.[1] : null);
+  if (greenhouse) return `greenhouse ${greenhouse}`;
+  const path = pathId(url);
+  if (path) return `${path.board} ${path.id}`;
+  const param = requisitionOf({ title: "", url });
+  return param && `${parsed.hostname} ${param.family} ${param.value}`;
+}
+const samePosting = (a: string, b: string) => a === b || (postingId(a) !== null && postingId(a) === postingId(b));
+
 // Whether two same-titled rows are two openings: one board numbers them differently and lists both at one
 // place (a role listed once per office is one job). A new posting is still folded into an application that
 // has been started or sent, or that was set aside, since it may be that posting listed again; two rows
@@ -643,6 +670,18 @@ function fold(into: Job, url: string, source: string, location: string | null, d
       description,
       into.id,
     );
+  else fillText(into.id, url, description);
+}
+
+// Gives a job without usable text the text of its posting, which sends one held for the lack of it back to be
+// assessed (updateJob). Only the posting it is applied through counts: another listing of it may be another
+// opening's. A job being assessed, decided, applied to or skipped (its text may be archived) is left alone.
+function fillText(id: number, url: string, description: string | null) {
+  if (!hasPostingText(description)) return;
+  const job = getJob(id);
+  if (!job || !(job.status === "held" || UNASSESSED.includes(job.status)) || applicationStarted(job) || hasPostingText(job.description)) return;
+  if (!samePosting(job.url, url)) return;
+  updateJob(id, { description });
 }
 
 // Inserts a posting, or folds it into the job it duplicates (returns null either way when nothing new was added).
@@ -651,9 +690,11 @@ export function insertJob(
   status: Status = "found",
 ) {
   const url = normalizeUrl(j.url);
-  if (knownUrl(url)) {
+  const known = jobIdForUrl(url);
+  if (known !== null) {
     // Jobs saved before posting dates were recorded pick theirs up the next time the board is read.
     if (j.posted) db.query("UPDATE jobs SET posted_at = ? WHERE url = ? AND posted_at IS NULL").run(j.posted, url);
+    fillText(known, url, j.description);
     return null;
   }
   const twin = findTwin(j);
@@ -879,9 +920,16 @@ export function writeJob(id: number, fields: JobFields) {
 
 export function updateJob(id: number, fields: JobFields) {
   if (!Object.keys(fields).length) return;
-  writeJob(id, fields);
+  db.transaction(() => {
+    writeJob(id, fields);
+    // The text a job was set aside for the lack of: it is assessed now, by the same rules as any other.
+    if (hasPostingText(fields.description) && isUnread(getJob(id))) moveJob(id, "held", to.triaged());
+  })();
   emit({ type: "job", jobId: id });
 }
+// Held only because its posting's text could not be read.
+export const isUnread = (job: Pick<Job, "status" | "hold_reason" | "note"> | null) =>
+  job?.status === "held" && job.hold_reason === "review" && job.note === UNREAD_NOTE;
 
 const closeGates = (ids: readonly number[]) => {
   const list = JSON.stringify(ids);

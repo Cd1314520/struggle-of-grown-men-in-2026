@@ -23,6 +23,10 @@ export const STATUSES = [
 ] as const;
 export type Status = (typeof STATUSES)[number];
 
+// The note of a job held for review because its posting's text could not be read (prep.ts). Text that
+// arrives later sends it back to be assessed (updateJob).
+export const UNREAD_NOTE = "needs your review: the posting's text could not be read, so it was not assessed; open the link to read it";
+
 export type HoldReason = "triage" | "target" | "review" | "user";
 
 export const UNASSESSED: readonly Status[] = ["found", "locating", "triaged"];

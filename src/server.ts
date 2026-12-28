@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scoreJob } from "./ats-job";
 import type { ActivityResult, AppState, Attention, BlockersResult, JobDetail, ModelsResult, ResumeState, SettingsResult, Summary } from "./api-types";
-import { feedNames, loadCompanies } from "./ats";
+import { feedNames, hasPostingText, loadCompanies } from "./ats";
 import { jobBlockers, listBlockers, siteBlockedJobs } from "./blockers";
 import { isBoardUrl } from "./boards";
 import { screenshot, tabs } from "./chrome";
@@ -14,6 +14,7 @@ import {
   shownDescription,
   highlightEvents,
   insertJob,
+  isUnread,
   knownJobId,
   jobEvents,
   jobSources,
@@ -338,7 +339,11 @@ function jobAction(scheduler: Scheduler, job: Job, action: string, text: string,
     case "retry": {
       if (!RETRYABLE.includes(job.status)) return "nothing to retry";
       const next = existsSync(workingPdf(job.id)) ? to.awaitingApproval(null) : isBoardUrl(job.url) ? to.locating() : to.triaged();
-      const chosen = job.status === "held" ? { hand_picked: 1 as const, feedback: "The candidate chose to apply to this job now. Do not hold it back." } : {};
+      // A job held only for its missing text, which it has by now, is assessed like any other.
+      const chosen =
+        job.status === "held" && !(isUnread(job) && hasPostingText(job.description))
+          ? { hand_picked: 1 as const, feedback: "The candidate chose to apply to this job now. Do not hold it back." }
+          : {};
       if (!moveJob(job.id, job.status === "held" ? "held" : RETRYABLE, { ...next, ...chosen, locate_tries: 0 })) return CHANGED;
       break;
     }

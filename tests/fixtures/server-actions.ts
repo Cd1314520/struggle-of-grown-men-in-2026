@@ -6,6 +6,7 @@ const scenario = process.argv[2];
 const { config, PROFILE } = await import("../../src/config");
 const { db, getJob, statusHistory } = await import("../../src/db");
 const { createHandler } = await import("../../src/server");
+const { UNREAD_NOTE } = await import("../../src/status");
 const { Scheduler, reviewStandingApprovals } = await import("../../src/scheduler");
 
 const scheduler = new Scheduler({
@@ -111,6 +112,19 @@ if (scenario === "action-guards") {
   assert.match(getJob(chosen)?.feedback ?? "", /chose to apply/);
   assert.equal(getJob(chosen)?.locate_tries, 0);
   assert.equal(getJob(chosen)?.hold_reason, null);
+
+  // Set aside for its missing text: with the text there it is assessed like any other, without it as his own pick.
+  const unread = (description: string | null) => {
+    const id = job("held");
+    db.run("UPDATE jobs SET hold_reason = 'review', note = ?, description = ? WHERE id = ?", [UNREAD_NOTE, description, id]);
+    return id;
+  };
+  const textArrived = unread("Build and test the pipelines the analysts use. ".repeat(10));
+  assert.equal((await act(textArrived, "retry")).status, 200);
+  assert.deepEqual([statusOf(textArrived), getJob(textArrived)?.hand_picked, getJob(textArrived)?.feedback], ["triaged", 0, null]);
+  const stillUnread = unread(null);
+  assert.equal((await act(stillUnread, "retry")).status, 200);
+  assert.deepEqual([statusOf(stillUnread), getJob(stillUnread)?.hand_picked], ["triaged", 1]);
 
   const redone = job("awaiting_approval");
   assert.equal((await act(redone, "redo", "lead with the data work")).status, 200);

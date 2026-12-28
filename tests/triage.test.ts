@@ -1,8 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { config, readProfile } from "../src/config";
-import type { Job } from "../src/db";
+import { getJob, insertJob, type Job } from "../src/db";
 import { employersText } from "../src/employers";
-import { triageBatch, triageDue } from "../src/scan";
+import { screen, triageBatch, triageDue } from "../src/scan";
 import { render } from "../src/worker-tools";
 
 // SQLite's datetime('now') format, `hours` ago.
@@ -17,6 +17,25 @@ const waiting = (n: number, foundHoursAgo = 0) =>
     (_, i) => ({ id: i + 1, company: `Co ${i}`, title: "Software Engineer", location: "Austin, TX", found_at: ago(foundHoursAgo) }) as Job,
   );
 const noFeedback = () => false;
+
+describe("the screen before triage", () => {
+  it("does not drop a posting on the words of a stub, only on its title or its whole text", () => {
+    const years = "At least 6 years of professional experience.";
+    const rows = [
+      ["Firmware Intern", years],
+      ["Hardware Intern", `${"Build and test the pipelines the analysts use. ".repeat(8)}\n${years}`],
+      ["Senior Engineer", null],
+    ] as const;
+    const jobs = rows.map(([title, description]) => {
+      const id = insertJob({ url: `https://screen.example/${title}`, source: "x", company: "Stub Screen Co", title, location: "Austin, TX", description });
+      const job = id && getJob(id);
+      if (!job) throw new Error("job not inserted");
+      return job;
+    });
+    expect(screen(jobs).map(j => j.title)).toEqual(["Firmware Intern"]);
+    expect(jobs.map(j => getJob(j.id)?.status)).toEqual(["found", "skipped", "skipped"]);
+  });
+});
 
 describe("triage batches", () => {
   it("waits for a full batch while the postings are fresh", () => {
