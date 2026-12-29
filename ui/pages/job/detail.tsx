@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, MapPin, SearchX, X } from "lucide-react";
 import { useEffect, useState, type CSSProperties } from "react";
 import type { JobDetail as Job } from "../../../src/api-types";
-import { Button, EmptyState, ScoreBadge, Segments, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
+import { Button, EmptyState, NewBadge, ScoreBadge, Segments, Skeleton, StatusDot, Time, Tooltip } from "../../components/ui";
 import { ApiError, useJob, useSummary } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { useHotkeys } from "../../lib/hotkeys";
@@ -111,6 +111,7 @@ function Header({
             <Time at={job.posted_at} prefix="Posted " />
           </p>
         )}
+        {job.is_new && <NewBadge days={job.newDays} className="mt-0" />}
       </div>
     </header>
   );

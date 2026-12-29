@@ -11,6 +11,7 @@ export * from "./input";
 export * from "./kbd";
 export * from "./list";
 export * from "./menu";
+export * from "./new-badge";
 export * from "./page";
 export * from "./prose";
 export * from "./select";

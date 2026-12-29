@@ -12,6 +12,7 @@ import {
   ListGroup,
   ListNotice,
   ListRow,
+  NewBadge,
   Pagination,
   SearchInput,
   Segments,
@@ -229,6 +230,7 @@ export function PipelinePage() {
                 lead={<CompanyMark name={r.company} />}
                 title={unent(r.title)}
                 titleClassName={compact ? "line-clamp-2" : undefined}
+                badge={r.is_new && <NewBadge days={data.newDays} />}
                 secondary={where ? `${unent(r.company)} · ${where}` : unent(r.company)}
                 gist={
                   primary && (

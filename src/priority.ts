@@ -9,6 +9,7 @@ import { companyKey, getJob, logEvent, openedAt, triagedJobs, type Job } from ".
 import { employerListing, loadEmployers } from "./employers";
 import { errorMessage } from "./errors";
 import { readProfile } from "./config";
+import { wasSent } from "./status";
 
 // profile/priority.yml. Every pattern is a case-insensitive regular expression.
 interface Rules {
@@ -139,15 +140,13 @@ export function priorityOf(job: Scored, rules: Compiled, frontier: boolean, now 
   return score;
 }
 
-// Scores last until priority.yml, the frontier list or the day changes.
-let cache: { key: string; rules: Compiled | null; lists: ReturnType<typeof loadEmployers>; scores: Map<string, number> } | null = null;
+// The compiled rules, kept until priority.yml changes; null without a file or with a broken one.
+let compiled: { text: string; rules: Compiled | null } | null = null;
 let lastError: string | null = null;
 
-function current() {
+function currentRules() {
   const text = readProfile("priority.yml");
-  const lists = loadEmployers();
-  const key = `${new Date().toISOString().slice(0, 10)}\n${lists.frontier.join("\n")}\n${text}`;
-  if (cache?.key === key) return cache;
+  if (compiled?.text === text) return compiled;
   let rules: Compiled | null = null;
   try {
     rules = text.trim() ? compile(text) : null;
@@ -157,6 +156,34 @@ function current() {
     if (errorMessage(err) !== lastError) logEvent("error", errorMessage(err));
     lastError = errorMessage(err);
   }
+  return (compiled = { text, rules });
+}
+
+// How many days a posting counts as new: `fresh.days` in priority.yml, so the New badge and the priority
+// share one limit, or a week without that rule. Read once per list, not per row. The badge follows the
+// clock; a score already taken today (`cache` below) keeps its fresh points until the UTC day changes.
+export const freshDays = () => currentRules().rules?.fresh?.days ?? 7;
+
+// Whether a posting opened at `opened` (ms) is within so many days and not in the future: the one day limit.
+export const openedWithin = (opened: number, days: number, now: number) => {
+  const age = now - opened;
+  return age >= 0 && age <= days * 86_400_000;
+};
+
+// Whether the lists show a job as new: opened within so many days, not in the future, and neither sent nor rejected.
+export function isNew(job: Pick<Job, "status" | "submitted_at" | "posted_at" | "found_at">, days = freshDays(), now = Date.now()): boolean {
+  if (job.status === "rejected" || wasSent(job)) return false;
+  return openedWithin(openedAt(job), days, now);
+}
+
+// Scores last until priority.yml, the frontier list or the day changes.
+let cache: { key: string; rules: Compiled | null; lists: ReturnType<typeof loadEmployers>; scores: Map<string, number> } | null = null;
+
+function current() {
+  const { text, rules } = currentRules();
+  const lists = loadEmployers();
+  const key = `${new Date().toISOString().slice(0, 10)}\n${lists.frontier.join("\n")}\n${text}`;
+  if (cache?.key === key) return cache;
   return (cache = { key, rules, lists, scores: new Map<string, number>() });
 }
 

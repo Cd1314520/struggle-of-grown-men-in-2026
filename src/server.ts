@@ -47,6 +47,7 @@ import { forgetDeferredApproval } from "./deferred-approvals";
 import { usedToday } from "./limits";
 import { isExample, PLACEHOLDER, profileProblems, seedProfile } from "./profile";
 import { answerGate, getOpenGate, listQuestionGroups, readCheckpoint, resolveAmbiguous, respond } from "./questions";
+import { freshDays, isNew } from "./priority";
 import { Scheduler } from "./scheduler";
 import { digestStatus, sendQuestionDigest } from "./digest";
 import { loadEmployers } from "./employers";
@@ -174,10 +175,11 @@ function settings(scheduler: Scheduler): Omit<Summary, "attention"> {
 }
 
 function state(scheduler: Scheduler): AppState {
-  const next = nextSteps();
+  const next = nextSteps(),
+    newDays = freshDays();
   return {
     ...settings(scheduler),
-    jobs: boardJobs().map(j => ({ ...j, opened_at: openedAt(j), next: next.get(j.id) ?? null })),
+    jobs: boardJobs().map(j => ({ ...j, opened_at: openedAt(j), is_new: isNew(j, newDays), next: next.get(j.id) ?? null })),
     questionGroups: listQuestionGroups(),
     events: recentEvents(),
     highlights: highlightEvents(),
@@ -235,10 +237,13 @@ function jobDetail(scheduler: Scheduler, job: Job): JobDetail {
   const gate = getOpenGate(job.id);
   const slot = scheduler.fillSlot(job.id);
   const steps = jobSteps(job.id);
+  const newDays = freshDays();
   return {
     ...job,
     description: shownDescription(job),
     opened_at: openedAt(job),
+    is_new: isNew(job, newDays),
+    newDays,
     events: jobEvents(job.id),
     history: statusHistory(job.id),
     sources: jobSources(job.id),

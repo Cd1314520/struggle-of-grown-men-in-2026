@@ -13,6 +13,7 @@ export type ListRowProps = Omit<ComponentProps<"a">, "title" | "ref"> & {
   indent?: boolean;
   title: ReactNode;
   titleClassName?: string | undefined;
+  badge?: ReactNode; // beside the title at every width, outside its line clamp
   secondary?: ReactNode;
   gist?: ReactNode;
   snippet?: ReactNode;
@@ -23,8 +24,24 @@ export type ListRowProps = Omit<ComponentProps<"a">, "title" | "ref"> & {
 const ROW =
   "group relative scroll-mt-12 scroll-mb-12 text-sm text-fg outline-none transition-colors after:pointer-events-none after:absolute after:right-0 after:bottom-0 after:h-px after:bg-border/70 focus-visible:bg-subtle focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-inset";
 
-export function ListRow({ href, selected, lead, indent, title, titleClassName, secondary, gist, snippet, fact, actions, className, ...props }: ListRowProps) {
+export function ListRow({
+  href,
+  selected,
+  lead,
+  indent,
+  title,
+  titleClassName,
+  badge,
+  secondary,
+  gist,
+  snippet,
+  fact,
+  actions,
+  className,
+  ...props
+}: ListRowProps) {
   const Row = (href ? "a" : "div") as "a";
+  const heading = <div className={cn("pane-body font-medium text-fg", titleClassName)}>{title}</div>;
   return (
     <Row
       role="row"
@@ -46,7 +63,14 @@ export function ListRow({ href, selected, lead, indent, title, titleClassName, s
         </div>
       )}
       <div role="cell" className="min-w-0 flex-1 space-y-0.5">
-        <div className={cn("pane-body font-medium text-fg", titleClassName)}>{title}</div>
+        {shown(badge) ? (
+          <div className="flex items-start gap-1.5">
+            {heading}
+            <span className="flex shrink-0">{badge}</span>
+          </div>
+        ) : (
+          heading
+        )}
         {shown(secondary) && <div className="pane-caption">{secondary}</div>}
         {shown(gist) && <div className="pane-caption">{gist}</div>}
         {shown(snippet) && <div className="pane-caption max-w-prose">{snippet}</div>}

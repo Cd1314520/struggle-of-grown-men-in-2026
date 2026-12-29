@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { compile, priorityOf } from "../src/priority";
+import { compile, freshDays, isNew, priorityOf } from "../src/priority";
 
 const NOW = Date.parse("2026-10-31T12:00:00Z");
 const job = (fields: Partial<Parameters<typeof priorityOf>[0]> = {}) => ({
@@ -13,6 +13,61 @@ const job = (fields: Partial<Parameters<typeof priorityOf>[0]> = {}) => ({
 });
 const score = (rules: string, fields: Partial<Parameters<typeof priorityOf>[0]> = {}, frontier = false) =>
   priorityOf(job(fields), compile(rules), frontier, NOW);
+
+describe("a new posting", () => {
+  const DAY = 86_400_000;
+  const opened = (daysAgo: number, fields: Partial<Parameters<typeof isNew>[0]> = {}) => ({
+    status: "awaiting_approval" as const,
+    submitted_at: null,
+    posted_at: null,
+    found_at: new Date(NOW - daysAgo * DAY).toISOString(),
+    ...fields,
+  });
+
+  it("opened within the days of the fresh rule, the same ones that earn its points", () => {
+    const rules = compile("fresh: { days: 14, points: 60 }");
+    for (const [daysAgo, fresh] of [
+      [0, true],
+      [13, true],
+      [14, true],
+      [15, false],
+    ] as const) {
+      expect(isNew(opened(daysAgo), 14, NOW)).toBe(fresh);
+      expect(priorityOf({ ...job(), ...opened(daysAgo) }, rules, false, NOW)).toBe(fresh ? 60 : 0);
+    }
+  });
+
+  it("is a week old at most without a fresh rule", () => {
+    expect(freshDays()).toBe(7);
+    expect(isNew(opened(6), undefined, NOW)).toBe(true);
+    expect(isNew(opened(8), undefined, NOW)).toBe(false);
+  });
+
+  it("is not one dated in the future or without a readable date", () => {
+    expect(isNew(opened(-1), 14, NOW)).toBe(false);
+    expect(isNew(opened(1, { found_at: "" }), 14, NOW)).toBe(false);
+  });
+
+  it("agrees with the points when a board states a future date: the first sighting counts", () => {
+    const rules = compile("fresh: { days: 14, points: 60 }");
+    for (const posted_at of ["2026-11-20", "2026-11-20T00:00:00Z"])
+      for (const [daysAgo, fresh] of [
+        [1, true],
+        [15, false],
+      ] as const) {
+        const seen = opened(daysAgo, { posted_at });
+        expect(isNew(seen, 14, NOW)).toBe(fresh);
+        expect(priorityOf({ ...job(), ...seen }, rules, false, NOW)).toBe(fresh ? 60 : 0);
+      }
+  });
+
+  it("is not one already sent or rejected", () => {
+    for (const status of ["submitted", "interview", "offer", "rejected_by_company", "withdrawn", "rejected"] as const)
+      expect(isNew(opened(1, { status }), 14, NOW)).toBe(false);
+    expect(isNew(opened(1, { status: "held", submitted_at: "2026-10-30T00:00:00Z" }), 14, NOW)).toBe(false);
+    for (const status of ["held", "triaged", "needs_input", "failed"] as const) expect(isNew(opened(1, { status }), 14, NOW)).toBe(true);
+  });
+});
 
 describe("the keyword priority of a triaged job", () => {
   it("adds the first matching title tier and place", () => {

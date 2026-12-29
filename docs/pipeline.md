@@ -18,7 +18,7 @@ A role listed once per office is one job, applied through one of its listings; `
 
 ## Freshness
 
-Each job keeps the date its posting opened (`posted_at`), taken from the board where it says (Workday and LinkedIn give only the day; Indeed and hand-added postings give none, so the first sighting stands in). `openedAt` in `src/db.ts` turns that into one estimate, which decides the order jobs are assessed in (newest first) and how the lists are laid out: To review and Held are split into Just opened (6 hours), Today, This week and Older, by score inside each. An employer with more than three roles in one part shows its best two and folds the rest.
+Each job keeps the date its posting opened (`posted_at`), taken from the board where it says (Workday and LinkedIn give only the day; Indeed and hand-added postings give none, so the first sighting stands in). `openedAt` in `src/db.ts` turns that into one estimate, which decides the order jobs are assessed in (newest first) and how the lists are laid out: To review and Held are split into Just opened (6 hours), Today, This week and Older, by score inside each. An employer with more than three roles in one part shows its best two and folds the rest. A posting not yet sent that opened within `fresh.days` of `profile/priority.yml` (7 days without that rule) carries a **New** badge; the same days set the filter "Opened in last N days" (`isNew` in `src/priority.ts`; in the applications and rejected views the filter goes by the posting's age alone, since those jobs never carry the badge).
 
 ## Postings without text
 

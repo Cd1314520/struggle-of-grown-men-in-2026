@@ -1,7 +1,7 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { CompanyMark, ListRow, Time } from "../../components/ui";
+import { CompanyMark, ListRow, NewBadge, Time } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
 
@@ -36,7 +36,7 @@ function shortReason(label: string) {
   return cap(text);
 }
 
-export function ArchiveRow({ job, threshold, at, link }: { job: Row; threshold: number | null; at: string | number; link: RowLink }) {
+export function ArchiveRow({ job, threshold, newDays, at, link }: { job: Row; threshold: number | null; newDays: number; at: string | number; link: RowLink }) {
   const why = job.reason;
   const label = why && shortReason(why.label);
   const where = job.location?.trim() ? place(job.location) : null;
@@ -45,6 +45,7 @@ export function ArchiveRow({ job, threshold, at, link }: { job: Row; threshold: 
       {...link}
       lead={<CompanyMark name={job.company} />}
       title={unent(job.title)}
+      badge={job.is_new && <NewBadge days={newDays} />}
       secondary={where ? `${unent(job.company)} · ${where}` : unent(job.company)}
       gist={
         label && (

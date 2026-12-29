@@ -13,7 +13,7 @@ import type { Drafts } from "./referral-drafts";
 import type { ContactStep, PickKind } from "./referral-plan";
 import type { Contact } from "./referrals";
 
-export type ListedJob = BoardJob & { opened_at: number; next: NextStep | null };
+export type ListedJob = BoardJob & { opened_at: number; is_new: boolean; next: NextStep | null };
 
 export type Highlight = Omit<EventRow, "worker"> & { company: string | null; title: string | null };
 
@@ -56,6 +56,8 @@ export interface AppState {
 
 export interface JobDetail extends Job {
   opened_at: number;
+  is_new: boolean;
+  newDays: number; // how many days a posting counts as new
   events: Pick<EventRow, "worker" | "kind" | "message" | "at">[];
   history: StatusChange[];
   sources: { url: string; source: string; location: string | null }[];

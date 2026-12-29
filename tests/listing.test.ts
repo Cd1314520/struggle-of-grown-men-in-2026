@@ -314,4 +314,68 @@ describe("job lists", () => {
       assert.equal(recent.filters.find(f => f.key === "remote").label, "Remote");
     `);
   });
+
+  it("marks new rows by the fresh rule of priority.yml, and filters to exactly those", () => {
+    scenario(`
+      const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+      const DAY = 86400000;
+      const now = Date.now();
+      Date.now = () => now;
+      const at = days => new Date(now - days * DAY).toISOString();
+      const profile = process.env.AUTO_APPLY_PROFILE;
+      const write = text => writeFileSync(profile + "/priority.yml", text);
+      const five = job({ found_at: at(5) });
+      const thirteen = job({ found_at: at(13) });
+      job({ found_at: at(15) });
+      job({ found_at: at(-1) });
+      job({ found_at: at(1), submitted_at: at(0) });
+      job({ found_at: at(1), status: "submitted", submitted_at: at(0) });
+      job({ found_at: at(1), status: "rejected" });
+      const check = (days, label, ids) => {
+        const all = listJobs({ view: "held" });
+        const only = listJobs({ view: "held", filters: ["new"] });
+        assert.equal(all.newDays, days);
+        assert.deepEqual(all.filters.find(f => f.key === "new"), { key: "new", label, count: ids.length });
+        assert.deepEqual(all.rows.filter(row => row.is_new).map(row => row.id).sort(), ids);
+        assert.deepEqual(only.rows.map(row => row.id).sort(), ids);
+        assert.ok(only.rows.every(row => row.is_new));
+      };
+      mkdirSync(profile, { recursive: true });
+      check(7, "Opened in last 7 days", [five]);
+      write("fresh: { days: 14, points: 60 }");
+      check(14, "Opened in last 14 days", [five, thirteen]);
+      write("frontier: 5");
+      check(7, "Opened in last 7 days", [five]);
+      write("fresh: { days: 1, points: 60 }");
+      check(1, "Opened in last 1 day", []);
+      write("fresh: { days: soon, points: 60 }");
+      check(7, "Opened in last 7 days", [five]);
+      check(7, "Opened in last 7 days", [five]);
+      const errors = () => db.query("SELECT count(*) AS n FROM events WHERE kind = 'error'").get().n;
+      assert.equal(errors(), 1, "a broken file is reported once, not per list");
+      // A broken employers.yml stops assessment, not the lists.
+      writeFileSync(profile + "/employers.yml", "frontier: 5");
+      write("fresh: { days: 14, points: 60 }");
+      check(14, "Opened in last 14 days", [five, thirteen]);
+      rmSync(profile + "/priority.yml");
+      check(7, "Opened in last 7 days", [five]);
+      for (const view of ["applications", "rejected"]) assert.deepEqual(listJobs({ view }).rows.map(row => row.is_new), [false]);
+    `);
+  });
+
+  it("finds a sent job opened within the days by its age, though its badge stays off", () => {
+    scenario(`
+      const DAY = 86400000;
+      const now = Date.now();
+      Date.now = () => now;
+      const at = days => new Date(now - days * DAY).toISOString();
+      const yesterday = job({ found_at: at(1), status: "submitted", submitted_at: at(0) });
+      const old = job({ found_at: at(40), status: "submitted", submitted_at: at(0) });
+      const applications = listJobs({ view: "applications", filters: ["new"] });
+      assert.deepEqual(applications.rows.map(row => row.id), [yesterday]);
+      assert.equal(applications.rows[0].is_new, false);
+      assert.equal(applications.filters.find(f => f.key === "new").count, 1);
+      assert.equal(listJobs({ view: "applications" }).rows.find(row => row.id === old).is_new, false);
+    `);
+  });
 });

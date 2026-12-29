@@ -1,7 +1,7 @@
 import type { ListRow as Row } from "../../../src/api-types";
 import type { RowLink } from "../../components/list";
 import { MatchExcerpt } from "../../components/list/match-excerpt";
-import { CompanyMark, ListRow, Time } from "../../components/ui";
+import { CompanyMark, ListRow, NewBadge, Time } from "../../components/ui";
 import { cap, place, unent } from "../../lib/format";
 import { FitFact } from "../job/fit";
 
@@ -14,7 +14,19 @@ function noteReason(job: Row): string | null {
   return cap(note);
 }
 
-export function QueueRow({ job, threshold, underCompany, link }: { job: Row; threshold: number | null; underCompany: boolean; link: RowLink }) {
+export function QueueRow({
+  job,
+  threshold,
+  newDays,
+  underCompany,
+  link,
+}: {
+  job: Row;
+  threshold: number | null;
+  newDays: number;
+  underCompany: boolean;
+  link: RowLink;
+}) {
   const where = job.location?.trim() ? place(job.location) : null;
   const reason = noteReason(job);
   const secondary = underCompany ? where : [unent(job.company), where].filter(Boolean).join(" · ");
@@ -24,6 +36,7 @@ export function QueueRow({ job, threshold, underCompany, link }: { job: Row; thr
       lead={!underCompany ? <CompanyMark name={job.company} /> : undefined}
       title={unent(job.title)}
       titleClassName="line-clamp-2"
+      badge={job.is_new && <NewBadge days={newDays} />}
       secondary={secondary && <span className="line-clamp-1">{secondary}</span>}
       gist={
         reason ? (

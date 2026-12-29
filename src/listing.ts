@@ -7,6 +7,7 @@ import { countByCompany, lastMovedFrom, listedJobs, listedJobTexts, listedMatchT
 import { homeOf, nearHome } from "./home";
 import { openGateKinds, type GateKind } from "./questions";
 import { parsePracticeAssessment, rubricOf } from "./practice";
+import { freshDays, isNew, openedWithin } from "./priority";
 import { setAsideReason, type Reason } from "./reasons";
 import { ASSESSING, FILL_STAGE, PARKED, SENT, type Status } from "./status";
 import { nextSteps, type NextStep } from "./steps";
@@ -47,6 +48,7 @@ export interface ListResult {
   groups: ListGroup[];
   filters: ListGroup[];
   all: number;
+  newDays: number; // how many days a posting counts as new (is_new)
   focusIndex: number | null;
   focusGroup: string | null;
 }
@@ -182,7 +184,7 @@ const SPECS: Record<ListView, Spec> = {
 };
 
 type Filter = readonly [key: string, label: string, test: (j: ListRow) => boolean];
-function filtersOf(view: ListView, now: number, rows: readonly ListRow[], requested: readonly string[] = []): Filter[] {
+function filtersOf(view: ListView, now: number, newDays: number, rows: readonly ListRow[], requested: readonly string[] = []): Filter[] {
   const home = homeOf(config.boards?.location);
   const out: Filter[] = [
     ["top", "Fit 80+", j => j.score !== null && j.score >= 80],
@@ -193,7 +195,13 @@ function filtersOf(view: ListView, now: number, rows: readonly ListRow[], reques
     const near = nearHome(home);
     out.push(["near", near.label, j => near.test(j.location, j.source)]);
   }
-  out.push(["new", "Opened in last 7 days", j => j.opened_at >= now - WEEK && j.opened_at <= now]);
+  // Sent and rejected jobs never carry is_new, so there the filter goes by the posting's age alone.
+  const sentOrRejected = view === "applications" || view === "rejected";
+  out.push([
+    "new",
+    `Opened in last ${newDays} ${newDays === 1 ? "day" : "days"}`,
+    sentOrRejected ? j => openedWithin(j.opened_at, newDays, now) : j => j.is_new,
+  ]);
   if (view === "review" || view === "held") out.push(["first", "First at employer", j => j.appliedThere === 0]);
   for (const facet of assessedFacets(rows, requested)) out.push([facet.key, facet.label, j => facet.ids.has(j.id)]);
   return out;
@@ -227,7 +235,7 @@ function contextualFilters(rows: readonly ListRow[], matchesGroup: (g: string) =
   });
 }
 
-function viewRows(view: ListView, now: number): ListRow[] {
+function viewRows(view: ListView, now: number, newDays: number): ListRow[] {
   const jobs = listedJobs(VIEW_STATUSES[view]);
   const gates = openGateKinds(),
     blocked = view === "pipeline" ? siteBlockedJobs() : new Map<number, Status>(),
@@ -242,6 +250,7 @@ function viewRows(view: ListView, now: number): ListRow[] {
       ...j,
       rubric: rubricOf(parsePracticeAssessment(practice_assessment), describing()),
       opened_at: openedAt(j),
+      is_new: isNew(j, newDays, now),
       next: next.get(j.id) ?? null,
       gate: gates.get(j.id) ?? null,
       blocked: blocked.has(j.id),
@@ -332,10 +341,11 @@ export function listJobs(query: ListQuery): ListResult {
     spec = SPECS[view],
     offset = Math.max(0, query.offset ?? 0),
     limit = Math.min(500, Math.max(1, query.limit ?? 50));
-  const now = Date.now();
-  const all = viewRows(view, now);
+  const now = Date.now(),
+    newDays = freshDays();
+  const all = viewRows(view, now, newDays);
   const { found, evidence } = searched(all, query.q);
-  const filters = filtersOf(view, now, all, query.filters),
+  const filters = filtersOf(view, now, newDays, all, query.filters),
     active = filters.filter(f => query.filters?.includes(f[0]));
   const alias = query.group ? spec.aliases?.[query.group] : undefined;
   const group = alias && query.group ? query.group : (spec.groups.find(([k]) => k === query.group)?.[0] ?? null);
@@ -364,6 +374,7 @@ export function listJobs(query: ListQuery): ListResult {
     groups: spec.groups.map(([key, label]) => ({ key, label, count: groupCounts.get(key) ?? 0 })),
     filters: contextualFilters(found, matchesGroup, active, filters),
     all: all.length,
+    newDays,
     focusIndex: focus >= 0 ? focus : null,
     focusGroup: query.focus ? (all.find(j => j.id === query.focus)?.group ?? null) : null,
   };

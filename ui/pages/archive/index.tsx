@@ -184,6 +184,7 @@ export function ArchivePage() {
               key={job.id}
               job={job}
               threshold={thresholdOf(job.rubric, summary)}
+              newDays={list.newDays}
               at={view === "rejected" ? job.updated_at : job.opened_at}
               link={record.rowProps(job.id)}
             />

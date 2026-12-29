@@ -142,7 +142,13 @@ export function ReviewPage() {
             return (
               <div key={job.id} className="contents">
                 {heading}
-                <QueueRow job={job} threshold={thresholdOf(job.rubric, summary)} underCompany={clustered} link={record.rowProps(job.id)} />
+                <QueueRow
+                  job={job}
+                  threshold={thresholdOf(job.rubric, summary)}
+                  newDays={list.newDays}
+                  underCompany={clustered}
+                  link={record.rowProps(job.id)}
+                />
               </div>
             );
           })
