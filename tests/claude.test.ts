@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { allowRules, runClaude, stepOf } from "../src/claude";
+import { BROWSER_SERVER } from "../src/tool-schema";
 import { DATA } from "../src/config";
 import { isCapacityError } from "../src/errors";
 import { durationMs, harnessOf, S, schema, type HostTool, type WorkerOptions } from "../src/worker";
@@ -76,7 +77,7 @@ describe("a Claude Code worker", () => {
       .replaceAll("\\", "/")
       .replace(/^([A-Za-z]):/, (_, drive: string) => drive.toLowerCase())
       .replace(/^\//, "")}/**)`;
-    expect(allowRules({ builtins: ["read", "write"], browser: true })).toEqual(["mcp__host", "mcp__browser", shots, "Edit(./**)"]); // fill, questionnaire
+    expect(allowRules({ builtins: ["read", "write"], browser: true })).toEqual(["mcp__host", "mcp__application_browser", shots, "Edit(./**)"]); // fill, questionnaire
     expect(allowRules({ builtins: ["read", "write", "edit"] })).toEqual(["mcp__host", "Edit(./**)"]); // prep
     expect(allowRules({ builtins: ["read", "write"] })).toEqual(["mcp__host", "Edit(./**)"]); // track
     expect(allowRules({ builtins: ["read", "write", "web_search"] })).toEqual(["mcp__host", "Edit(./**)", "WebSearch", "WebFetch"]); // discover, locate
@@ -97,10 +98,13 @@ describe("a Claude Code worker", () => {
     const args = given();
     expect(flag(args, "--tools")).toBe("");
     const servers = (JSON.parse(flag(args, "--mcp-config") ?? "{}") as { mcpServers: Record<string, { args: string[] }> }).mcpServers;
-    const browser = servers["browser"]?.args ?? [];
+    const browser = servers["application_browser"]?.args ?? [];
     expect(flag(browser, "--cdp-endpoint")).toBe("http://127.0.0.1:45678");
     expect(browser).toContain("--no-webmcp");
-    expect(flag(args, "--disallowedTools")).toContain("mcp__browser__browser_close");
+    expect(flag(args, "--disallowedTools")).toContain("mcp__application_browser__browser_close");
+    // Only the servers named here load: the user's own, such as browser or playwright, do not.
+    expect(Object.keys(servers)).toEqual(["host", "application_browser"]);
+    expect(args).toContain("--strict-mcp-config");
   });
 
   it("stops when aborted while a host tool is still waiting", async () => {
@@ -135,14 +139,21 @@ describe("a Claude Code worker", () => {
     expect(isCapacityError(result.error)).toBe(true);
   });
 
+  it("names the browser server so that its tools stay within the 64 characters a tool name may have", () => {
+    const longest = "browser_network_requests";
+    expect(`mcp__${BROWSER_SERVER}__${longest}`.length).toBeLessThanOrEqual(64);
+    expect(BROWSER_SERVER).toMatch(/^[a-z_]+$/);
+  });
+
   it("logs only the origin and redacted path of a browser URL", () => {
     const url = "https://ats.example/reset/Ab3dEf9GhJkLmNoPqRsT12345/confirm?code=fictional#private";
-    expect(stepOf("mcp__browser__browser_navigate", { url })).toBe("browser navigate: https://ats.example/reset/[redacted]/confirm");
+    expect(stepOf("mcp__application_browser__browser_navigate", { url })).toBe("browser navigate: https://ats.example/reset/[redacted]/confirm");
   });
 
   it("logs what a tool acts on, never what it types", () => {
     expect(stepOf("Bash", { command: "typst compile main.typ", description: "Compile the resume" })).toBe("Bash: Compile the resume");
-    expect(stepOf("mcp__browser__browser_type", { element: "First name", text: "Ada" })).toBe("browser type: First name");
-    expect(stepOf("mcp__browser__browser_snapshot")).toBe("browser snapshot");
+    expect(stepOf("mcp__application_browser__browser_type", { element: "First name", text: "Ada" })).toBe("browser type: First name");
+    expect(stepOf("mcp__application_browser__browser_snapshot")).toBe("browser snapshot");
+    expect(stepOf("mcp__browser__browser_snapshot")).toBe("browser snapshot"); // the server's earlier name
   });
 });

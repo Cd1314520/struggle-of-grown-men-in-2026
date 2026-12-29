@@ -28,6 +28,7 @@ import {
   refundFillTry,
   type Step,
 } from "./steps";
+import { BROWSER_SERVER } from "./tool-schema";
 import { arg, S, schema, usesPlaywright, type HostTool } from "./worker";
 import { archiveMail, gmailTools, humanizerRules, render, type ReadMail } from "./worker-tools";
 
@@ -49,8 +50,7 @@ export function pickIdleSlot(busy: readonly boolean[], preferred: number | null)
   return free === -1 ? null : free;
 }
 
-const PLAYWRIGHT_GUIDE =
-  '- Your browser tools (`browser_*` on the "browser" MCP server) are connected to one browser tab that is yours for this questionnaire. Start with `browser_snapshot`, then `browser_navigate` to the link. Re-observe with `browser_snapshot` after each navigation and verify fields hold what you entered. Work in that tab; open another only when the site itself opens one.';
+const PLAYWRIGHT_GUIDE = `- Your browser tools (\`browser_*\` on the "${BROWSER_SERVER}" MCP server) are connected to one browser tab that is yours for this questionnaire. Start with \`browser_snapshot\`, then \`browser_navigate\` to the link. Re-observe with \`browser_snapshot\` after each navigation and verify fields hold what you entered. Work in that tab; open another only when the site itself opens one.`;
 const ompGuide = (stepId: number) =>
   `- Attach your assigned tab with \`browser.open\` (tab name \`questionnaire-${stepId}\`) without \`url\`, then \`tab.goto\` the link. Re-observe after each navigation and verify fields hold what you entered. Work in that tab; open another only when the site itself opens one.`;
 

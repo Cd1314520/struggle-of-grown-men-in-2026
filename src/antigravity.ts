@@ -15,6 +15,7 @@ import { config, PROMPTS } from "./config";
 import { logEvent, logUsage, type TokenUse } from "./db";
 import { errorMessage, settled } from "./errors";
 import type { CatalogModel } from "./models";
+import { BROWSER_SERVER } from "./tool-schema";
 import { AGY_PREFIX, durationMs, type Builtin, type WorkerHandle, type WorkerOptions, type WorkerResult } from "./worker";
 import { drainWorkerStderr } from "./worker-stderr";
 
@@ -27,13 +28,16 @@ export function agyBinary(): string[] | null {
   return bin.endsWith(".ts") ? [process.execPath, bin] : [bin];
 }
 
-const NOTE = `\n\nThe host tools this task names (\`report_result\`, \`ask_user\` and the rest) are the tools of the same name on the "host" MCP server; the browser tools (\`browser_snapshot\`, \`browser_click\` and the rest) are on the "browser" MCP server. Never use agy's own \`send_message\`, \`schedule\`, \`generate_image\` or subagent tools.\n\n`;
+const NOTE = `\n\nThe host tools this task names (\`report_result\`, \`ask_user\` and the rest) are the tools of the same name on the "host" MCP server; the browser tools (\`browser_snapshot\`, \`browser_click\` and the rest) are on the "${BROWSER_SERVER}" MCP server. Only these two servers belong to this task: use no other MCP server. Any other browser server (such as "browser" or "playwright") opens a different browser, where nothing you do reaches the application. Never use agy's own \`send_message\`, \`schedule\`, \`generate_image\` or subagent tools.\n\n`;
 // agy 1.5.2 has its own browser (open_browser_url, browser_click_element, read_browser_page,
 // browser_subagent, ...) and no setting turns it off. It is not the application's Chrome, so a
 // browser worker is told not to use it, and a step that does is logged as an error.
-const OWN_BROWSER_NOTE = `Never use agy's own browser or web tools (\`open_browser_url\`, \`browser_click_element\`, \`browser_input\`, \`read_browser_page\`, \`browser_subagent\`, \`search_web\`, \`read_url_content\` and the like): they open a different browser. Use only the "browser" MCP server's tools.\n\n`;
+const OWN_BROWSER_NOTE = `Never use agy's own browser or web tools (\`open_browser_url\`, \`browser_click_element\`, \`browser_input\`, \`read_browser_page\`, \`browser_subagent\`, \`search_web\`, \`read_url_content\` and the like): they open a different browser. Use only the "${BROWSER_SERVER}" MCP server's tools.\n\n`;
 const OWN_BROWSER =
   /^(?:open_browser_url|read_browser_page|list_browser_pages|click_browser_pixel|capture_browser_\w+|execute_browser_javascript|browser_(?:click_element|input|subagent|get_dom|scroll\w*|press_key|select_option|refresh_page|resize_window|mouse_\w+|move_mouse|drag_pixel_to_pixel|\w*network_request\w*))$/;
+
+const APP_SERVERS = ["host", BROWSER_SERVER];
+const EAGER_TOOL = new RegExp(`^mcp_(${APP_SERVERS.join("|")})_(.+)$`);
 
 // What agy prints with no sign-in: `agy models` (1.5.2) says "Please sign in to view available models".
 const SIGNED_OUT = /authentication required|please sign in/i;
@@ -102,7 +106,7 @@ export function stepOfTool(name: string, params: Record<string, unknown> = {}): 
     tool = typeof params["ToolName"] === "string" ? params["ToolName"] : "?";
     input = record(params["Arguments"]);
   } else {
-    const eager = /^mcp_(host|browser)_(.+)$/.exec(name);
+    const eager = EAGER_TOOL.exec(name);
     if (eager) [, server = null, tool = name] = eager;
   }
   if (server === "host") return null;
@@ -111,16 +115,55 @@ export function stepOfTool(name: string, params: Record<string, unknown> = {}): 
   return stepOf(name, params);
 }
 
+// The MCP server a step called when it is not one of the app's, or null. An eager tool's name does not
+// say where its server's name ends, so it is given whole.
+export function foreignServer(name: string, params: Record<string, unknown> = {}): string | null {
+  if (name === "call_mcp_tool") {
+    const server = typeof params["ServerName"] === "string" ? params["ServerName"] : "?";
+    return APP_SERVERS.includes(server) ? null : server;
+  }
+  return name.startsWith("mcp_") && !EAGER_TOOL.test(name) ? name : null;
+}
+
+// The server names in what `agy mcp list` prints (1.6.5): a table of name, type, status and command.
+export function parseAgyServers(text: string): string[] {
+  const names = text.split(/\r?\n/).flatMap(line => /^(\S.*?)\s{2,}\S+\s+(?:enabled|disabled)\b/.exec(line)?.[1] ?? []);
+  if (!names.length && !/no mcp servers configured/i.test(text)) throw new Error(`unexpected output: ${text.trim().slice(0, 200)}`);
+  return names;
+}
+
+// The MCP servers in what `agy plugin list --json` prints (1.6.5), by the name they run under:
+// "<plugin>_<server>". `agy mcp list` leaves these out.
+export function parseAgyPluginServers(text: string): string[] {
+  const plugins = JSON.parse(text) as { name: string; mcpServers?: string[] }[];
+  return plugins.flatMap(p => (p.mcpServers ?? []).map(server => `${p.name}_${server}`));
+}
+
+// What one of agy's own listing commands prints.
+async function agyList(exe: string[], args: string[], opts: WorkerOptions): Promise<string> {
+  const proc = Bun.spawn([...exe, ...args], { cwd: opts.cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...opts.env } });
+  const timer = setTimeout(() => {
+    proc.kill();
+  }, 30_000);
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  clearTimeout(timer);
+  if (code !== 0) throw new Error(err.trim().split("\n").at(-1) || `agy ${args.join(" ")} exited with code ${code}`);
+  return out;
+}
+
 // agy has no flag that hands a worker only some tools, and --dangerously-skip-permissions approves
 // them all, but its deny rules hold in every mode. They come per run through --settings, never
 // saved. A worker given no tool that writes files may not write them, and only one given bash may run
 // commands: the others read postings, employer pages and mail, which could plant one. Nor may those
 // write agy's own configuration, where a hook or an MCP server names a command that agy then runs.
-export function denyRules(builtins: Builtin[]): string[] {
+// The owner's own MCP servers are denied by name: a deny rule wins over any allow rule and takes only
+// `*` or a server's exact name, so there is none for "every server but the app's".
+export function denyRules(builtins: Builtin[], servers: string[] = []): string[] {
+  const mcp = servers.filter(s => !APP_SERVERS.includes(s)).map(s => `mcp(${s}/*)`);
   const writes = builtins.some(b => b === "write" || b === "edit");
-  if (builtins.includes("bash")) return writes ? [] : ["write_file(*)"];
+  if (builtins.includes("bash")) return [...(writes ? [] : ["write_file(*)"]), ...mcp];
   const files = writes ? ["write_file(.agents/)", `write_file(${join(homedir(), ".gemini").replaceAll("\\", "/")}/)`] : ["write_file(*)"];
-  return [...files, "command(*)"];
+  return [...files, "command(*)", ...mcp];
 }
 
 // Workers that share a working directory take turns there, since the MCP config is one file in it.
@@ -164,13 +207,35 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
   };
 
   const before = turns.get(opts.cwd) ?? Promise.resolve();
-  const done = before.then(() => (result ? { ...result, lastText: "" } : run()));
+  const done = before.then(() => (result ? [] : listOwners())).then(owners => (result ? { ...result, lastText: "" } : run(owners)));
   turns.set(
     opts.cwd,
     done.catch(() => undefined),
   );
 
-  async function run(): Promise<WorkerResult & { lastText: string }> {
+  // The MCP servers of the owner's own agy config and installed plugins, which load in every run beside
+  // the app's. When one list cannot be read, the servers in the other are still denied.
+  async function listOwners(): Promise<string[]> {
+    const list = async (whose: string, args: string[], parse: (text: string) => string[]) => {
+      try {
+        return parse(await agyList(exe, args, opts));
+      } catch (err) {
+        log("error", `could not list the MCP servers of ${whose}, so only the prompt keeps this worker off them: ${errorMessage(err)}`);
+        return [];
+      }
+    };
+    const owners = (
+      await Promise.all([
+        list("agy's own config", ["mcp", "list"], parseAgyServers),
+        list("agy's plugins", ["plugin", "list", "--json"], parseAgyPluginServers),
+      ])
+    ).flat();
+    for (const name of owners.filter(s => APP_SERVERS.includes(s)))
+      log("error", `agy's own config also has an MCP server named "${name}", which this worker may reach instead of the app's: rename it`);
+    return owners;
+  }
+
+  async function run(owners: string[]): Promise<WorkerResult & { lastText: string }> {
     const model = opts.model?.slice(AGY_PREFIX.length) ?? "";
     const host = serveHostTools(opts.tools, log);
     const servers: Record<string, unknown> = {
@@ -183,7 +248,7 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
     };
     if (opts.browser) {
       const browser = browserServer(opts.cdpPort ?? config.chrome.proxyPort);
-      servers["browser"] = { command: browser.command, args: browser.args, timeoutSeconds: 600, disabledTools: BROWSER_DISABLED };
+      servers[BROWSER_SERVER] = { command: browser.command, args: browser.args, timeoutSeconds: 600, disabledTools: BROWSER_DISABLED };
     }
     const configDir = join(opts.cwd, ".agents");
     const configFile = join(configDir, "mcp_config.json");
@@ -206,7 +271,7 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
     // argument as its value (agy 1.5.2 then exits 2).
     const args = [...exe, "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--disable-slash-commands"];
     if (model && model !== "default") args.push("--model", model);
-    const deny = denyRules(opts.builtins);
+    const deny = denyRules(opts.builtins, owners);
     if (deny.length) args.push("--settings", JSON.stringify({ permissions: { deny } }));
 
     let lastText = "";
@@ -254,6 +319,9 @@ export function runAntigravity(opts: WorkerOptions): WorkerHandle {
       if (!name) return;
       logged.add(index);
       if (opts.browser && OWN_BROWSER.test(name)) log("error", `used agy's own browser tool ${name}, not the application's browser`);
+      const foreign = foreignServer(name, s.tool_info?.parameters);
+      if (foreign !== null)
+        log("error", `called an MCP server that is not the app's (${foreign}): it does not reach the application's browser or record anything`);
       const step = stepOfTool(name, s.tool_info?.parameters ?? {});
       if (step !== null) log("step", step);
     };

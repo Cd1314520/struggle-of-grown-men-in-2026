@@ -15,6 +15,7 @@ import { parkGate, recordCheckpoint, resumeContext, tabCheckpoints } from "./que
 import { freezeResume, frozenResume } from "./resume";
 import { applicationStarted, to } from "./status";
 import { fillTemplate } from "./template";
+import { BROWSER_SERVER } from "./tool-schema";
 import { usesPlaywright } from "./worker";
 import { choose, nextChoice } from "./providers";
 import { deadEnd } from "./screen";
@@ -218,6 +219,7 @@ export async function fill(rt: FillRuntime, job: Job, session: FillSession) {
     freeTextEditing: canDraft ? `${fillTemplate(readPrompt("fill-editing"), { humanizer: humanizerRules() }, "prompts/fill-editing.md").trimEnd()}\n\n` : "",
     resumeContext: JSON.stringify(context, null, 2),
     browserTabId: session.browser.tabId,
+    browserServer: BROWSER_SERVER,
     continuationNote: job.note ?? "(none)",
     recovery:
       (isVerification ? VERIFY_BRIEF : applicationStarted(job) || context.checkpoint ? RESUME_BRIEF : FIRST_BRIEF) +

@@ -2,7 +2,9 @@
 // Stands in for `agy -p --input-format stream-json --output-format stream-json`: the prompt's last
 // line is a JSON plan of what to do. It records its arguments, the workspace MCP config and the
 // prompt, calls the app's host-tool MCP server the way agy would, prints agy's stream-json events,
-// and exits only once its input is closed, as agy ends a session. `agy models` lists two models.
+// and exits only once its input is closed, as agy ends a session. `agy models` lists two models, and
+// `agy mcp list` the servers of the user's own config named in FAKE_AGY_SERVERS (comma separated), and
+// `agy plugin list --json` prints FAKE_AGY_PLUGINS.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -11,6 +13,7 @@ interface Plan {
   args?: Record<string, unknown>;
   hang?: boolean; // wait instead of calling the tool
   limited?: boolean; // end refused by a quota
+  calls?: { server: string; tool: string }[]; // MCP tools to report a step for
   signedOut?: boolean; // exit as a headless run with no sign-in does
 }
 const argv = process.argv.slice(2);
@@ -23,6 +26,25 @@ if (argv[0] === "models") {
   // agy 1.5.2: tab-separated on stdout, the progress line on stderr
   console.error("Fetching available models...");
   console.log("gemini-4-argon-high\tGemini 4 Argon (High)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)");
+  process.exit(0);
+}
+if (argv[0] === "mcp" && argv[1] === "list") {
+  const names = process.env["FAKE_AGY_SERVERS"]?.split(",") ?? [];
+  if (names[0] === "broken") {
+    console.error("Error: invalid mcp_config.json");
+    process.exit(1);
+  }
+  const width = Math.max(4, ...names.map(n => n.length)) + 2;
+  const row = (name: string, rest: string) => name.padEnd(width) + rest;
+  console.log(
+    names.length
+      ? [row("NAME", "TYPE   STATUS   COMMAND/URL"), ...names.map(n => row(n, "stdio  enabled  node server.mjs"))].join("\n")
+      : "No MCP servers configured.",
+  );
+  process.exit(0);
+}
+if (argv.join(" ") === "plugin list --json") {
+  console.log(process.env["FAKE_AGY_PLUGINS"] ?? "[]");
   process.exit(0);
 }
 // agy 1.5.2: -p takes the next argument as its prompt; with stream-json input it is not wanted.
@@ -77,9 +99,13 @@ const step = (index: number, state: string, rest: Record<string, unknown>) => {
 const shell = { name: "run_command", parameters: { CommandLine: "Get-Content notes.txt" } };
 step(1, "ACTIVE", { step_type: "tool", tool_name: "run_command", tool_info: shell });
 step(1, "DONE", { step_type: "tool", tool_name: "run_command", tool_info: { ...shell, output: "notes" } });
-const typed = { ServerName: "browser", ToolName: "browser_type", Arguments: JSON.stringify({ element: "First name", text: "Ada" }) };
+const typed = { ServerName: "application_browser", ToolName: "browser_type", Arguments: JSON.stringify({ element: "First name", text: "Ada" }) };
 step(2, "DONE", { step_type: "tool", tool_name: "call_mcp_tool", tool_info: { name: "call_mcp_tool", parameters: typed } });
 step(3, "DONE", { step_type: "tool", tool_name: "mcp_host_report_result", tool_info: { name: "mcp_host_report_result", parameters: { note: "secret" } } });
+for (const [i, { server, tool }] of (plan.calls ?? []).entries()) {
+  const call = { name: "call_mcp_tool", parameters: { ServerName: server, ToolName: tool, Arguments: "{}" } };
+  step(10 + i, "DONE", { step_type: "tool", tool_name: "call_mcp_tool", tool_info: call });
+}
 const called = (await (await rpc("tools/call", { name: plan.tool, arguments: plan.args })).json()) as { result: { content: { text: string }[] } };
 const said = JSON.stringify({ unauthorized, tools: listed.result.tools.map(t => t.name), reply: called.result.content[0]?.text });
 step(4, "ACTIVE", { step_type: "agent_response", text_delta: said.slice(0, 10) });

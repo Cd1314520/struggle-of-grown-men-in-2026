@@ -3,7 +3,7 @@
 //
 // Host tools reach it as an MCP server ("host") that the app serves on a private localhost port for the
 // worker's lifetime, so the agent sees them as `mcp__host__<name>`. A browser worker also gets
-// Playwright's MCP server ("browser") attached over CDP to the same pacing proxy omp would use. Nothing
+// Playwright's MCP server (`BROWSER_SERVER`) attached over CDP to the same pacing proxy omp would use. Nothing
 // from the owner's own Claude Code setup is loaded: no CLAUDE.md, settings, hooks, plugins or MCP servers.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import { config, DATA, PROMPTS } from "./config";
 import { logEvent, logUsage, type TokenUse } from "./db";
 import { errorMessage, redactTokens, settled } from "./errors";
 import type { CatalogModel } from "./models";
+import { BROWSER_SERVER } from "./tool-schema";
 import {
   CLAUDE_PREFIX,
   durationMs,
@@ -56,7 +57,7 @@ export function allowRules(opts: Pick<WorkerOptions, "builtins" | "browser">): s
   const absolute = (path: string) => `/${path.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)}`;
   return [
     "mcp__host",
-    ...(opts.browser ? ["mcp__browser"] : []),
+    ...(opts.browser ? [`mcp__${BROWSER_SERVER}`] : []),
     ...(opts.browser && has("read") ? [`Read(${absolute(join(DATA, "screenshots"))}/**)`] : []),
     ...(has("write") || has("edit") ? ["Edit(./**)"] : []),
     ...(has("bash") ? BUILTINS.bash : []),
@@ -201,6 +202,8 @@ export function claudeUsage(total: Pick<Event, "usage" | "total_cost_usd"> | nul
   return sum;
 }
 
+// "browser" is the name the server had before.
+const BROWSER_TOOL = new RegExp(`^mcp__(?:${BROWSER_SERVER}|browser)__browser_`);
 // What a built-in or browser tool call is doing, for the activity log. Never the text it types.
 export function stepOf(name: string, input: Record<string, unknown> = {}): string {
   const s = (key: string) => (typeof input[key] === "string" ? input[key] : "");
@@ -209,7 +212,7 @@ export function stepOf(name: string, input: Record<string, unknown> = {}): strin
   const path = url?.pathname === "/" && !rawUrl.endsWith("/") ? "" : (url?.pathname ?? rawUrl);
   const safeUrl = (url ? (url.origin === "null" ? url.protocol : url.origin) : "") + redactTokens(path);
   const what = s("description") || s("element") || safeUrl || s("query") || s("file_path") || s("pattern") || s("command");
-  const tool = name.replace(/^mcp__browser__browser_/, "browser ").replace(/^mcp__\w+?__/, "");
+  const tool = name.replace(BROWSER_TOOL, "browser ").replace(/^mcp__\w+?__/, "");
   return (what ? `${tool}: ${what}` : tool).slice(0, 300);
 }
 
@@ -226,7 +229,7 @@ export function runClaude(opts: WorkerOptions): WorkerHandle {
   const sessionId = randomUUID();
   const host = serveHostTools(opts.tools, log);
   const servers: Record<string, unknown> = { host: host.config };
-  if (opts.browser) servers["browser"] = browserServer(opts.cdpPort ?? config.chrome.proxyPort);
+  if (opts.browser) servers[BROWSER_SERVER] = browserServer(opts.cdpPort ?? config.chrome.proxyPort);
   const args = [
     ...claude(),
     "-p",
@@ -255,7 +258,8 @@ export function runClaude(opts: WorkerOptions): WorkerHandle {
   if (effort) args.push("--effort", effort);
   // Closing the page would lose the application's tab, a form filled all at once gets flagged as a
   // bot, and running code in Playwright's own process is outside anything a worker needs.
-  if (opts.browser) args.push("--disallowedTools", ["browser_close", "browser_fill_form", "browser_run_code_unsafe"].map(t => `mcp__browser__${t}`).join(","));
+  if (opts.browser)
+    args.push("--disallowedTools", ["browser_close", "browser_fill_form", "browser_run_code_unsafe"].map(t => `mcp__${BROWSER_SERVER}__${t}`).join(","));
 
   const env: Record<string, string | undefined> = {
     ...process.env,

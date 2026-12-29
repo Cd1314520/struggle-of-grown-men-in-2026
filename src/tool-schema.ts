@@ -54,3 +54,8 @@ export const schema = (properties: Record<string, unknown>, required: string[] =
   additionalProperties: false,
 });
 export const S = { str, int: (description: string) => ({ type: "integer", description }) };
+
+// The name every harness gives the app's Playwright server. Not a name a user's own config is likely to
+// hold, such as "browser": where two configs share a name, agy keeps the server that is already running,
+// which is the user's, and the worker then drives another browser.
+export const BROWSER_SERVER = "application_browser";

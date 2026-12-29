@@ -314,13 +314,16 @@ export function fillTools(rt: FillRuntime, ctx: FillContext): Record<string, Hos
   const tools: Record<string, HostTool> = {
     ...gmailTools({ onRead, shouldContinue: () => ownsFill(rt, session) }),
     application_tabs: {
-      description: "Get actual CDP tab IDs and sanitized navigation URLs owned by this application. Other parked/manual drafts are inaccessible.",
+      description:
+        "Get actual CDP tab IDs and sanitized navigation URLs owned by this application. A tab that has not been navigated yet shows about:blank. Other parked/manual drafts are inaccessible.",
       parameters: schema({}),
       handler: async () =>
         JSON.stringify(
           (await rt.browser.tabs(slot))
             .filter(tab => jobBrowser.ownsTarget(tab.id))
             .flatMap(tab => {
+              // A tab reopen_tab just made: hiding it reads as a lost tab. checkpoint still refuses it.
+              if (tab.url === "about:blank") return [{ tab_id: tab.id, title: tab.title, url: tab.url }];
               const url = new URL(tab.url);
               return ["http:", "https:"].includes(url.protocol) ? [{ tab_id: tab.id, title: tab.title, url: `${url.origin}${url.pathname}` }] : [];
             }),

@@ -29,7 +29,7 @@ await mock.module(${JSON.stringify(join(import.meta.dir, "../src/gmail.ts"))}, (
 }));
 
 const { db, getJob, moveJob, updateJob } = await import(${JSON.stringify(join(import.meta.dir, "../src/db.ts"))});
-const { jobDir } = await import(${JSON.stringify(join(import.meta.dir, "../src/config.ts"))});
+const { config, jobDir } = await import(${JSON.stringify(join(import.meta.dir, "../src/config.ts"))});
 const { to } = await import(${JSON.stringify(join(import.meta.dir, "../src/status.ts"))});
 const { freezeResume, PDF_NAME } = await import(${JSON.stringify(join(import.meta.dir, "../src/resume.ts"))});
 const { fillTools, redactSecrets } = await import(${JSON.stringify(join(import.meta.dir, "../src/fill-tools.ts"))});
@@ -137,6 +137,53 @@ describe("fill resilience tools and guards", () => {
       authorizeSubmit(1);
       assert.match(await tools.reopen_tab.handler({}), /ERROR: cannot reopen tab/);
       assert.match(await tools.clear_origin_session.handler({ tab_id: "tab-1" }), /ERROR: cannot clear site session/);
+    `);
+  });
+
+  it("lists a reopened tab at about:blank, which checkpoint still refuses until it is on the application's page", () => {
+    runScenario(`
+      const { tools, session, jobBrowser, liveTabs } = makeContext(1);
+      session.browser = jobBrowser;
+      liveTabs.length = 0; // the assigned tab closed
+      assert.deepEqual(JSON.parse(await tools.application_tabs.handler({})), []);
+      liveTabs.push({ id: "other", title: "Another application's", url: "about:blank", ws: "" });
+      liveTabs.push({ id: "tab-1", title: "Settings", url: "chrome://settings/", ws: "" });
+      const { tab_id } = JSON.parse(await tools.reopen_tab.handler({}));
+      assert.deepEqual(JSON.parse(await tools.application_tabs.handler({})), [{ tab_id, title: "Blank", url: "about:blank" }]);
+
+      const nav = { tab_id, step: "Form", notes: "Draft" };
+      await assert.rejects(async () => tools.checkpoint.handler({ ...nav, url: "about:blank" }), /must omit/);
+      await assert.rejects(async () => tools.checkpoint.handler({ ...nav, url: "https://ats.example/jobs/1" }), /does not match/);
+      liveTabs.find(t => t.id === tab_id).url = "https://ats.example/jobs/1?token=x";
+      assert.equal(JSON.parse(await tools.application_tabs.handler({}))[0].url, "https://ats.example/jobs/1");
+      assert.match(await tools.checkpoint.handler({ ...nav, url: "https://ats.example/jobs/1" }), /recorded/);
+    `);
+  });
+
+  it("never authorises a submit while this application has no web page open in a tab of its own", () => {
+    runScenario(`
+      const { tools, session, jobBrowser, liveTabs } = makeContext(1);
+      session.browser = jobBrowser;
+      config.approval = "auto"; // no review in between: only the tab check stands before the final click
+      config.targets.holdBack = false;
+      const url = "https://ats.example/jobs/1";
+      const submit = tab_id => tools.confirm_submit.handler({ tab_id, url, step: "Review", notes: "Ready", summary: "Everything" });
+      const refused = async (tab_id, why) => {
+        await assert.rejects(async () => submit(tab_id), why);
+        assert.equal(isSubmitting(1), false);
+        assert.equal(getOpenGate(1), null);
+        assert.equal(getJob(1).status, "filling");
+      };
+      liveTabs.length = 0; // the form is in a browser the host cannot see
+      await refused("tab-1", /tab id not found/);
+      liveTabs.push({ id: "other", title: "Same form, not ours", url, ws: "" });
+      await refused("other", /outside this application's browser scope/);
+      liveTabs.push({ id: "tab-1", title: "Blank", url: "about:blank", ws: "" });
+      await refused("tab-1", /does not match/);
+      // With the form in its own tab the same call goes through.
+      liveTabs[1].url = url;
+      assert.match(await submit("tab-1"), /^APPROVED/);
+      assert.equal(isSubmitting(1), true);
     `);
   });
 

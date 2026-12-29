@@ -13,6 +13,7 @@ import { config, DATA, PROMPTS } from "./config";
 import { logEvent, logUsage, type TokenUse } from "./db";
 import { errorMessage, settled } from "./errors";
 import type { CatalogModel } from "./models";
+import { BROWSER_SERVER } from "./tool-schema";
 import { CODEX_PREFIX, durationMs, modelEffort, type WorkerHandle, type WorkerOptions, type WorkerResult } from "./worker";
 import { drainWorkerStderr } from "./worker-stderr";
 
@@ -265,14 +266,14 @@ export function runCodex(opts: WorkerOptions): WorkerHandle {
   if (opts.browser) {
     const browser = browserServer(opts.cdpPort ?? config.chrome.proxyPort);
     args.push(
-      ...set("mcp_servers.browser.command", browser.command ?? ""),
-      ...set("mcp_servers.browser.args", browser.args),
-      ...set("mcp_servers.browser.required", true),
-      ...set("mcp_servers.browser.default_tools_approval_mode", "approve"),
-      ...set("mcp_servers.browser.startup_timeout_sec", 120), // npx may fetch Playwright's server on its first run
-      ...set("mcp_servers.browser.tool_timeout_sec", 600),
+      ...set(`mcp_servers.${BROWSER_SERVER}.command`, browser.command ?? ""),
+      ...set(`mcp_servers.${BROWSER_SERVER}.args`, browser.args),
+      ...set(`mcp_servers.${BROWSER_SERVER}.required`, true),
+      ...set(`mcp_servers.${BROWSER_SERVER}.default_tools_approval_mode`, "approve"),
+      ...set(`mcp_servers.${BROWSER_SERVER}.startup_timeout_sec`, 120), // npx may fetch Playwright's server on its first run
+      ...set(`mcp_servers.${BROWSER_SERVER}.tool_timeout_sec`, 600),
       // As for Claude Code: closing the page loses the tab, and a form filled at once gets flagged.
-      ...set("mcp_servers.browser.disabled_tools", ["browser_close", "browser_fill_form", "browser_run_code_unsafe"]),
+      ...set(`mcp_servers.${BROWSER_SERVER}.disabled_tools`, ["browser_close", "browser_fill_form", "browser_run_code_unsafe"]),
     );
   }
   if (model && model !== "default") args.push("-m", model);

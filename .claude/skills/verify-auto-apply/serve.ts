@@ -95,7 +95,7 @@ async function actOut(opts: WorkerOptions, stopped: () => boolean) {
   const script = /\b(question|cover-letter|manual|fail)\b/.exec(new URL(posting).pathname)?.[1] ?? "straight";
 
   const owned = JSON.parse(await call("application_tabs")) as { tab_id: string; url: string }[];
-  const tab = owned[0];
+  const tab = owned.find(t => /^https?:/.test(t.url)); // a new tab is listed at about:blank
   if (!tab) return;
   const nav = { tab_id: tab.tab_id, url: tab.url, step: `Job ${jobId} / stand-in form`, notes: "stand-in draft; nothing was typed into a real site" };
 

@@ -91,7 +91,7 @@ describe("a Codex worker", () => {
     expect(c["mcp_servers.host.required"]).toBe(true);
     expect(c["mcp_servers.host.tool_timeout_sec"]).toBe(172800);
     expect(c["mcp_servers.host.default_tools_approval_mode"]).toBe("approve");
-    expect(c["mcp_servers.browser.command"]).toBeUndefined();
+    expect(c["mcp_servers.application_browser.command"]).toBeUndefined();
     expect(prompt.startsWith("You are a worker")).toBe(true);
     expect(prompt).toContain('"host" MCP server');
   });
@@ -140,11 +140,24 @@ describe("a Codex worker", () => {
   it("attaches Playwright to the application's proxy for a browser worker, without the tools that would lose its tab", async () => {
     await run({ tool: "report_result", args: {} }, { tools: report, browser: true, cdpPort: 45678, builtins: [] }).done;
     const c = settings(given().argv);
-    const browser = c["mcp_servers.browser.args"] as string[];
+    const browser = c["mcp_servers.application_browser.args"] as string[];
     expect(flag(browser, "--cdp-endpoint")).toBe("http://127.0.0.1:45678");
     expect(browser).toContain("--no-webmcp");
-    expect(c["mcp_servers.browser.disabled_tools"]).toContain("browser_close");
-    expect(c["mcp_servers.browser.required"]).toBe(true);
+    expect(c["mcp_servers.application_browser.disabled_tools"]).toContain("browser_close");
+    expect(c["mcp_servers.application_browser.required"]).toBe(true);
+  });
+
+  it("loads no MCP servers from the user's config, such as browser and playwright", async () => {
+    const userHome = join(dir, "user-codex");
+    mkdirSync(join(userHome, ".codex"), { recursive: true });
+    writeFileSync(join(userHome, ".codex", "config.toml"), '[mcp_servers.browser]\ncommand = "node"\n[mcp_servers.playwright]\ncommand = "node"\n');
+    const env = { HOME: userHome, USERPROFILE: userHome, CODEX_HOME: join(userHome, ".codex") };
+    await run({ tool: "report_result", args: {} }, { tools: report, browser: true, builtins: [], env }).done;
+    const { argv, home: usedHome } = given();
+    expect(usedHome).toBe(home); // the app's own, whatever the environment says
+    expect(argv).toContain("--ignore-user-config");
+    const servers = Object.keys(settings(argv)).flatMap(k => /^mcp_servers\.(\w+)\./.exec(k)?.[1] ?? []);
+    expect([...new Set(servers)]).toEqual(["host", "application_browser"]);
   });
 
   it("logs what its commands and browser tools act on, never what they type", async () => {

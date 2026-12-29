@@ -58,7 +58,7 @@ out({ type: "item.started", item: { id: "item_0", type: "command_execution", com
 out({ type: "item.completed", item: { id: "item_0", type: "command_execution", command: "Get-Content notes.txt", exit_code: 0, status: "completed" } });
 out({
   type: "item.completed",
-  item: { id: "item_1", type: "mcp_tool_call", server: "browser", tool: "browser_type", arguments: { element: "First name", text: "Ada" } },
+  item: { id: "item_1", type: "mcp_tool_call", server: "application_browser", tool: "browser_type", arguments: { element: "First name", text: "Ada" } },
 });
 const called = (await (await rpc("tools/call", { name: plan.tool, arguments: plan.args })).json()) as { result: { content: { text: string }[] } };
 const said = { unauthorized, tools: listed.result.tools.map(t => t.name), reply: called.result.content[0]?.text };

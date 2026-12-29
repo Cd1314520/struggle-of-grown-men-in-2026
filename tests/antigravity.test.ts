@@ -2,8 +2,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { agyCatalog, denyRules, parseAgyModels, runAntigravity, stepOfTool } from "../src/antigravity";
-import { lastEventId, workerEvents } from "../src/db";
+import { agyCatalog, denyRules, foreignServer, parseAgyModels, parseAgyPluginServers, parseAgyServers, runAntigravity, stepOfTool } from "../src/antigravity";
+import { lastEventId, recentEvents, workerEvents } from "../src/db";
 import { isCapacityError } from "../src/errors";
 import { harnessOf, S, schema, usesPlaywright, type HostTool, type WorkerOptions } from "../src/worker";
 
@@ -35,7 +35,16 @@ interface Given {
 }
 const given = () => JSON.parse(readFileSync(argsFile, "utf8")) as Given;
 const flag = (args: string[], name: string) => args[args.indexOf(name) + 1];
+// The errors the worker logged since the event `after`.
+const errorsSince = (after: number) =>
+  recentEvents(50, null, ["error"])
+    .filter(e => e.id > after && e.worker === "agy-test")
+    .map(e => e.message);
 const report = { report_result: tool(() => "ok") };
+const mcpDenied = () => {
+  const { permissions } = JSON.parse(flag(given().argv, "--settings") ?? "{}") as { permissions: { deny: string[] } };
+  return permissions.deny.filter(r => r.startsWith("mcp("));
+};
 
 describe("choosing the agy harness", () => {
   it("runs antigravity models on agy, with Playwright for the browser", () => {
@@ -80,7 +89,7 @@ describe("an agy worker", () => {
     const host = mcp?.mcpServers["host"] ?? {};
     expect(host["timeoutSeconds"]).toBe(172800);
     expect(host["tools"]).toEqual({ report_result: { eager: true } });
-    expect(mcp?.mcpServers["browser"]).toBeUndefined();
+    expect(mcp?.mcpServers["application_browser"]).toBeUndefined();
   });
 
   it("denies commands to every worker without bash, and writing files to one given no file-writing tool", async () => {
@@ -179,13 +188,77 @@ describe("an agy worker", () => {
 
   it("attaches Playwright to the application's proxy for a browser worker, without the tools that would lose its tab", async () => {
     await run({ tool: "report_result", args: {} }, { tools: report, browser: true, cdpPort: 45678, builtins: [] }).done;
-    const browser = given().mcp?.mcpServers["browser"] ?? {};
+    const browser = given().mcp?.mcpServers["application_browser"] ?? {};
     const args = browser["args"] as string[];
     expect(flag(args, "--cdp-endpoint")).toBe("http://127.0.0.1:45678");
     expect(args).toContain("--no-webmcp");
     expect(browser["disabledTools"]).toContain("browser_close");
     expect(browser["disabledTools"]).toContain("browser_fill_form");
     expect(given().prompt).toContain("Never use agy's own browser");
+  });
+
+  it("keeps a browser worker off the MCP servers of the user's own config, such as browser and playwright", async () => {
+    const after = lastEventId();
+    const calls = [
+      { server: "application_browser", tool: "browser_click" },
+      { server: "browser", tool: "browser_click" },
+      { server: "playwright", tool: "browser_navigate" },
+    ];
+    const env = { FAKE_AGY_SERVERS: "browser,browser_x,playwright,my server" };
+    await run({ tool: "report_result", args: {}, calls }, { tools: report, browser: true, builtins: ["read", "write"], env }).done;
+    const { mcp, prompt } = given();
+    expect(Object.keys(mcp?.mcpServers ?? {})).toEqual(["host", "application_browser"]);
+    expect(mcpDenied()).toEqual(["mcp(browser/*)", "mcp(browser_x/*)", "mcp(playwright/*)", "mcp(my server/*)"]);
+    expect(prompt).toContain('on the "application_browser" MCP server. Only these two servers belong to this task');
+    const called = errorsSince(after).map(e => /not the app's \((\w+)\)/.exec(e)?.[1]);
+    expect(called.sort()).toEqual(["browser", "playwright"]);
+  });
+
+  it("never denies the app's own servers, and says when the user's config takes one of their names", async () => {
+    expect(denyRules(["read", "write", "bash"], ["host", "application_browser", "playwright"])).toEqual(["mcp(playwright/*)"]);
+    const after = lastEventId();
+    await run({ tool: "report_result", args: {} }, { tools: report, env: { FAKE_AGY_SERVERS: "application_browser" } }).done;
+    expect(errorsSince(after).some(e => e.includes('named "application_browser"'))).toBe(true);
+  });
+
+  it("still runs, and says so, when the user's servers cannot be listed", async () => {
+    const after = lastEventId();
+    const result = await run({ tool: "report_result", args: {} }, { tools: report, env: { FAKE_AGY_SERVERS: "broken" } }).done;
+    expect(result.status).toBe("completed");
+    expect(errorsSince(after).some(e => e.includes("invalid mcp_config.json"))).toBe(true);
+  });
+
+  it("denies the MCP servers of installed plugins too, and either list when the other cannot be read", async () => {
+    const plugins = JSON.stringify([
+      { name: "no-servers", enabled: true, path: "x" },
+      { name: "web-kit", enabled: true, path: "x", mcpServers: ["browser", "devtools"] },
+    ]);
+    const start = (env: Record<string, string>) => run({ tool: "report_result", args: {} }, { tools: report, env }).done;
+    await start({ FAKE_AGY_SERVERS: "playwright", FAKE_AGY_PLUGINS: plugins });
+    expect(mcpDenied()).toEqual(["mcp(playwright/*)", "mcp(web-kit_browser/*)", "mcp(web-kit_devtools/*)"]);
+    await start({ FAKE_AGY_SERVERS: "broken", FAKE_AGY_PLUGINS: plugins });
+    expect(mcpDenied()).toEqual(["mcp(web-kit_browser/*)", "mcp(web-kit_devtools/*)"]);
+    const after = lastEventId();
+    await start({ FAKE_AGY_SERVERS: "playwright", FAKE_AGY_PLUGINS: "not json" });
+    expect(mcpDenied()).toEqual(["mcp(playwright/*)"]);
+    expect(errorsSince(after).some(e => e.includes("the MCP servers of agy's plugins"))).toBe(true);
+    expect(parseAgyPluginServers("[]\n")).toEqual([]);
+  });
+
+  it("reads the names in agy's server list", () => {
+    const table = "NAME           TYPE   STATUS    COMMAND/URL\noff            stdio  disabled  node\nzz with space  http   enabled   https://x.test/mcp\n";
+    expect(parseAgyServers(table)).toEqual(["off", "zz with space"]);
+    expect(parseAgyServers("No MCP servers configured.\n")).toEqual([]);
+    expect(() => parseAgyServers("something else")).toThrow("unexpected output");
+  });
+
+  it("tells the app's MCP servers from others", () => {
+    expect(foreignServer("call_mcp_tool", { ServerName: "host" })).toBeNull();
+    expect(foreignServer("call_mcp_tool", { ServerName: "application_browser" })).toBeNull();
+    expect(foreignServer("call_mcp_tool", { ServerName: "browser" })).toBe("browser");
+    expect(foreignServer("mcp_host_report_result")).toBeNull();
+    expect(foreignServer("mcp_browser_browser_click")).toBe("mcp_browser_browser_click");
+    expect(foreignServer("run_command")).toBeNull();
   });
 
   it("logs what its commands and browser tools act on, never what they type or what host tools get", async () => {
@@ -199,9 +272,9 @@ describe("an agy worker", () => {
   });
 
   it("names the steps of eager MCP tools by their server", () => {
-    expect(stepOfTool("mcp_browser_browser_click", { element: "Submit" })).toBe("browser click: Submit");
+    expect(stepOfTool("mcp_application_browser_browser_click", { element: "Submit" })).toBe("browser click: Submit");
     expect(stepOfTool("mcp_host_ask_user", { question: "?" })).toBeNull();
-    expect(stepOfTool("call_mcp_tool", { ServerName: "browser", ToolName: "browser_navigate", Arguments: { url: "https://x.test" } })).toBe(
+    expect(stepOfTool("call_mcp_tool", { ServerName: "application_browser", ToolName: "browser_navigate", Arguments: { url: "https://x.test" } })).toBe(
       "browser navigate: https://x.test",
     );
   });
