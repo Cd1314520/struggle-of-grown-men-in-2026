@@ -148,6 +148,7 @@ const CONFIG = shape(
         perDay: count(),
         perEmployer: count(),
         cooldownDays: count(),
+        maxAgeDays: count(1),
         lowerBar: shape({ minScore: amount(), anyOf: listOf(text) }),
       },
     ),

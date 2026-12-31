@@ -1,5 +1,5 @@
 import { config, describing } from "./config";
-import { employerApplications, employerRejectionAfterInterview, type Job } from "./db";
+import { employerApplications, employerRejectionAfterInterview, openedAt, type Job } from "./db";
 import { employerListing, employersProblem } from "./employers";
 import { needsJudgment, parsePracticeAssessment, practiceReason, practiceRefusal } from "./practice";
 import { evaluate, type Verdict } from "./rubric";
@@ -10,6 +10,7 @@ export const autoApply = () => ({
   perDay: 5,
   perEmployer: Infinity,
   cooldownDays: 180,
+  maxAgeDays: Infinity,
   ...config.autoApply,
   enabled: config.approval === "auto",
 });
@@ -80,6 +81,13 @@ export function employerHold(job: Pick<Job, "id" | "company_key">): string | nul
   const rejected = employerRejectionAfterInterview(job, rules.cooldownDays);
   if (rejected) return `this employer turned you down after interviewing on ${rejected.slice(0, 10)} (auto apply waits ${rules.cooldownDays} days)`;
   return null;
+}
+
+// Why auto apply leaves a posting alone for its age (`autoApply.maxAgeDays`), or null when it is recent enough.
+export function postingTooOld(job: Pick<Job, "posted_at" | "found_at">, now = Date.now()): string | null {
+  const { maxAgeDays } = autoApply();
+  const days = Math.floor((now - openedAt(job)) / 86_400_000);
+  return days > maxAgeDays ? `the posting opened ${days} days ago (auto apply stops at ${maxAgeDays})` : null;
 }
 
 export type ReconsiderJob = Pick<

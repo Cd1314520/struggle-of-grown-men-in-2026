@@ -1,7 +1,7 @@
 // Prep: score one job against the rubric and, when it clears, tailor the resume for it.
 import { existsSync } from "node:fs";
 import { fetchDescription, hasPostingText } from "./ats";
-import { autoApply, autoApproval, employerHold } from "./auto";
+import { autoApply, autoApproval, employerHold, postingTooOld } from "./auto";
 import { config, describing, jobDir, readProfile } from "./config";
 import { appliedLocation, getJob, jobSources, logEvent, moveJob, updateJob, type Job } from "./db";
 import { deferApproval, forgetDeferredApproval } from "./deferred-approvals";
@@ -30,7 +30,7 @@ export async function prep(job: Job, run: RunWorker) {
     return;
   }
   // Auto apply could not take it whatever the assessment said: not worth one.
-  const capped = handPicked ? null : employerCapped(job);
+  const capped = handPicked ? null : autoApplyRefuses(job);
   if (capped) {
     uncountOne("prep");
     moveJob(job.id, "prepping", to.skipped(capped));
@@ -270,9 +270,10 @@ export async function prep(job: Job, run: RunWorker) {
   } else moveJob(job.id, "prepping", to.failed(`prep did not finish: ${res.error ?? "no report"}`));
 }
 
-// Why auto apply would never take this job: its employer already has autoApply.perEmployer applications.
-function employerCapped(job: Job): string | null {
-  return autoApply().enabled ? employerHold(job) : null;
+// Why auto apply would never take this job: the posting is past autoApply.maxAgeDays, or its employer
+// already has autoApply.perEmployer applications.
+function autoApplyRefuses(job: Job): string | null {
+  return autoApply().enabled ? (postingTooOld(job) ?? employerHold(job)) : null;
 }
 
 // What the employer alone decides about a job, before a full assessment is spent on it: while target

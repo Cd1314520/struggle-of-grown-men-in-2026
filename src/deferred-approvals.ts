@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { autoApply, employerHold, reconsiderAutoApproval } from "./auto";
+import { autoApply, employerHold, postingTooOld, reconsiderAutoApproval } from "./auto";
 import { db, deferredJobs, logEvent, moveJob, notifyJobChange, openedAt, updateJob } from "./db";
 import { countOne, usedToday } from "./limits";
 import { profileProblems } from "./profile";
@@ -33,6 +33,12 @@ export function reconsiderDeferred() {
 
     if (job.status !== "awaiting_approval" || job.approved_by !== null || job.hand_picked === 1 || applicationStarted(job) || !existsSync(pdf)) {
       forgetDeferredApproval(job.id);
+      continue;
+    }
+
+    const old = postingTooOld(job);
+    if (old) {
+      if (moveJob(job.id, "awaiting_approval", { ...to.rejected(old), deferred_at: null })) logEvent("auto", `Turned down while waiting: ${old}`, job.id);
       continue;
     }
 

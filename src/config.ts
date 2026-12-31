@@ -41,6 +41,8 @@ export interface Config {
     perDay?: number;
     perEmployer?: number;
     cooldownDays?: number;
+    // Postings opened longer ago than this are skipped, except jobs the owner asked for. Absent: no limit.
+    maxAgeDays?: number;
     // Below minScore, a job still goes from lowerBar.minScore when it answers "yes" to any rubric criterion in anyOf.
     lowerBar?: { minScore: number; anyOf: string[] };
   };

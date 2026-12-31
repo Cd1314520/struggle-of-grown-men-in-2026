@@ -116,6 +116,42 @@ describe("prep before the full assessment", () => {
     expect(getJob(after.id)?.note).toMatch(/turned you down after interviewing on \d{4}-\d{2}-\d{2} \(auto apply waits 180 days\)$/);
   });
 
+  it("skips a posting past autoApply.maxAgeDays, unless the owner asked for the job", async () => {
+    config.approval = "auto";
+    config.autoApply = { ...config.autoApply, maxAgeDays: 30 };
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000 - 60_000).toISOString();
+    const aged = (company: string, days: number, handPicked = 0) => {
+      const { id } = preppingJob(company);
+      db.run("UPDATE jobs SET posted_at = ?, hand_picked = ? WHERE id = ?", [daysAgo(days), handPicked, id]);
+      const job = getJob(id);
+      if (!job) throw new Error("job not found");
+      return job;
+    };
+    const old = aged("Old Posting Co", 31);
+    const { run, started } = fakeRun();
+    await prep(old, run);
+    expect(started).toEqual([]);
+    expect(getJob(old.id)).toMatchObject({ status: "skipped", note: "the posting opened 31 days ago (auto apply stops at 30)" });
+
+    for (const job of [aged("Recent Posting Co", 30), aged("Asked For Co", 90, 1), preppingJob("Undated Co")]) {
+      const assessed = fakeRun();
+      await prep(job, assessed.run);
+      expect(assessed.started).not.toEqual([]);
+    }
+  });
+
+  it("turns down a job whose posting passes the age limit while it waits for a free place", () => {
+    config.approval = "auto";
+    config.autoApply = { ...config.autoApply, maxAgeDays: 30, perDay: 1000 };
+    const waiting = preppingJob("Waited Too Long Co");
+    db.run("UPDATE jobs SET status = 'awaiting_approval', posted_at = ? WHERE id = ?", [new Date(Date.now() - 40 * 86_400_000).toISOString(), waiting.id]);
+    mkdirSync(dirname(workingPdf(waiting.id)), { recursive: true });
+    writeFileSync(workingPdf(waiting.id), "PDF");
+    deferApproval(waiting.id);
+    reconsiderDeferred();
+    expect(getJob(waiting.id)).toMatchObject({ status: "rejected", deferred_at: null });
+  });
+
   it("keeps a job waiting on its employer for reconsideration, with its note current", () => {
     config.approval = "auto";
     config.autoApply = { ...config.autoApply, perEmployer: 1, perDay: 1000 };
